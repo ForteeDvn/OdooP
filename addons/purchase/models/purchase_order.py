@@ -1169,8 +1169,8 @@ class PurchaseOrder(models.Model):
             'price': product.standard_price,
             'uomDisplayName': product.uom_id.display_name
         }
-        params = {'order_id': self}
         # Check if there is a price and a minimum quantity for the order's vendor.
+        params = {'order_id': self}
         seller = product._select_seller(
             partner_id=self.partner_id,
             quantity=None,
@@ -1180,9 +1180,13 @@ class PurchaseOrder(models.Model):
             params=params
         )
         if seller:
+            price = product.uom_id._compute_price(seller.price_discounted, seller.product_uom_id)
             product_infos.update(
-                price=seller.price_discounted,
+                price=price,
                 min_qty=seller.min_qty,
+                uomDisplayName=seller.product_uom_id.display_name,
+                productUomDisplayName=product.uom_id.display_name,
+                productUnitPrice=seller.product_uom_id._compute_price(price, product.uom_id)
             )
 
         return product_infos
@@ -1264,8 +1268,8 @@ class PurchaseOrder(models.Model):
         :param int quantity: The quantity selected in the catalog.
         :param int selected_section_id: The id of section selected in the catalog.
         :return: The unit price of the product, based on the pricelist of the
-                 purchase order and the quantity selected.
-        :rtype: float
+                 purchase order and the quantity selected, and the price per product unit.
+        :rtype: dict
         """
         self.ensure_one()
         pol = self.order_line.filtered_domain([
@@ -1276,7 +1280,7 @@ class PurchaseOrder(models.Model):
             if quantity != 0:
                 pol.product_qty = quantity
             elif self.state in ['draft', 'sent']:
-                price_unit = self._get_product_price_and_data(pol.product_id)['price']
+                price_unit = pol.price_unit_discounted
                 pol.unlink()
                 return price_unit
             else:
@@ -1288,10 +1292,21 @@ class PurchaseOrder(models.Model):
                 'product_qty': quantity,
                 'sequence': self._get_new_line_sequence(child_field, selected_section_id),
             })
-            if pol.selected_seller_id:
-                # Fix the PO line's price on the seller's one.
-                pol.price_unit = pol.selected_seller_id.price_discounted
-        return pol.price_unit_discounted
+            params = {'order_id': self}
+            seller = pol.product_id._select_seller(
+            partner_id=self.partner_id,
+            quantity=None,
+            date=self.date_order and self.date_order.date(),
+            uom_id=pol.product_id.uom_id,
+            ordered_by='min_qty',
+            params=params
+        )
+            if seller:
+                # Fix the PO line's price, UOM and quantity on the seller's one.
+                pol.price_unit = pol.product_id.uom_id._compute_price(seller.price_discounted, seller.product_uom_id)
+                pol.product_uom_id = seller.product_uom_id
+                pol.product_qty = quantity
+        return {'price': pol.price_unit_discounted, 'productUnitPrice': pol.product_uom_id._compute_price(pol.price_unit_discounted, pol.product_id.uom_id)}
 
     def _create_order_section(self, child_field, name, position, **kwargs):
         return super()._create_order_section(child_field, name, position, product_qty=0, **kwargs)
