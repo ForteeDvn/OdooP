@@ -73,6 +73,7 @@ class ProductProduct(models.Model):
                     ),
                     'email_from': (product.company_id.partner_id or self.env.user).email_formatted,
                     'email_to': partner.email_formatted,
+                    'email_layout_xmlid': mail.mail_notification_light,
                     'body_html': full_mail,
                 }
                 del context
