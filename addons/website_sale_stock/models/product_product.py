@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
-from odoo import _, fields, models
+from odoo import fields, models
 
 
 class ProductProduct(models.Model):
@@ -48,6 +48,7 @@ class ProductProduct(models.Model):
         return not self._is_sold_out() and super()._website_show_quick_add()
 
     def _send_availability_email(self):
+        mail_template = self.env.ref('website_sale_stock.stock_availability_email')
         for product in self.search([('stock_notification_partner_ids', '!=', False)]):
             if product._is_sold_out():
                 continue
