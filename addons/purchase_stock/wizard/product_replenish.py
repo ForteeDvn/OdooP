@@ -7,6 +7,8 @@ from odoo.fields import Domain
 class ProductReplenish(models.TransientModel):
     _inherit = 'product.replenish'
 
+    partner_id = fields.Many2one('res.partner', string='Supplier')
+
     @api.model
     def default_get(self, fields):
         res = super().default_get(fields)
@@ -22,7 +24,9 @@ class ProductReplenish(models.TransientModel):
             if orderpoint.route_id:
                 res['route_id'] = orderpoint.route_id.id
             if orderpoint.supplier_id:
-                res['supplier_id'] = orderpoint.supplier_id.id
+                res['partner_id'] = orderpoint.supplier_id.partner_id.id
+            elif not orderpoint and product_tmpl_id.seller_ids:
+                res['partner_id'] = product_tmpl_id.seller_ids[0].partner_id.id
         return res
 
     @api.onchange('route_id')
@@ -30,7 +34,7 @@ class ProductReplenish(models.TransientModel):
         if self.show_vendor and not self.supplier_id and self.product_tmpl_id.seller_ids:
             self.supplier_id = self.product_tmpl_id.seller_ids[0].id
         elif not self.show_vendor:
-            self.supplier_id = False
+            self.partner_id = False
 
     @api.depends('route_id', 'supplier_id')
     def _compute_date_planned(self):
@@ -41,8 +45,10 @@ class ProductReplenish(models.TransientModel):
 
     def _prepare_run_values(self):
         res = super()._prepare_run_values()
-        if self.supplier_id:
-            res['group_id'].partner_id = self.supplier_id.partner_id
+        if self.partner_id:
+            res['group_id'].partner_id = self.partner_id
+            partner_pricelists = self.product_tmpl_id.seller_ids.filtered(lambda s: s.partner_id == self.partner_id)
+            res['supplier_not_vendor'] = True if not partner_pricelists else False
         return res
 
     def action_stock_replenishment_info(self):
