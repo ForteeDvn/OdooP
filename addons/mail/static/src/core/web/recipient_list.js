@@ -25,11 +25,23 @@ export class RecipientList extends Component {
     }
 
     getRecipientText(recipient) {
+<<<<<<< 1b8f9987a7da16e6b81d70481255006dfc6d896a
         return recipient.partner.email
             ? _t("%(name)s <%(email)s>", {
                   name: recipient.partner.name,
                   email: recipient.partner.email,
               })
             : recipient.partner.name;
+||||||| bd1d93bbb50b0723f3e219df683b909b9a7f7d8b
+        return (
+            recipient.partner.email ||
+            sprintf(_t("[%(name)s] (no email address)"), { name: recipient.partner.name })
+        );
+=======
+        return (
+            recipient.partner.email ||
+            sprintf(_t("[%(name)s] (no email address)"), { name: recipient.displayName })
+        );
+>>>>>>> 6081b4a9eec1b064595244b4134089b24fdad0d2
     }
 }

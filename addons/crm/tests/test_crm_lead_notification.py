@@ -78,6 +78,7 @@ class NewLeadNotification(TestCrmCommon):
         ])
         for lead, expected_suggested in zip(leads, [
             [
+<<<<<<< 1b8f9987a7da16e6b81d70481255006dfc6d896a
                 # here contact_name is guessed based on formatted email
                 {
                     'name': 'New Customer',
@@ -88,7 +89,129 @@ class NewLeadNotification(TestCrmCommon):
                         'is_company': False,
                         'type': 'contact',
                         'user_id': self.user_sales_leads.id,
+||||||| bd1d93bbb50b0723f3e219df683b909b9a7f7d8b
+                [{
+                        'name': 'New Customer',
+                        'email': 'new.customer.format@test.example.com',
+                        'lang': None,
+                        'reason': 'Customer Email',
+                        'create_values': {
+                            'company_name': 'Format Name',
+                            'email': 'new.customer.format@test.example.com',
+                            'name': 'Format Name',
+                            'user_id': self.user_sales_leads.id,
+                        },
+                  }],
+                [{
+                        'name': 'Multi Name',
+                        'email': 'new.customer.multi.1@test.example.com,new.customer.2@test.example.com',
+                        'lang': None,
+                        'reason': 'Customer Email',
+                        'create_values': {
+                            'company_name': 'Multi Name',
+                            'email': 'new.customer.multi.1@test.example.com',
+                            'name': 'Multi Name',
+                            'user_id': self.user_sales_leads.id,
+                        },
+                  }],
+                [{
+                        'name': 'Std Name',
+                        'email': 'new.customer.simple@test.example.com',
+                        'lang': None,
+                        'reason': 'Customer Email',
+                        'create_values': {
+                            'company_name': 'Std Name',
+                            'email': 'new.customer.simple@test.example.com',
+                            'name': 'Std Name',
+                            'user_id': self.user_sales_leads.id,
+                        },
+                  }],
+                [{
+                        'partner_id': self.contact_1.id,
+                        'name': 'Philip J Fry',
+                        'email': 'philip.j.fry@test.example.com',
+                        'lang': self.contact_1.lang,
+                        'reason': 'Customer',
+                        'create_values': {}
+                  }],
+                [{
+                  'partner_id': partner_no_email.id,
+                  'name': 'Test Partner',
+                  'lang': partner_no_email.lang,
+                  'reason': 'Customer',
+                  'create_values': {}
+                  }],
+                [
+                    {
+                      'name': False,
+                      'email': 'test_cc@odoo.com',
+                      'lang': None,
+                      'reason': 'CC Email',
+                      'create_values': {}
+=======
+                [{
+                        'name': 'New Customer',
+                        'email': 'new.customer.format@test.example.com',
+                        'lang': None,
+                        'reason': 'Customer Email',
+                        'create_values': {
+                            'company_name': 'Format Name',
+                            'email': 'new.customer.format@test.example.com',
+                            'name': 'Format Name',
+                            'user_id': self.user_sales_leads.id,
+                        },
+                  }],
+                [{
+                        'name': 'Multi Name',
+                        'email': 'new.customer.multi.1@test.example.com,new.customer.2@test.example.com',
+                        'lang': None,
+                        'reason': 'Customer Email',
+                        'create_values': {
+                            'company_name': 'Multi Name',
+                            'email': 'new.customer.multi.1@test.example.com',
+                            'name': 'Multi Name',
+                            'user_id': self.user_sales_leads.id,
+                        },
+                  }],
+                [{
+                        'name': 'Std Name',
+                        'email': 'new.customer.simple@test.example.com',
+                        'lang': None,
+                        'reason': 'Customer Email',
+                        'create_values': {
+                            'company_name': 'Std Name',
+                            'email': 'new.customer.simple@test.example.com',
+                            'name': 'Std Name',
+                            'user_id': self.user_sales_leads.id,
+                        },
+                  }],
+                [{
+                        'partner_id': self.contact_1.id,
+                        'name': 'Philip J Fry',
+                        'email': 'philip.j.fry@test.example.com',
+                        'lang': self.contact_1.lang,
+                        'reason': 'Customer',
+                        'display_name': 'Planet Express, Philip J Fry',
+                        'create_values': {}
+                  }],
+                [{
+                  'partner_id': partner_no_email.id,
+                  'name': 'Test Partner',
+                  'lang': partner_no_email.lang,
+                  'reason': 'Customer',
+                  'display_name': 'Test Partner',
+                  'create_values': {}
+                  }],
+                [
+                    {
+                      'name': False,
+                      'email': 'test_cc@odoo.com',
+                      'lang': None,
+                      'reason': 'CC Email',
+                      'create_values': {}
+>>>>>>> 6081b4a9eec1b064595244b4134089b24fdad0d2
                     },
+<<<<<<< 1b8f9987a7da16e6b81d70481255006dfc6d896a
                 },
             ], [
                 # here no contact name, just a partner name -> company (+multi)
@@ -161,6 +284,34 @@ class NewLeadNotification(TestCrmCommon):
         ]):
             with self.subTest(lead_name=lead.name, email_from=lead.email_from):
                 res = lead._message_get_suggested_recipients(no_create=True)
+||||||| bd1d93bbb50b0723f3e219df683b909b9a7f7d8b
+                    {
+                      'partner_id': partner_no_email.id,
+                      'name': 'Test Partner',
+                      'lang': partner_no_email.lang,
+                      'reason': 'Customer',
+                      'create_values':{}
+                    }
+                ]
+            ]
+        ):
+            with self.subTest(lead=lead, lead_name=lead.name, email_from=lead.email_from):
+                res = lead._message_get_suggested_recipients()
+=======
+                    {
+                      'partner_id': partner_no_email.id,
+                      'name': 'Test Partner',
+                      'lang': partner_no_email.lang,
+                      'display_name': 'Test Partner',
+                      'reason': 'Customer',
+                      'create_values':{}
+                    }
+                ]
+            ]
+        ):
+            with self.subTest(lead=lead, lead_name=lead.name, email_from=lead.email_from):
+                res = lead._message_get_suggested_recipients()
+>>>>>>> 6081b4a9eec1b064595244b4134089b24fdad0d2
                 self.assertEqual(len(res), len(expected_suggested))
                 for received, expected in zip(res, expected_suggested):
                     self.assertDictEqual(received, expected)

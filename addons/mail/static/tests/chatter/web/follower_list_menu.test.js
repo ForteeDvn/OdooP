@@ -205,6 +205,106 @@ test("Load 100 recipients at once", async () => {
     await start();
     await openFormView("res.partner", partnerIds[0]);
     await contains("button[title='Show Followers']", { text: "210" });
+<<<<<<< 1b8f9987a7da16e6b81d70481255006dfc6d896a
+||||||| bd1d93bbb50b0723f3e219df683b909b9a7f7d8b
+    await click("button", { text: "Send message" });
+    await contains(".o-mail-Chatter", {
+        text: "To: partner1, partner2, partner3, partner4, partner5, and 95 more",
+    });
+    await contains("button[title='Show all recipients']");
+    await click("button[title='Show all recipients']");
+    await contains(".o-mail-RecipientList li", { count: 100 });
+    await contains(".o-mail-RecipientList", { text: "Load more" });
+    await scroll(".o-mail-RecipientList", "bottom");
+    await contains(".o-mail-RecipientList li", { count: 200 });
+    await tick(); // give enough time for the useVisible hook to register load more as hidden
+    await scroll(".o-mail-RecipientList", "bottom");
+    await contains(".o-mail-RecipientList li", { count: 209 });
+    await contains(".o-mail-RecipientList span", { count: 0, text: "Load more" });
+});
+
+test("Load recipient without email", async () => {
+    const pyEnv = await startServer();
+    const [partnerId_1, partnerId_2] = pyEnv["res.partner"].create([
+        { name: "Luigi" },
+        { name: "Mario" },
+    ]);
+    pyEnv["mail.followers"].create([
+        {
+            is_active: true,
+            partner_id: serverState.partnerId,
+            res_id: partnerId_1,
+            res_model: "res.partner",
+        },
+        {
+            is_active: true,
+            partner_id: partnerId_2,
+            res_id: partnerId_1,
+            res_model: "res.partner",
+        },
+    ]);
+    await start();
+    await openFormView("res.partner", partnerId_1);
+    await click("button", { text: "Send message" });
+    await contains("span[title='no email address']", { text: "Mario" });
+    await click("button[title='Show all recipients']");
+    await contains(".o-mail-RecipientList li", { text: "[Mario] (no email address)" });
+=======
+    await click("button", { text: "Send message" });
+    await contains(".o-mail-Chatter", {
+        text: "To: partner1, partner2, partner3, partner4, partner5, and 95 more",
+    });
+    await contains("button[title='Show all recipients']");
+    await click("button[title='Show all recipients']");
+    await contains(".o-mail-RecipientList li", { count: 100 });
+    await contains(".o-mail-RecipientList", { text: "Load more" });
+    await scroll(".o-mail-RecipientList", "bottom");
+    await contains(".o-mail-RecipientList li", { count: 200 });
+    await tick(); // give enough time for the useVisible hook to register load more as hidden
+    await scroll(".o-mail-RecipientList", "bottom");
+    await contains(".o-mail-RecipientList li", { count: 209 });
+    await contains(".o-mail-RecipientList span", { count: 0, text: "Load more" });
+});
+
+test("Load recipient without email and/or name", async () => {
+    const pyEnv = await startServer();
+    const [partnerId_1, partnerId_2, partnerId_3] = pyEnv["res.partner"].create([
+        { name: "Luigi" },
+        { name: "Mario" },
+        // Recipient without name and email
+        { type: "invoice" },
+    ]);
+    pyEnv["res.partner"].write([partnerId_3], { parent_id: partnerId_1 });
+    pyEnv["mail.followers"].create([
+        {
+            is_active: true,
+            partner_id: serverState.partnerId,
+            res_id: partnerId_1,
+            res_model: "res.partner",
+        },
+        {
+            is_active: true,
+            partner_id: partnerId_2,
+            res_id: partnerId_1,
+            res_model: "res.partner",
+        },
+        {
+            is_active: true,
+            partner_id: partnerId_3,
+            res_id: partnerId_1,
+            res_model: "res.partner",
+        },
+    ]);
+    await start();
+    await openFormView("res.partner", partnerId_1);
+    await click("button", { text: "Send message" });
+    await contains("span[title='no email address']", { text: "Mario" });
+    await click("button[title='Show all recipients']");
+    await contains(".o-mail-RecipientList li", { text: "[Mario] (no email address)" });
+    await contains(".o-mail-RecipientList li", {
+        text: "[Luigi, Invoice Address] (no email address)",
+    });
+>>>>>>> 6081b4a9eec1b064595244b4134089b24fdad0d2
 });
 
 test('Show "Add follower" and subtypes edition/removal buttons on all followers if user has write access', async () => {

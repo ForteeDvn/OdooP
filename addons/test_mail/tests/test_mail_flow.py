@@ -303,8 +303,83 @@ class TestMailFlow(MailCommon, TestRecipients):
         # uses Chatter: fetches suggested recipients, post a message
         # - checks all suggested: email_cc field, primary email
         # ------------------------------------------------------------
+<<<<<<< 1b8f9987a7da16e6b81d70481255006dfc6d896a
         suggested_all = lead_as_emp._message_get_suggested_recipients(
             reply_discussion=True, no_create=False,
+||||||| bd1d93bbb50b0723f3e219df683b909b9a7f7d8b
+        suggested_all = lead_as_emp._message_get_suggested_recipients()
+        expected_all = [
+            {  # mail.thread.cc: email_cc field
+                'create_values': {},
+                'email': 'pay@zboing.com',
+                'lang': None,
+                'name': 'pay@zboing.com',
+                'reason': 'CC Email',
+            },
+            {  # mail.thread.cc: email_cc field (linked to partner)
+                'email': 'portal@zboing.com',
+                'lang': None,
+                'name': 'Portal Zboing',
+                'reason': 'CC Email',
+                'partner_id': self.customer_portal_zboing.id,
+            },
+            {  # then primary emailadditional_values
+                'create_values': {
+                    'lang': 'fr_FR',
+                    'mobile': False,
+                    'name': 'Sylvie Lelitre (Zboing)',
+                    'phone': '+32455001122',
+                },
+                'email': '"Sylvie Lelitre" <sylvie.lelitre@zboing.com>',
+                'lang': None,
+                'name': 'Sylvie Lelitre (Zboing)',
+                'reason': 'Customer Email',
+            },
+        ]
+        for suggested, expected in zip(suggested_all, expected_all):
+            self.assertDictEqual(suggested, expected)
+        # check recipients, which creates them (simulating discuss in a quick way)
+        self.env["res.partner"]._find_or_create_from_emails(
+            [sug['email'] for sug in suggested_all],
+            {email_normalize(sug['email']): sug.get('create_values') or {} for sug in suggested_all},
+=======
+        suggested_all = lead_as_emp._message_get_suggested_recipients()
+        expected_all = [
+            {  # mail.thread.cc: email_cc field
+                'create_values': {},
+                'email': 'pay@zboing.com',
+                'lang': None,
+                'name': 'pay@zboing.com',
+                'reason': 'CC Email',
+            },
+            {  # mail.thread.cc: email_cc field (linked to partner)
+                'email': 'portal@zboing.com',
+                'lang': None,
+                'name': 'Portal Zboing',
+                'display_name': 'Portal Zboing',
+                'reason': 'CC Email',
+                'partner_id': self.customer_portal_zboing.id,
+            },
+            {  # then primary emailadditional_values
+                'create_values': {
+                    'lang': 'fr_FR',
+                    'mobile': False,
+                    'name': 'Sylvie Lelitre (Zboing)',
+                    'phone': '+32455001122',
+                },
+                'email': '"Sylvie Lelitre" <sylvie.lelitre@zboing.com>',
+                'lang': None,
+                'name': 'Sylvie Lelitre (Zboing)',
+                'reason': 'Customer Email',
+            },
+        ]
+        for suggested, expected in zip(suggested_all, expected_all):
+            self.assertDictEqual(suggested, expected)
+        # check recipients, which creates them (simulating discuss in a quick way)
+        self.env["res.partner"]._find_or_create_from_emails(
+            [sug['email'] for sug in suggested_all],
+            {email_normalize(sug['email']): sug.get('create_values') or {} for sug in suggested_all},
+>>>>>>> 6081b4a9eec1b064595244b4134089b24fdad0d2
         )
         partner_sylvie = self.env['res.partner'].search(
             [('email_normalized', '=', 'sylvie.lelitre@zboing.com')]

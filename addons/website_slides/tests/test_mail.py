@@ -45,8 +45,17 @@ class TestSlidesMail(SlidesCase):
         self.assertDictEqual(
             suggested_recipient,
             {
+<<<<<<< 1b8f9987a7da16e6b81d70481255006dfc6d896a
                 'email': user_id.email, 'name': user_id.name,
                 'partner_id': user_id.partner_id.id, 'create_values': {}
+||||||| bd1d93bbb50b0723f3e219df683b909b9a7f7d8b
+                'lang': None, 'email': user_id.email, 'name': user_id.name,
+                'partner_id': user_id.partner_id.id, 'reason': 'Responsible'
+=======
+                'display_name': user_id.partner_id.display_name,
+                'lang': None, 'email': user_id.email, 'name': user_id.name,
+                'partner_id': user_id.partner_id.id, 'reason': 'Responsible'
+>>>>>>> 6081b4a9eec1b064595244b4134089b24fdad0d2
             }
         )
 

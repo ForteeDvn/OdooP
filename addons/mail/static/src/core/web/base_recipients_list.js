@@ -23,7 +23,15 @@ export class BaseRecipientsList extends Component {
     /** @returns {Markup} */
     getRecipientListToHTML() {
         const recipients = this.props.thread.recipients.slice(0, 5).map((
+<<<<<<< 1b8f9987a7da16e6b81d70481255006dfc6d896a
             { partner }) => {
+||||||| bd1d93bbb50b0723f3e219df683b909b9a7f7d8b
+            { partner }) => {
+                const text = partner.email ? partner.emailWithoutDomain : partner.name;
+=======
+            { partner, displayName }) => {
+                const text = (partner.email && partner.emailWithoutDomain) || displayName;
+>>>>>>> 6081b4a9eec1b064595244b4134089b24fdad0d2
                 return `<span class="text-muted" title="${escape(
                     partner.email || _t("no email address")
                 )}">${escape(partner.name)}</span>`;
