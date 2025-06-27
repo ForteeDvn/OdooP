@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
-from odoo import fields, models
+from odoo import _, fields, models
 
 
 class ProductProduct(models.Model):
@@ -53,18 +53,11 @@ class ProductProduct(models.Model):
             if product._is_sold_out():
                 continue
             for partner in product.stock_notification_partner_ids:
-<<<<<<< HEAD
                 self_ctxt = self.with_context(lang=partner.lang)
                 product_ctxt = product.with_context(lang=partner.lang)
                 body_html = self_ctxt.env['ir.qweb']._render(
                     'website_sale_stock.availability_email_body',
                     {'product': product_ctxt},
-=======
-                mail_template.with_context(
-                    partner=partner, lang=partner.lang,
-                ).send_mail(
-                    product.id, email_values={'email_to': partner.email_formatted},
->>>>>>> 150d0a917cc0 ([FIX] website_sale(,_stock): add cta when sending via cron)
                 )
                 full_mail = product_ctxt.env['mail.render.mixin']._render_encapsulate(
                     'mail.mail_notification_light',
@@ -80,7 +73,6 @@ class ProductProduct(models.Model):
                     ),
                     'email_from': (product.company_id.partner_id or self.env.user).email_formatted,
                     'email_to': partner.email_formatted,
-                    'email_layout_xmlid': mail.mail_notification_light,
                     'body_html': full_mail,
                 }
                 del context
