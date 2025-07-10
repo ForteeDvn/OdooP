@@ -131,6 +131,56 @@ describe("pos_store.js", () => {
         expect(store.models["pos.order"].getBy("uuid", order1.uuid).state).toBe("cancel");
     });
 
+<<<<<<< e11dd659e9f1e9028173202f78b3f65e6d6d5de8
+||||||| f4bd509a8c828596db5aacd42099224ad9f54007
+    test("deleteOrders multiple orders", async () => {
+        const store = await setupPosEnv();
+        await getFilledOrder(store);
+        store.addNewOrder();
+        let openOrders = store.getOpenOrders();
+        expect(openOrders.length).toBe(3);
+        const deletedOrders = await store.deleteOrders(openOrders);
+        expect(deletedOrders).toBe(true);
+        openOrders = store.getOpenOrders();
+        expect(openOrders.length).toBe(0);
+    });
+
+=======
+    test("deleteOrders multiple orders", async () => {
+        const store = await setupPosEnv();
+        await getFilledOrder(store);
+        store.addNewOrder();
+        let openOrders = store.getOpenOrders();
+        expect(openOrders.length).toBe(3);
+        const deletedOrders = await store.deleteOrders(openOrders);
+        expect(deletedOrders).toBe(true);
+        openOrders = store.getOpenOrders();
+        expect(openOrders.length).toBe(0);
+    });
+
+    test("getOrderData", async () => {
+        const store = await setupPosEnv();
+        const order = await getFilledOrder(store);
+        const orderData = store.getOrderData(order);
+        expect(orderData).toEqual({
+            reprint: undefined,
+            pos_reference: "",
+            config_name: "Hoot",
+            time: "10:30",
+            tracking_number: "",
+            preset_time: false,
+            preset_name: "In",
+            employee_name: "Administrator",
+            internal_note: "",
+            general_customer_note: "",
+            changes: {
+                title: "",
+                data: [],
+            },
+        });
+    });
+
+>>>>>>> b7cf11ad893e3f7b3c66e4b39c89d650fde4c5f8
     test("productsToDisplay", async () => {
         const store = await setupPosEnv();
         store.selectedCategory = store.models["pos.category"].get(1);
