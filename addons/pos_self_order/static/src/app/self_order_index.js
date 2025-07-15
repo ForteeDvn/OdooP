@@ -63,5 +63,14 @@ export class selfOrderIndex extends Component {
     get selfIsReady() {
         return this.selfOrder.models["product.product"].length > 0;
     }
+
+    get routerLoaders() {
+        return {
+        }
+    }
+
+    routerGuard(router) {
+        return !Boolean(this.selfOrder.currentOrder?.is_dynamic_qr_order && router.getTableIdentifier());
+    }
 }
 whenReady(() => mountComponent(selfOrderIndex, document.body));

@@ -35,6 +35,7 @@ class PosOrder(models.Model):
     _inherit = "pos.order"
 
     table_stand_number = fields.Char(string="Table Stand Number")
+    is_dynamic_qr_order = fields.Boolean(string="Dynamic QR Code Order", default=False)
 
     @api.model
     def _load_pos_self_data_domain(self, data, config):
@@ -59,7 +60,7 @@ class PosOrder(models.Model):
         for config in config_ids:
             config.notify_synchronisation(config.current_session_id.id, self.env.context.get('login_number', 0))
             config._notify('ORDER_STATE_CHANGED', {})
-    
+
     def action_send_self_order_receipt(self, email, mail_template_id, ticket_image, basic_image):
         self.ensure_one()
         self.email = email
