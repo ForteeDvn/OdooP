@@ -8,15 +8,11 @@ patch(SelfOrder.prototype, {
         if (!this.config.epson_printer_ip || !this.config.other_devices) {
             return;
         }
-        this.printer.setPrinter(
-            new EpsonPrinter({
-                ip: this.config.epson_printer_ip,
-            })
-        );
+        this.printer.setPrinter(new EpsonPrinter(this.config));
     },
-    createPrinter(printer) {
-        if (printer.printer_type === "epson_epos") {
-            return new EpsonPrinter({ ip: printer.epson_printer_ip });
+    createPrinter(config) {
+        if (config.printer_type === "epson_epos") {
+            return new EpsonPrinter(config);
         }
         return super.createPrinter(...arguments);
     },

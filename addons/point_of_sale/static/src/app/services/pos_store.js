@@ -5,8 +5,7 @@ import { markRaw, reactive } from "@odoo/owl";
 import { renderToElement } from "@web/core/utils/render";
 import { registry } from "@web/core/registry";
 import { AlertDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
-import { deduceUrl, random5Chars, uuidv4, Counter } from "@point_of_sale/utils";
-import { HWPrinter } from "@point_of_sale/app/utils/printer/hw_printer";
+import { random5Chars, uuidv4, Counter } from "@point_of_sale/utils";
 import { ConnectionAbortedError, ConnectionLostError, RPCError } from "@web/core/network/rpc";
 import { OrderReceipt } from "@point_of_sale/app/screens/receipt_screen/receipt/order_receipt";
 import { _t } from "@web/core/l10n/translation";
@@ -38,6 +37,7 @@ import { ProductInfoPopup } from "@point_of_sale/app/components/popups/product_i
 import { RetryPrintPopup } from "@point_of_sale/app/components/popups/retry_print_popup/retry_print_popup";
 import { PresetSlotsPopup } from "@point_of_sale/app/components/popups/preset_slots_popup/preset_slots_popup";
 import { DebugWidget } from "../utils/debug/debug_widget";
+import { EpsonPrinter } from "@point_of_sale/app/utils/printer/epson_printer";
 
 const { DateTime } = luxon;
 
@@ -60,7 +60,6 @@ export class PosStore extends WithLazyGetterTrap {
         "alert",
         "pos_router",
         "mail.sound_effects",
-        "iot_longpolling",
     ];
     constructor({ traps, env, deps }) {
         super({ traps });
@@ -85,7 +84,6 @@ export class PosStore extends WithLazyGetterTrap {
             action,
             pos_router,
             alert,
-            iot_longpolling,
         }
     ) {
         this.env = env;
@@ -101,7 +99,7 @@ export class PosStore extends WithLazyGetterTrap {
         this.router = pos_router;
         this.sound = env.services["mail.sound_effects"];
         this.notification = notification;
-        this.unwatched = markRaw({});
+        this.unwatched = markRaw({ printers: [] });
         this.pushOrderMutex = new Mutex();
         this.router.popStateCallback = this.handleUrlParams.bind(this);
 
@@ -131,7 +129,6 @@ export class PosStore extends WithLazyGetterTrap {
         };
 
         this.hardwareProxy = hardware_proxy;
-        this.iotLongpolling = iot_longpolling;
         this.selectedOrderUuid = null;
         this.selectedPartner = null;
         this.selectedCategory = null;
@@ -143,15 +140,9 @@ export class PosStore extends WithLazyGetterTrap {
 
         this.orderCounter = new Counter(0);
 
-        // FIXME POSREF: the hardwareProxy needs the pos and the pos needs the hardwareProxy. Maybe
-        // the hardware proxy should just be part of the pos service?
-        this.hardwareProxy.pos = this;
         this.syncingOrders = new Set();
         await this.initServerData();
 
-        if (this.config.useProxy) {
-            await this.connectToProxy();
-        }
         this.closeOtherTabs();
         this.syncAllOrdersDebounced = debounce(this.syncAllOrders, 100);
         this._searchTriggered = false;
@@ -409,16 +400,9 @@ export class PosStore extends WithLazyGetterTrap {
             }
         }
 
-        // Create printer with hardware proxy, this will override related model data
-        this.unwatched.printers = [];
         for (const relPrinter of this.models["pos.printer"].getAll()) {
-            const printer = relPrinter.raw;
-            const HWPrinter = this.createPrinter(printer);
-
-            HWPrinter.config = printer;
-            this.unwatched.printers.push(HWPrinter);
+            this._configureUnwatchedPrinters(relPrinter.raw);
         }
-        this.config.iface_printers = !!this.unwatched.printers.length;
 
         this.models["product.pricelist.item"].addEventListener("create", () => {
             const order = this.getOrder();
@@ -431,8 +415,15 @@ export class PosStore extends WithLazyGetterTrap {
 
         await this.processProductAttributes();
     }
+
+    _configureUnwatchedPrinters(printer) {
+        if (printer.printer_type === "epson_epos") {
+            this.unwatched.printers.push(new EpsonPrinter(printer));
+        }
+    }
+
     cashMove() {
-        this.hardwareProxy.openCashbox(_t("Cash in / out"));
+        this.ePosPrinter?.openCashbox();
         return makeAwaitable(this.dialog, CashMovePopup);
     }
     async closeSession() {
@@ -634,6 +625,10 @@ export class PosStore extends WithLazyGetterTrap {
 
         this.markReady();
         await this.deviceSync.readDataFromServer();
+        if (this.config.other_devices && this.config.epson_printer_ip) {
+            this.ePosPrinter = new EpsonPrinter(this.config);
+            this.printer.setPrinter(this.ePosPrinter); // allows `this.printer.print()` as it sets the printer in "printer" service
+        }
     }
 
     get productListViewMode() {
@@ -1063,8 +1058,9 @@ export class PosStore extends WithLazyGetterTrap {
     }
 
     createPrinter(config) {
-        const url = deduceUrl(config.proxy_ip || "");
-        return new HWPrinter({ url });
+        if (config.printer_type === "epson_epos") {
+            return new EpsonPrinter(config.epson_printer_ip);
+        }
     }
     async _loadFonts() {
         return new Promise(function (resolve, reject) {
@@ -1941,38 +1937,6 @@ export class PosStore extends WithLazyGetterTrap {
         }
     }
 
-    connectToProxy() {
-        return new Promise((resolve, reject) => {
-            this.barcodeReader?.disconnectFromProxy();
-            this.loadingSkipButtonIsShown = true;
-            this.hardwareProxy.autoConnect({ force_ip: this.config.proxy_ip }).then(
-                () => {
-                    if (this.config.iface_scan_via_proxy) {
-                        this.barcodeReader?.connectToProxy();
-                    }
-                    resolve();
-                },
-                (statusText, url) => {
-                    // this should reject so that it can be captured when we wait for pos.ready
-                    // in the chrome component.
-                    // then, if it got really rejected, we can show the error.
-                    if (statusText == "error" && window.location.protocol == "https:") {
-                        // FIXME POSREF this looks like it's dead code.
-                        reject({
-                            title: _t("HTTPS connection to IoT Box failed"),
-                            body: _t(
-                                "Make sure you are using IoT Box v18.12 or higher. Navigate to %s to accept the certificate of your IoT Box.",
-                                url
-                            ),
-                            popup: "alert",
-                        });
-                    } else {
-                        resolve();
-                    }
-                }
-            );
-        });
-    }
     editPartnerContext(partner) {
         return {};
     }
@@ -2428,10 +2392,6 @@ export class PosStore extends WithLazyGetterTrap {
 
     redirectToBackend() {
         window.location = "/odoo/action-point_of_sale.action_client_pos_menu";
-    }
-
-    getDisplayDeviceIP() {
-        return this.config.proxy_ip;
     }
 
     getExcludedProductIds() {
