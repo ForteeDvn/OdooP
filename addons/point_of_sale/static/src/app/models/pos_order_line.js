@@ -736,6 +736,18 @@ export class PosOrderline extends Base {
     isSelected() {
         return this.order_id?.uiState?.selected_orderline_uuid === this.uuid;
     }
+    setDirty() {
+        if (this.isPartOfCombo()) {
+            const allLines = this.getAllLinesInCombo();
+
+            if (allLines[0].uuid === this.uuid) {
+                allLines.shift();
+                allLines.map((l) => l.setDirty());
+            }
+        }
+
+        super.setDirty();
+    }
 }
 
 registry.category("pos_available_models").add(PosOrderline.pythonModel, PosOrderline);
