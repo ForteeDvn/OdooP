@@ -33,6 +33,19 @@ patch(Message.prototype, {
             "o_redirect cursor-pointer": this.hasAuthorClickable(),
         };
     },
+    get onRightSwipe() {
+        if (
+            this.hasTouch() &&
+            this.props.message.canMoveToInbox(this.props.thread, this.env.inChatter)
+        ) {
+            return {
+                action: () => this.message.moveToInbox(),
+                bgColor: "bg-secondary",
+                icon: "fa-eye-slash",
+            };
+        }
+        return super.onRightSwipe;
+    },
     getAuthorAttClass() {
         return {
             ...super.getAuthorAttClass(),
