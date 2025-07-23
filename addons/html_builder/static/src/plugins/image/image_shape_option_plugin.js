@@ -79,6 +79,8 @@ export class ImageShapeOptionPlugin extends Plugin {
         //todo: handle hover effect after
         // todo: find a way to apply to carousel thumbnail
     }
+
+
     async processImageWarmup(img, newDataset) {
         const getData = (propName) =>
             propName in newDataset ? newDataset[propName] : img.dataset[propName];
@@ -162,6 +164,9 @@ export class ImageShapeOptionPlugin extends Plugin {
     async processImagePost(b64url, handlerDataset, processContext) {
         const { svg, svgAspectRatio, svgWidth } = processContext;
         if (!svg) {
+            return;
+        }
+        if (processContext.newDataset.className) {
             return;
         }
         svg.querySelectorAll("image").forEach((image) => {
@@ -368,15 +373,35 @@ export class ImageShapeOptionPlugin extends Plugin {
 export class SetImageShapeAction extends BuilderAction {
     static id = "setImageShape";
     static dependencies = ["imageShapeOption"];
-    async load({ editingElement: img, value: shapeId }) {
-        const params = { shape: shapeId };
+    async load({ editingElement: img, value: shapeId, params: { mainParam: className } }) {
+        const params = { shape: shapeId, className: className || "" };
         // todo nby: re-read the old option method `setImgShape` and be sure all the logic is in there
         return this.dependencies.imageShapeOption.loadShape(img, params);
     }
-    apply({ editingElement: img, loadResult: updateImageAttributes }) {
-        updateImageAttributes();
-        const imgFilename = img.dataset.originalSrc.split("/").pop().split(".")[0];
-        img.dataset.fileName = `${imgFilename}.svg`;
+    apply({ editingElement: img, loadResult: updateImageAttributes, isPreviewing, params: { mainParam: className } }) {
+    updateImageAttributes();
+    if (isPreviewing) {
+        //  Hover preview behavior
+        if(className){
+            img.classList.add(className);
+        }
+        return;
+    }
+    if(className){
+        img.classList.add(className);
+    }
+
+
+    const dataset = img.dataset;
+        const originalSrc = dataset.originalSrc;
+        if (originalSrc && typeof originalSrc === "string") {
+            const imgFilename = originalSrc.split("/").pop()?.split(".")[0];
+            if (imgFilename) {
+                dataset.fileName = `${imgFilename}.svg`;
+            }
+        } else {
+            console.warn("originalSrc not found in dataset. Skipping fileName assignment.");
+        }
     }
 }
 export class SetImgShapeColorAction extends BuilderAction {
@@ -456,6 +481,7 @@ export class ToggleImageShapeRatioAction extends BuilderAction {
     async load({ editingElement: img }) {
         const isStretched = img.dataset.aspectRatio !== "1/1";
         return this.dependencies.imageShapeOption.loadShape(img, {
+            className: img.dataset.className,
             aspectRatio: isStretched ? "1/1" : "0/0",
             x: undefined,
             y: undefined,
