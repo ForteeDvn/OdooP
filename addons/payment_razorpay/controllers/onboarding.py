@@ -4,8 +4,6 @@ import logging
 import pprint
 from datetime import timedelta
 
-from werkzeug.exceptions import Forbidden
-
 from odoo import _, fields
 from odoo.exceptions import ValidationError
 from odoo.http import Controller, request, route
