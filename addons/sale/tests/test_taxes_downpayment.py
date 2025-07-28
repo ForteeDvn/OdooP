@@ -669,7 +669,6 @@ class TestTaxesDownPaymentSale(TestTaxCommonSale, TestTaxesDownPayment):
         }])
 
     def test_down_payment_100_first_then_0_final_invoice_round_globally(self):
-        self.env.company.tax_calculation_rounding_method = 'round_globally'
         product = self.company_data['product_order_cost']
         tax_23 = self.percent_tax(23.0)
 
