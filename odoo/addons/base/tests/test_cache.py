@@ -128,3 +128,40 @@ class TestRecordCache(TransactionCaseWithUserDemo):
             mem_usage, MAX_MEMORY * 1024 * 1024,
             "Caching %s records must take less than %sMB of memory" % (NB_RECORDS, MAX_MEMORY),
         )
+
+    def test_multilang_persistence(self):
+        """ Check that the cache persists across multiple language reads and writes. """
+        # Installing languages
+        self.env['res.lang']._activate_lang('fr_FR')
+        self.env['res.lang']._activate_lang('nl_NL')
+        self.env['res.lang']._activate_lang('en_US')
+        model = self.env['ir.actions.actions']
+
+        # The value in env lang should persist after reading the second lang value
+        record = model.new({'name': 'Test Action'})
+        _ = record.with_context(lang='fr_FR').name
+        self.assertTrue(record.name)
+
+        # The value in second lang should persist after reading the env lang value
+        record = model.with_context(lang='fr_FR').new({'name': 'action de test'})
+        _ = record.name
+        self.assertTrue(record.with_context(lang='fr_FR').name)
+
+        # get() on a third language should fallback to the value in en_US that was set by default
+        record = model.with_context(lang='fr_FR').new({'name': 'action de test'})
+        _ = record.with_context(lang='nl_NL').name
+        self.assertEqual(record.name, 'action de test')
+
+        # _update_cache should not nullify the values in other langs
+        record = model.new({'name': 'Another Test Action'})
+        record.with_context(lang='fr_FR')._update_cache({'name': 'Autre action de test'}, validate=False)
+        self.assertTrue(record.name and record.with_context(lang='fr_FR').name)
+
+        # update should not nullify the values in other langs
+        record = model.new({'name': 'Last Test Action', 'type': 'ir.actions.act_window'})
+        field = record._fields['name']
+        self.env.cache.update(record, field, ['Last Test Action'])
+        self.env.cache.update(record.with_context(lang='fr_FR'), field, ['Dernière action de test'])
+        french_cached = self.env.cache.get(record.with_context(lang='fr_FR'), field)
+        default_cached = self.env.cache.get(record, field)
+        self.assertTrue(default_cached and french_cached)

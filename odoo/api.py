@@ -998,7 +998,9 @@ class Cache(object):
             cache_value = field_cache[record._ids[0]]
             if field.translate and cache_value is not None:
                 lang = field._lang(record.env)
-                return cache_value[lang]
+                if lang == 'en_US' or (field.store and record._origin):
+                    return cache_value[lang]
+                return cache_value.get(lang, cache_value.get('en_US'))
             return cache_value
         except KeyError:
             if default is NOTHING:
@@ -1024,6 +1026,8 @@ class Cache(object):
             lang = record.env.lang or 'en_US'
             cache_value = field_cache.get(record_id) or {}
             cache_value[lang] = value
+            if not (field.store and record._origin):
+                cache_value.setdefault('en_US', value)
             value = cache_value
 
         field_cache[record_id] = value
@@ -1065,6 +1069,8 @@ class Cache(object):
                     cache_values.append(None)
                 else:
                     cache_value = field_cache.get(id_) or {}
+                    if not (field.store and records._origin):
+                        cache_value.setdefault('en_US', value)
                     cache_value[lang] = value
                     cache_values.append(cache_value)
             values = cache_values
