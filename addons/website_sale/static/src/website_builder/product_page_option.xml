@@ -2,6 +2,24 @@
 <templates xml:space="preserve">
 
 <t t-name="website_sale.ProductPageOption">
+    <BuilderRow label.translate="Content Width">
+        <BuilderButtonGroup action="'previewableWebsiteConfig'" applyTo="'#product_detail'">
+            <BuilderButton
+                    title.translate="Regular"
+                    actionParam="{views: [], previewClass: 'container'}"
+                    iconImg="'/website/static/src/img/snippets_options/content_width_normal.svg'"
+            />
+            <BuilderButton
+                    title.translate="Full"
+                    actionParam="{views: ['website_sale.shop_fullwidth'], previewClass: 'container-fluid o_wsale_page_fluid'}"
+                    iconImg="'/website/static/src/img/snippets_options/content_width_full.svg'"
+            />
+            <BuilderButton title.translate="Auto">
+                Auto
+            </BuilderButton>
+        </BuilderButtonGroup>
+    </BuilderRow>
+
     <!-- Image config -->
     <BuilderRow>
         <div class="hb-container-subtitle h6 text-white">Product Images</div>
