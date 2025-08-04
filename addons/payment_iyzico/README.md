@@ -12,14 +12,14 @@ This module integrate Iyzico pay using checkout form's redirection flow.
 
 ## Module history
 
-- `18.4`
+- `19.0`
   - Integration with redirection flow odoo/odoo#210746
 
 ## Testing instructions
 
 https://docs.iyzico.com/en/add-ons/test-cards
 
-Iyzico provide different card detaits for different cases like success, failure with different scenarios.
+Iyzico provide different card details for different cases like success, failure with different cases.
 
 ### VISA
 

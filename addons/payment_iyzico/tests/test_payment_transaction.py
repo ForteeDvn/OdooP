@@ -67,17 +67,17 @@ class TestPaymentTransaction(IyzicoCommon, PaymentHttpCommon):
         self.assertEqual(form_info['method'], 'get')
         self.assertDictEqual(form_info['inputs'], {})
 
-    def test_get_tx_from_notification_data_returns_tx(self):
-        """ Test that the transaction is returned from the notification data. """
+    def test_search_by_reference_returns_tx(self):
+        """ Test that the transaction is found based on the payment data. """
         tx = self._create_transaction(flow='redirect', provider_reference='dummy_token')
-        tx_found = self.env['payment.transaction']._get_tx_from_notification_data(
-            'iyzico', self.notification_data
+        tx_found = self.env['payment.transaction']._search_by_reference(
+            'iyzico', self.payment_data
         )
         self.assertEqual(tx, tx_found)
 
-    def test_processing_notification_data_confirms_transaction(self):
-        """ Test that the transaction state is set to 'done' when the notification data indicate a
+    def test_apply_updates_confirms_transaction(self):
+        """ Test that the transaction state is set to 'done' when the payment data indicate a
         successful payment. """
         tx = self._create_transaction(flow='redirect')
-        tx._process_notification_data(self.notification_data)
+        tx._apply_updates(self.payment_data)
         self.assertEqual(tx.state, 'done')

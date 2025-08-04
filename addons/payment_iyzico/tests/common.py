@@ -20,10 +20,10 @@ class IyzicoCommon(PaymentCommon):
         }
         cls.signature = 'abc_xyz'
 
-        cls.notification_data = {
-            'conversationId': 'S00022-1',
+        cls.payment_data = {
+            'conversationId': cls.reference,
             'paymentId': '24232079',
-            'basketId': 'S00022-1',
+            'basketId':  cls.reference,
             'paidPrice': 339.25,
             'paymentStatus': 'SUCCESS',
             'token': 'dummy_token',
