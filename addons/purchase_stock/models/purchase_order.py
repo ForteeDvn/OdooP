@@ -62,12 +62,17 @@ class PurchaseOrder(models.Model):
     @api.model
     def action_purchase_order_suggest(self, domain, suggest_ctx):
         """ Adds suggested products to PO, removing products with no suggested_qty, and
-        collapsing existing po_lines into at most 1 orderline. """
+        collapsing existing po_lines into at most 1 orderline. Saves suggestion params
+        (eg. number_of_days) to ir_default, as defaults keyed by vendor. """
         po = self.browse(suggest_ctx.get("order_id"))
         po.ensure_one()
 
         product_ids = self.env['product.product'].with_context(order_id=po.id).search(domain)
         products = self.env['product.product'].with_context(suggest_ctx).browse(product_ids.ids)
+
+        partner_defaults = ('suggest_number_days', 'suggest_based_on', 'suggest_percent')
+        default_vals = {k: v for k in partner_defaults if (v := suggest_ctx.get(k)) is not None}
+        po.partner_id._save_suggest_values(default_vals)
 
         po_lines_commands = []
         for product in products:
@@ -172,6 +177,9 @@ class PurchaseOrder(models.Model):
             **super()._get_action_add_from_catalog_extra_context(),
             'warehouse_id': self.picking_type_id.warehouse_id.id if self.picking_type_id else False,
             'vendor_name': self.partner_id.display_name,
+            'vendor_saved_suggest_days': self.partner_id.suggest_number_days,
+            'vendor_saved_suggest_based_on': self.partner_id.suggest_based_on,
+            'vendor_saved_suggest_percent': self.partner_id.suggest_percent,
         }
 
     def button_approve(self, force=False):
