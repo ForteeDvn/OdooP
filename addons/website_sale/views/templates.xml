@@ -1935,12 +1935,12 @@
                             <t t-call="website_sale.pricelist_list"/>
                         </div>
                     </div>
-                    <div class="row" id="product_detail_main" data-name="Product Page"
+                    <div class="row align-items-start" id="product_detail_main" data-name="Product Page"
                         t-att-data-image_width="website.product_page_image_width"
                         t-att-data-image_layout="website.product_page_image_layout">
                         <t t-set="image_cols" t-value="website._get_product_page_proportions()"/>
                         <div
-                            t-attf-class="col-lg-#{image_cols[0]} mt-lg-4 o_wsale_product_images position-relative"
+                            t-attf-class="col-lg-#{image_cols[0]} mt-lg-4 o_wsale_product_images o_wsale_product_sticky_col position-sticky"
                             t-if="website.product_page_image_width != 'none'"
                             t-att-data-image-amount="len(product_variant._get_images() if product_variant else product._get_images())"
                         >
