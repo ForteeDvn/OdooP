@@ -4,11 +4,9 @@
 <template id="s_references_carousel" name="References Carousel">
     <section class="s_references_carousel o_cc o_cc1 pt64 pb64">
         <div class="container-fluid">
+            <h1 style="text-align: center;">Trusted references</h1>
+            <p class="lead" style="text-align: center;">We are in good company.</p>
             <div class="row">
-                <div class="col-lg-8 offset-lg-2" style="text-align: center;">
-                    <h1>Trusted references</h1>
-                    <p class="lead">We are in good company.</p>
-                </div>
                 <div class="slider col-12" style="--width: 150px; --height: 150px; --quantity: 7;">
                     <ul class="list list-unstyled">
                         <li class="item" style="--position: 1;">
