@@ -945,6 +945,154 @@ a.no-decoration {
     text-decoration: none !important;
 }
 
+
+// ==== Product Page  view =====================================================
+// =============================================================================
+
+// .container,
+// .o_wsale_product_page_opt_container_fluid {
+//     @include make-container();
+// }
+
+:where(#product_detail) {
+    &.container {
+        // @include make-container-max-widths();
+
+        &.o_wsale_product_page_opt_image_width_66_pc {
+            @include media-breakpoint-up(xxl) {
+                --o-wsale-product-images-col-max-width: 66.6666%;
+                --o-wsale-product-details-col-width: 30%;
+            }
+        }
+    }
+
+    &.container-fluid {
+        &.o_wsale_product_page_opt_image_width_50_pc,
+        &.o_wsale_product_page_opt_image_width_66_pc {
+            @include media-breakpoint-up(xl) {
+                --o-wsale-product-images-col-max-width: 58.33333%;
+                --o-wsale-product-details-col-width: 41.66667%;
+            }
+        }
+    }
+}
+
+.o_wsale_product_page_opt_image_width_none {
+    --o-wsale-product-images-col-display: none;
+}
+.o_wsale_product_page_opt_image_width_33_pc {
+    @include media-breakpoint-up(lg) {
+        --o-wsale-product-images-col-max-width: 33%;
+        --o-wsale-product-details-col-width: 66%;
+        --o-wsale-product-details-content-section-max-width: 460px;
+        --o-wsale-product-details-content-max-width: 960px;
+        --o-wsale-product-details-section-cta-order: 4;
+    }
+}
+.o_wsale_product_page_opt_image_width_50_pc,
+.o_wsale_product_page_opt_image_width_66_pc {
+    @include media-breakpoint-up(lg) {
+        --o-wsale-product-images-col-max-width: 50%;
+        --o-wsale-product-details-col-width: 50%;
+        --o-wsale-product-details-content-section-max-width: 460px;
+        --o-wsale-product-details-content-max-width: 960px;
+    }
+}
+
+.o_wsale_product_page_opt_image_width_100_pc {
+    --o-wsale-product-images-col-width: 100%;
+    --o-wsale-product-images-col-max-width: 100%;
+}
+
+.o_wsale_product_images {
+    display: var(--o-wsale-product-images-col-display);
+    flex: 0 0 auto;
+    width: var(--o-wsale-product-images-col-width, 100%);
+    max-width: var(--o-wsale-product-images-col-max-width);
+
+    @include media-breakpoint-down(lg) {
+        background-color: rgba(black, 0.03); // Use current color
+    }
+}
+
+#product_details {
+    width: var(--o-wsale-product-details-col-width);
+    max-width: var(--o-wsale-product-details-col-max-width);
+    background-color: $body-bg;
+    container: product-details / inline-size;
+}
+
+#o_wsale_product_details_content {
+    display: flex;
+    flex-direction: column;
+
+    @include media-breakpoint-up(lg) {
+        @container (min-width: 800px) {
+            width: 100%;
+            max-width: var(--o-wsale-product-details-content-max-width);
+            margin: 0 auto;
+            display: grid;
+            grid-template-areas:
+                "form form form"
+                "details details details";
+            grid-template-columns: minmax(480px, 520px) auto minmax(360px, 420px);
+            grid-template-rows: auto 1fr;
+
+            .o_wsale_product_details_content_section {
+                max-width: var(--o-wsale-product-details-content-section-max-width);
+            }
+
+            // Form now handles the top section with title, attributes, and CTA
+            form {
+                grid-area: form;
+                display: grid;
+                grid-template-areas:
+                    "left-1 spacer right"
+                    "left-2 spacer right";
+                grid-template-columns: minmax(480px, 520px) auto minmax(360px, 420px);
+                grid-template-rows: auto auto;
+
+                .o_wsale_product_details_content_section_title {
+                    grid-area: left-1;
+                }
+
+                .o_wsale_product_details_content_section_attributes {
+                    grid-area: left-2;
+                }
+
+                .o_wsale_product_details_content_section_cta {
+                    grid-area: right;
+                    grid-row: 1 / -1; // Span both rows to align with top
+                    align-self: start; // Align to top
+                    order: var(--o-wsale-product-details-section-cta-order);
+                }
+            }
+
+            .o_wsale_product_details_content_section_details {
+                grid-area: details;
+            }
+        }
+    }
+}
+
+#o-grid-product {
+    @include media-breakpoint-down(lg) {
+        .row {
+            overflow-y: auto;
+            max-height: 60vh;
+            scroll-snap-type: mandatory;
+        }
+        .o_wsale_product_page_grid_column {
+            display: contents!important; // to review
+            div[data-oe-type="image"] {
+                scroll-snap-align: center;
+            }
+        }
+    }
+}
+
+
+
 // TODO remove this styling and improve the image template on master to better
 // distinguish single / multiple images regardless of grid/carousel.
 // The goal is to constraint the height on extra long images.

@@ -2,44 +2,78 @@
 <templates xml:space="preserve">
 
 <t t-name="website_sale.ProductPageOption">
-    <BuilderRow label.translate="Content Width">
-        <BuilderButtonGroup action="'previewableWebsiteConfig'" applyTo="'#product_detail'">
+    <!-- Dummy element to allow styling this specific option container -->
+    <div class="d-none o_wsale_product_page_options"/>
+
+    <BuilderRow label.translate="Page Width">
+        <BuilderButtonGroup action="'productPageContainerWidth'" applyTo="'#product_detail'">
             <BuilderButton
-                    title.translate="Regular"
-                    actionParam="{views: [], previewClass: 'container'}"
-                    iconImg="'/website/static/src/img/snippets_options/content_width_normal.svg'"
+                title.translate="Regular"
+                actionParam="{ previewClass: 'container'}"
+                actionValue="'regular'"
+                iconImg="'/website/static/src/img/snippets_options/content_width_normal.svg'"
             />
             <BuilderButton
-                    title.translate="Full"
-                    actionParam="{views: ['website_sale.shop_fullwidth'], previewClass: 'container-fluid o_wsale_page_fluid'}"
-                    iconImg="'/website/static/src/img/snippets_options/content_width_full.svg'"
+                title.translate="Full-width"
+                id="'opt_product_page_container_full'"
+                actionParam="{ previewClass: 'container-fluid'}"
+                actionValue="'fluid'"
+                iconImg="'/website/static/src/img/snippets_options/content_width_full.svg'"
             />
-            <BuilderButton title.translate="Auto">
-                Auto
-            </BuilderButton>
+            <span class="flex-grow-1"></span>
         </BuilderButtonGroup>
     </BuilderRow>
-
-    <!-- Image config -->
-    <BuilderRow>
-        <div class="hb-container-subtitle h6 text-white">Product Images</div>
+    <BuilderRow
+        label.translate="Content Order"
+        tooltip.translate="Reverses the horizontal order of items on desktop and larger screens (mobile layout remains unchanged)"
+    >
+        <div class="d-flex align-items-baseline">
+            <BuilderCheckbox
+                applyTo="'#product_detail_main'"
+                action="'productPageContainerOrder'"
+                actionParam="{ previewClass: 'flex-lg-row-reverse'}"
+            />
+            <span style="font-size:0.9em">Flip on Desktop</span>
+        </div>
     </BuilderRow>
-    <BuilderRow label.translate="Width">
-        <BuilderButtonGroup action="'productPageImageWidth'" applyTo="'#product_detail_main'">
-            <BuilderButton title.translate="None" actionValue="'none'"
+    <BuilderRow label.translate="Images Area">
+        <BuilderButtonGroup action="'productPageImageWidth'" applyTo="'#product_detail'">
+            <BuilderButton
+                title.translate="Hide"
+                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_none'}"
+                actionValue="'none'"
                 iconImg="'/website_sale/static/src/img/snippet_options/image-width-none.svg'"
             />
-            <BuilderButton title.translate="50 percent" actionValue="'50_pc'"
+            <BuilderButton
+                title.translate="33% width"
+                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_33_pc'}"
+                actionValue="'33_pc'"
+                iconImg="'/website_sale/static/src/img/snippet_options/image-width-33.svg'"
+            />
+            <BuilderButton
+                title.translate="50% width"
+                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_50_pc'}"
+                actionValue="'50_pc'"
                 iconImg="'/website_sale/static/src/img/snippet_options/image-width-50.svg'"
             />
-            <BuilderButton title.translate="66 percent" actionValue="'66_pc'"
+            <BuilderButton
+                title.translate="66% width"
+                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_66_pc'}"
+                actionValue="'66_pc'"
                 iconImg="'/website_sale/static/src/img/snippet_options/image-width-66.svg'"
             />
-            <BuilderButton title.translate="100 percent" actionValue="'100_pc'"
+            <BuilderButton
+                title.translate="Full-width"
+                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_100_pc'}"
+                actionValue="'100_pc'"
                 iconImg="'/website_sale/static/src/img/snippet_options/image-width-100.svg'"
             />
         </BuilderButtonGroup>
     </BuilderRow>
+
+    <!-- Image config -->
+    <div class="o_wsale_design_panel_section_title ps-2 pt-2 pb-1 fw-bold">Images</div>
+    <hr class="mx-2 mt-0 mb-2"/>
     <t t-if="domState.multipleImages">
 	    <BuilderRow label.translate="Layout" applyTo="'#product_detail_main'">
 	        <BuilderSelect action="'productPageImageLayout'" id="'o_wsale_image_layout'">
@@ -105,10 +139,9 @@
 	        <BuilderButton id="'o_wsale_clear_extra_images'" type="'danger'" className="'flex-grow-1'" action="'productRemoveAllExtraImages'">Remove all</BuilderButton>
 	    </BuilderRow>
     </t>
-    <hr/>
-    <BuilderRow>
-        <div class="hb-container-subtitle h6 text-white">Product Details</div>
-    </BuilderRow>
+
+    <div class="o_wsale_design_panel_section_title ps-2 pt-2 pb-1 fw-bold">Product Details</div>
+    <hr class="mx-2 mt-0 mb-2"/>
     <BuilderRow label.translate="Purchase Style">
         <t
             t-set="CtaLargeViews"

@@ -5,7 +5,7 @@ import { ProductPageOption } from "./product_page_option";
 import { rpc } from "@web/core/network/rpc";
 import { isImageCorsProtected } from "@html_editor/utils/image";
 import { TABS } from "@html_editor/main/media/media_dialog/media_dialog";
-import { WebsiteConfigAction } from "@website/builder/plugins/customize_website_plugin";
+import { WebsiteConfigAction, PreviewableWebsiteConfigAction } from "@website/builder/plugins/customize_website_plugin";
 import { BuilderAction } from "@html_builder/core/builder_action";
 
 export const productPageSelector = "main:has(.o_wsale_product_page)";
@@ -24,6 +24,8 @@ class ProductPageOptionPlugin extends Plugin {
             title: _t("Product Page"),
         },
         builder_actions: {
+            ProductPageContainerWidthAction,
+            ProductPageContainerOrderAction,
             ProductPageImageWidthAction,
             ProductPageImageLayoutAction,
             ProductPageImageGridSpacingAction,
@@ -65,7 +67,37 @@ class ProductPageOptionPlugin extends Plugin {
                 value: productPageSelector,
             },
         ],
+        // save_handlers: this.onSave.bind(this),
     };
+
+    // async onSave() {
+    //     const pageEl = this.editable.querySelector("#product_detail");
+    //     const updateData = {};
+    //     const currentClasses = Array.from(pageEl.classList);
+    //     const productOptClasses = currentClasses.filter(className =>
+    //         className.startsWith('o_wsale_opt_')
+    //     );
+
+    //     productOptClasses.forEach(className => {
+    //         this.classToField(className, updateData);
+    //     });
+
+    //     // Save data
+    //     if (Object.keys(updateData).length > 0) {
+    //         await rpc("/shop/config/website", updateData);
+    //     }
+    // };
+
+    // classToField(className, data) {
+    //     const withoutPrefix = className.replace('o_wsale_opt_', '');
+    //     const parts = withoutPrefix.split('__');
+    //     if (parts.length >= 2) {
+    //         const value = parts.pop();
+    //         const fieldPart = parts.join('__');
+    //         data[fieldPart] = value;
+    //     }
+    // };
+
     setup() {
         const mainEl = this.document.querySelector(productPageSelector);
         if (mainEl) {
@@ -78,15 +110,16 @@ class ProductPageOptionPlugin extends Plugin {
                 this.model = "product.product";
             }
             // Different targets
+            this.productDetailEl = mainEl.querySelector("#product_detail");
             this.productDetailMain = mainEl.querySelector("#product_detail_main");
             this.productPageCarousel = mainEl.querySelector("#o-carousel-product");
             this.productPageGrid = mainEl.querySelector("#o-grid-product");
         }
     }
-    
+
     getZoomLevels() {
-        const hasImages = this.productDetailMain.dataset.image_width != "none";
-        const isFullImage = this.productDetailMain.dataset.image_width == "100_pc";
+        const hasImages = !this.productDetailEl.classList.contains("o_wsale_image_width_none");
+        const isFullImage = this.productDetailEl.classList.contains("o_wsale_image_width_100_pc");
         return [
             {
                 id: "o_wsale_zoom_hover",
@@ -126,25 +159,48 @@ class ProductPageOptionPlugin extends Plugin {
     }
 }
 
-export class ProductPageImageWidthAction extends WebsiteConfigAction {
-    static id = "productPageImageWidth";
-    static dependencies = ["customizeWebsite", "productPageOption"];
-    isApplied({ editingElement: productDetailMainEl, value }) {
-        return productDetailMainEl.dataset.image_width === value;
-    }
-    getValue({ editingElement: productDetailMainEl }) {
-        return productDetailMainEl.dataset.image_width;
-    }
-    async apply({ value }) {
-        if (value === "100_pc") {
-            const defaultZoomOption = "website_sale.product_picture_magnify_click";
-            await super.apply({
-                params: {
-                    views: this.dependencies.productPageOption.getDisabledOtherZoomViews(defaultZoomOption),
-                },
-            });
+export class ProductPageContainerWidthAction extends PreviewableWebsiteConfigAction {
+    static id = "productPageContainerWidth";
+    static dependencies = ["customizeWebsite", "productPageOption", "history"];
+
+    async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
+        super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
+
+        if (!isPreviewing) {
+            rpc("/shop/config/website", { product_page_container: value });
         }
-        await rpc("/shop/config/website", { product_page_image_width: value });
+    }
+}
+export class ProductPageContainerOrderAction extends PreviewableWebsiteConfigAction {
+    static id="productPageContainerOrder";
+
+    async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
+        super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
+
+        if (!isPreviewing) {
+            rpc("/shop/config/website", { product_page_order: value });
+        }
+    }
+}
+
+export class ProductPageImageWidthAction extends PreviewableWebsiteConfigAction {
+    static id = "productPageImageWidth";
+    static dependencies = ["customizeWebsite", "productPageOption", "history"];
+
+    async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
+        super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
+
+        if (!isPreviewing) {
+            if (value === "100_pc") {
+                const defaultZoomOption = "website_sale.product_picture_magnify_click";
+                await super.apply({
+                    params: {
+                        views: this.dependencies.productPageOption.getDisabledOtherZoomViews(defaultZoomOption),
+                    },
+                });
+            }
+            rpc("/shop/config/website", { product_page_image_width: value });
+        }
     }
 }
 export class ProductPageImageLayoutAction extends WebsiteConfigAction {
@@ -362,7 +418,7 @@ export class ProductReplaceMainImageAction extends BaseProductPageAction {
         const image = productDetailMainEl.querySelector(
             `[data-oe-model="${this.model}"][data-oe-field=image_1920] img`
         );
-        image.dispatchEvent(new Event("dblclick", { bubbles: true }));
+        image?.dispatchEvent(new Event("dblclick", { bubbles: true }));
     }
 }
 

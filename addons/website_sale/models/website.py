@@ -138,6 +138,15 @@ class Website(models.Model):
         inverse_name='website_id',
     )
 
+    product_page_container = fields.Selection(
+        selection=[
+            ('regular', "Regular"),
+            ('fluid', "Full-width"),
+        ],
+    )
+
+    product_page_order = fields.Boolean(string="Invert main columns order")
+
     product_page_image_layout = fields.Selection(
         selection=[
             ('carousel', "Carousel"),
@@ -149,6 +158,7 @@ class Website(models.Model):
     product_page_image_width = fields.Selection(
         selection=[
             ('none', "Hidden"),
+            ('33_pc', "33 %"),
             ('50_pc', "50 %"),
             ('66_pc', "66 %"),
             ('100_pc', "100 %"),
