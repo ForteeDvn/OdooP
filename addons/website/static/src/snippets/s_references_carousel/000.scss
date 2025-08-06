@@ -42,10 +42,24 @@
     }
 }
 
-// Pause animation when website is in edit mode
-body.editor_enable .s_references_carousel .item {
-    animation-play-state: paused;
-    // Position items properly when animation is paused to prevent overlapping
-    // Calculate left position based on item position and width
-    left: calc((var(--position) - 1) * var(--width));
+// Style the references carousel when in edit mode
+body.editor_enable .s_references_carousel {
+    .item {
+        animation-play-state: paused;
+        // Position items properly when animation is paused to prevent overlapping
+        // Calculate left position based on item position and width
+        left: calc((var(--position) - 1) * var(--width));
+        position: relative;
+        left: unset !important;
+    }
+
+    ul {
+        display: flex;
+        flex-wrap: wrap;
+        min-width: unset;
+    }
+
+    .slider {
+        height: unset;
+    }
 }

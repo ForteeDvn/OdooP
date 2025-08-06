@@ -15,6 +15,7 @@ class ReferencesCarouselOptionPlugin extends Plugin {
         ],
         on_will_clone_handlers: [this.onWillClone.bind(this)],
         on_cloned_handlers: [this.onCloned.bind(this)],
+        on_remove_handlers: [this.onRemove.bind(this)],
     };
     }
 
@@ -40,8 +41,11 @@ class ReferencesCarouselOptionPlugin extends Plugin {
             const liItem = originalEl._cloneTarget;
             const clonedLi = liItem.cloneNode(true);
             
-            // Insert the cloned li after the original li
-            liItem.insertAdjacentElement('afterend', clonedLi);
+            // Insert the cloned li at the end of the list
+            const list = liItem.closest('.list');
+            if (list) {
+                list.appendChild(clonedLi);
+            }
             
             // Update the position and quantity
             const slider = clonedLi.closest('.slider');
@@ -64,6 +68,24 @@ class ReferencesCarouselOptionPlugin extends Plugin {
                 cloneEl.style.setProperty('--position', items.length);
                 // Update the quantity on the slider
                 slider.style.setProperty('--quantity', items.length);
+            }
+        }
+    }
+
+    onRemove(removedEl) {
+        // If we removed a li.item element, update the positions and quantity
+        if (removedEl && removedEl.matches('.s_references_carousel .item')) {
+            const slider = removedEl.closest('.slider');
+            if (slider) {
+                const remainingItems = slider.querySelectorAll('.item');
+                
+                // Update positions of all remaining items
+                remainingItems.forEach((item, index) => {
+                    item.style.setProperty('--position', index + 1);
+                });
+                
+                // Update the quantity on the slider
+                slider.style.setProperty('--quantity', remainingItems.length);
             }
         }
     }
