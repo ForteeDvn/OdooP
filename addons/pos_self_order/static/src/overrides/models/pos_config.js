@@ -12,4 +12,7 @@ patch(PosConfig.prototype, {
         const session = this.models["pos.session"].getFirst();
         return super.shouldLoadOrder || session._self_ordering;
     },
+    get isSelfOrdering() {
+        return this.self_ordering_mode === "mobile" && this.self_ordering_service_mode === "table";
+    },
 });
