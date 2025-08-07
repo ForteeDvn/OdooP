@@ -55,6 +55,7 @@ export class CustomizeWebsitePlugin extends Plugin {
             }
         }),
         save_handlers: this.onSave.bind(this),
+        discard_handlers: this.onDiscard.bind(this),
     };
 
     async onSave() {
@@ -67,6 +68,29 @@ export class CustomizeWebsitePlugin extends Plugin {
             });
         }
     }
+
+    onDiscard() {
+        const original_theme_data = JSON.parse(
+            localStorage.getItem("website-theme-data-rollback") || "[]"
+        );
+        localStorage.setItem("website-theme-data-rollback", "[]");
+        if (original_theme_data.length) {
+            rpc("/website/theme_customize_data_multiple", { dataList: original_theme_data });
+        }
+
+        const original_backend_values = JSON.parse(
+            localStorage.getItem("website-customization-rollback") || "[]"
+        );
+        localStorage.setItem("website-customization-rollback", "[]");
+        if (original_backend_values.length) {
+            this.services.orm.call("web_editor.assets", "make_scss_customizations", [
+                original_backend_values,
+            ]);
+        }
+
+        this.reloadBundles();
+    }
+
     cache = {};
     activeRecords = {};
     activeTemplateViews = {};
@@ -189,10 +213,41 @@ export class CustomizeWebsitePlugin extends Plugin {
         await this.makeSCSSCusto(url, colors, nullValue);
     }, 0);
     async makeSCSSCusto(url, values, defaultValue = "null") {
+        debugger;
         Object.keys(values).forEach((key) => {
             values[key] = values[key] || defaultValue;
         });
-        await this.services.orm.call("web_editor.assets", "make_scss_customization", [url, values]);
+        const old_values = await this.services.orm.call(
+            "web_editor.assets",
+            "make_scss_customization",
+            [url, values]
+        );
+        const original_backend_values = JSON.parse(
+            localStorage.getItem("website-customization-rollback") || "[]"
+        );
+        old_values.forEach((old_value) => {
+            const [key, value] = old_value.replaceAll("'", "").split(": ");
+            if (
+                original_backend_values.length === 0 ||
+                !original_backend_values.some(
+                    (original_backend_value) => url === original_backend_value.url
+                )
+            ) {
+                original_backend_values.push({
+                    url: url,
+                    data: {},
+                });
+            }
+            original_backend_values.forEach((original_backend_value) => {
+                if (original_backend_value.url === url && !(key in original_backend_value.data)) {
+                    original_backend_value.data[key] = value;
+                }
+            });
+        });
+        localStorage.setItem(
+            "website-customization-rollback",
+            JSON.stringify(original_backend_values)
+        );
     }
     reloadBundles = debounce(this._reloadBundles.bind(this), 0);
     async _reloadBundles() {
@@ -687,13 +742,58 @@ export class WebsiteConfigAction extends BuilderAction {
                 defs.map((def) => def.resolve());
                 return;
             } else {
+                debugger;
                 rpc("/website/theme_customize_data", {
                     is_view_data: isViewData,
                     enable: [...aggregatedToEnable],
                     disable: [...aggregatedToDisable],
                     reset_view_arch: shouldReset,
                 })
-                    .then(() => Promise.all(defs.map((def) => def.resolve())))
+                    .then((r) => {
+                        Promise.all(defs.map((def) => def.resolve()));
+
+                        const original_theme_data = JSON.parse(
+                            localStorage.getItem("website-theme-data-rollback") || "[]"
+                        );
+                        // Collapses all the rollback steps into a single one
+                        // Example:
+                        // I have A enabled
+                        // To enable B I have to disable A and enable B
+                        // to then enable C I have to disable B and enable C
+                        // and to enable D I have to disable C and enable D
+                        // If I wanto to roll back to the original status, I
+                        // just need to disable D and enable A, I can skip all
+                        // the intermediate steps
+                        original_theme_data.forEach((theme_data) => {
+                            // Check if it's the same operation
+                            if (
+                                JSON.stringify(theme_data.all) === JSON.stringify(r.all) &&
+                                theme_data.is_view_data === r.is_view_data &&
+                                theme_data.reset_view_arch === r.reset_view_arch
+                            ) {
+                                // If A -> B and B -> C, then A -> C
+                                const valsToDisable = theme_data.disable;
+                                valsToDisable.forEach((val) => {
+                                    if (r.enable.includes(val)) {
+                                        theme_data.disable = theme_data.disable.filter(
+                                            (data) => data != val
+                                        );
+                                        r.enable = r.enable.filter((data) => data != val);
+                                    }
+                                });
+                                theme_data.enable = theme_data.enable.concat(r.enable);
+                                theme_data.disable = theme_data.disable.concat(r.disable);
+                                r = null;
+                            }
+                        });
+                        if (r) {
+                            original_theme_data.push(r);
+                        }
+                        localStorage.setItem(
+                            "website-theme-data-rollback",
+                            JSON.stringify(original_theme_data)
+                        );
+                    })
                     .catch(() => Promise.all(defs.map((def) => def.reject())));
             }
         }, 0);

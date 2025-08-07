@@ -1,9 +1,17 @@
+import {
+    getCurrentShadow,
+    getDefaultShadow,
+    SetShadowAction,
+    SetShadowModeAction,
+    shadowToString,
+} from "@html_builder/plugins/shadow_option_plugin";
 import { registry } from "@web/core/registry";
 import { Plugin } from "@html_editor/plugin";
 import { withSequence } from "@html_editor/utils/resource";
 import { rpc } from "@web/core/network/rpc";
 import { after, SNIPPET_SPECIFIC_NEXT } from "@html_builder/utils/option_sequence";
 import { BuilderAction } from "@html_builder/core/builder_action";
+import { StyleAction } from "@html_builder/core/core_builder_action_plugin";
 
 export const FOOTER_TEMPLATE = SNIPPET_SPECIFIC_NEXT;
 export const FOOTER_WIDTH = after(FOOTER_TEMPLATE);
@@ -67,6 +75,9 @@ class FooterOptionPlugin extends Plugin {
         ],
         builder_actions: {
             WebsiteConfigFooterAction,
+            StyleActionFooterAction,
+            SetShadowModeFooterAction,
+            SetShadowFooterAction,
         },
         on_prepare_drag_handlers: this.prepareDrag.bind(this),
         unremovable_node_predicates: (node) => node.id === "o_footer_scrolltop",
@@ -107,6 +118,7 @@ export class WebsiteConfigFooterAction extends BuilderAction {
         return true;
     }
     async apply({ params: { vars, view }, selectableContext }) {
+        debugger;
         const possibleValues = new Set();
         for (const item of selectableContext.items) {
             for (const a of item.getActions()) {
@@ -125,6 +137,68 @@ export class WebsiteConfigFooterAction extends BuilderAction {
                 possible_values: [...possibleValues],
             }),
         ]);
+    }
+}
+
+export class StyleActionFooterAction extends StyleAction {
+    static id = "styleActionFooter";
+    static dependencies = ["customizeWebsite", "color"];
+    setup() {
+        this.preview = false;
+        this.dependencies.customizeWebsite.withCustomHistory(this);
+    }
+    getValue(...args) {
+        const { params } = args[0];
+        const value = super.getValue(...args);
+        if (params.mainParam === "border-width") {
+            return value.replace(/(^|\s)0px/gi, "").trim() || value;
+        }
+        return value;
+    }
+    async apply({ params, value }) {
+        debugger;
+        const styleName = params.mainParam;
+
+        if (styleName === "border-color") {
+            return this.dependencies.customizeWebsite.customizeWebsiteColors({
+                "footer-border-color": value,
+            });
+        }
+        return this.dependencies.customizeWebsite.customizeWebsiteVariables({
+            [`footer-${styleName}`]: value,
+        });
+    }
+}
+
+export class SetShadowModeFooterAction extends SetShadowModeAction {
+    static id = "setShadowModeFooter";
+    static dependencies = ["customizeWebsite"];
+    setup() {
+        this.preview = false;
+        this.dependencies.customizeWebsite.withCustomHistory(this);
+    }
+    async apply({ value: shadowMode }) {
+        const defaultShadow = shadowMode === "none" ? "none" : getDefaultShadow(shadowMode);
+        return this.dependencies.customizeWebsite.customizeWebsiteVariables({
+            "footer-box-shadow": defaultShadow,
+        });
+    }
+}
+
+export class SetShadowFooterAction extends SetShadowAction {
+    static id = "setShadowFooter";
+    static dependencies = ["customizeWebsite"];
+    setup() {
+        this.preview = false;
+        this.dependencies.customizeWebsite.withCustomHistory(this);
+    }
+    async apply({ editingElement, params: { mainParam: attributeName }, value }) {
+        const shadow = getCurrentShadow(editingElement);
+        shadow[attributeName] = value;
+
+        return this.dependencies.customizeWebsite.customizeWebsiteVariables({
+            "footer-box-shadow": shadowToString(shadow),
+        });
     }
 }
 
