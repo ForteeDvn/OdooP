@@ -104,8 +104,8 @@
 </t>
 
 <t t-name="website.FooterBorder">
-    <BorderConfigurator label.translate="Border"/>
-    <ShadowOption/>
+    <BorderConfigurator label.translate="Border" action="'styleActionFooter'"/>
+    <ShadowOption setShadowModeAction="'setShadowModeFooter'" setShadowAction="'setShadowFooter'"/>
 </t>
 
 <t t-name="website.FooterScrollToTopOption">
