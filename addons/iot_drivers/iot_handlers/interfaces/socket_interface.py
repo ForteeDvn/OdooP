@@ -59,8 +59,8 @@ class SocketInterface(Interface):
         # If the socket was already closed, a bad file descriptor OSError will be
         # raised. This can happen if the IngenicoDriver thread initiated the
         # disconnect itself.
-        contextlib.suppress(OSError)
-        old_dev.shutdown(socket.SHUT_RD)
+        with contextlib.suppress(OSError):
+            old_dev.shutdown(socket.SHUT_RD)
         old_dev.close()
 
         if driver_thread:

@@ -7,7 +7,10 @@ import logging
 
 from odoo.addons.iot_drivers.interface import Interface
 from odoo.addons.iot_drivers.tools.helpers import download_from_url, unzip_file
-from odoo.addons.iot_drivers.iot_handlers.drivers.ctypes_terminal import import_ctypes_library, create_ctypes_string_buffer
+from odoo.addons.iot_drivers.iot_handlers.drivers.ctypes_terminal_driver import (
+    import_ctypes_library,
+    create_ctypes_string_buffer,
+)
 
 _logger = logging.getLogger(__name__)
 

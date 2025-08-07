@@ -10,7 +10,7 @@ import win32print
 import pywintypes
 import ghostscript
 
-from odoo.addons.iot_drivers.iot_handlers.drivers.printer_base import PrinterDriverBase
+from odoo.addons.iot_drivers.iot_handlers.drivers.printer_driver_base import PrinterDriverBase
 from odoo.addons.iot_drivers.tools import helpers
 from odoo.tools.mimetypes import guess_mimetype
 from odoo.addons.iot_drivers.main import print_lock

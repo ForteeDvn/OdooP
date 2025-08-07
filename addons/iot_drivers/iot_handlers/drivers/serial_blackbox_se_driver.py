@@ -4,7 +4,11 @@ import logging
 import serial
 
 from odoo.addons.iot_drivers.event_manager import event_manager
-from odoo.addons.iot_drivers.iot_handlers.drivers.serial_base import SerialDriver, SerialProtocol, serial_connection
+from odoo.addons.iot_drivers.iot_handlers.drivers.serial_driver_base import (
+    SerialDriver,
+    SerialProtocol,
+    serial_connection,
+)
 
 _logger = logging.getLogger(__name__)
 

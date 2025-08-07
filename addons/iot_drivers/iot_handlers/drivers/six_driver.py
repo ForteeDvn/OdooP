@@ -5,7 +5,7 @@ import ctypes
 from time import sleep
 from logging import getLogger
 
-from odoo.addons.iot_drivers.iot_handlers.drivers.ctypes_terminal import (
+from odoo.addons.iot_drivers.iot_handlers.drivers.ctypes_terminal_driver import (
     CtypesTerminalDriver,
     import_ctypes_library,
     CTYPES_BUFFER_SIZE,
@@ -23,7 +23,7 @@ class SixDriver(CtypesTerminalDriver):
     connection_type = 'tim'
 
     def __init__(self, identifier, device):
-        super(SixDriver, self).__init__(identifier, device)
+        super().__init__(identifier, device)
         self.device_name = 'Six terminal %s' % self.device_identifier
         self.device_manufacturer = 'Six'
 
@@ -55,11 +55,8 @@ class SixDriver(CtypesTerminalDriver):
         ]
 
     def processTransaction(self, transaction):
-        if transaction['amount'] <= 0:
-            return self.send_status(error='The terminal cannot process null transactions.', request_data=transaction)
-
-        # Notify PoS about the transaction start
-        self.send_status(stage='WaitingForCard', request_data=transaction)
+        if not self._preprocess_transaction(transaction):
+            return
 
         # Transaction buffers
         ctypes_int_buffer_size = ctypes.c_int(CTYPES_BUFFER_SIZE)
@@ -77,8 +74,7 @@ class SixDriver(CtypesTerminalDriver):
                 ctypes.cast(self.dev, ctypes.c_void_p),  # t_terminal_manager *terminal_manager
                 transaction['posId'].encode(),  # char *pos_id
                 ctypes.c_int(transaction['userId']),  # int user_id
-                ctypes.c_int(1) if transaction['transactionType'] == 'Payment' else ctypes.c_int(2),
-                # int transaction_type
+                ctypes.c_int(1) if transaction['transactionType'] == 'Payment' else ctypes.c_int(2),  # int transaction_type
                 ctypes.c_int(transaction['amount']),  # int amount
                 transaction['currency'].encode(),  # char *currency_str
                 transaction_id,  # char *transaction_id
@@ -125,7 +121,7 @@ class SixDriver(CtypesTerminalDriver):
             )
 
     def cancelTransaction(self, transaction):
-        self.send_status(stage='waitingCancel', request_data=transaction)
+        super().cancelTransaction(transaction)
         try:
             if not self.TIMAPI.six_cancel_transaction(ctypes.cast(self.dev, ctypes.c_void_p)):
                 self.send_status(stage='Cancel', error='Transaction could not be cancelled', request_data=transaction)

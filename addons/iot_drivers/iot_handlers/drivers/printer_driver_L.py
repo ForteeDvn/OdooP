@@ -17,7 +17,7 @@ import re
 import time
 
 from odoo.addons.iot_drivers.connection_manager import connection_manager
-from odoo.addons.iot_drivers.iot_handlers.drivers.printer_base import PrinterDriverBase
+from odoo.addons.iot_drivers.iot_handlers.drivers.printer_driver_base import PrinterDriverBase
 from odoo.addons.iot_drivers.main import print_lock
 from odoo.addons.iot_drivers.tools import helpers, wifi
 

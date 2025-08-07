@@ -4,7 +4,7 @@ import ctypes
 import datetime
 import logging
 
-from odoo.addons.iot_drivers.iot_handlers.drivers.ctypes_terminal import (
+from odoo.addons.iot_drivers.iot_handlers.drivers.ctypes_terminal_driver import (
     CtypesTerminalDriver,
     ulong_pointer,  # noqa: F401
     double_pointer,  # noqa: F401
@@ -34,7 +34,7 @@ class WorldlineDriver(CtypesTerminalDriver):
     connection_type = 'ctep'
 
     def __init__(self, identifier, device):
-        super(WorldlineDriver, self).__init__(identifier, device)
+        super().__init__(identifier, device)
         self.device_name = 'Worldline terminal %s' % self.device_identifier
         self.device_manufacturer = 'Worldline'
 
@@ -56,14 +56,8 @@ class WorldlineDriver(CtypesTerminalDriver):
         self.easyCTEP.abortTransaction.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
 
     def processTransaction(self, transaction):
-        if transaction['amount'] <= 0:
-            return self.send_status(error='The terminal cannot process negative or null transactions.',
-                                    request_data=transaction)
-
-        # Force to wait before starting the transaction if necessary
-        self._check_transaction_delay()
-        # Notify transaction start
-        self.send_status(stage='WaitingForCard', request_data=transaction)
+        if not self._preprocess_transaction(transaction):
+            return
 
         # Transaction
         merchant_receipt = create_ctypes_string_buffer()
@@ -73,8 +67,10 @@ class WorldlineDriver(CtypesTerminalDriver):
         transaction_id = transaction['TransactionID']
         transaction_amount = transaction['amount'] / 100
         transaction_action_identifier = transaction['actionIdentifier']
-        _logger.info('start transaction #%d amount: %f action_identifier: %d', transaction_id, transaction_amount,
-                     transaction_action_identifier)
+        _logger.info(
+            'start transaction #%d amount: %f action_identifier: %d',
+            transaction_id, transaction_amount, transaction_action_identifier
+        )
         result = self.easyCTEP.startTransaction(
             ctypes.byref(self.dev),  # std::shared_ptr<ect::CTEPTerminal> trm
             ctypes.c_char_p(str(transaction_amount).encode('utf-8')),  # char const* amount
@@ -105,7 +101,8 @@ class WorldlineDriver(CtypesTerminalDriver):
             # Transaction failed
             if error_code not in IGNORE_ERRORS:
                 error_msg = '%s (Error code: %s)' % (
-                    TERMINAL_ERRORS.get(error_code, 'Transaction was not processed correctly'), error_code)
+                    TERMINAL_ERRORS.get(error_code, 'Transaction was not processed correctly'), error_code
+                )
                 _logger.info(error_msg)
                 self.send_status(error=error_msg, request_data=transaction)
             # Transaction was cancelled
@@ -116,14 +113,13 @@ class WorldlineDriver(CtypesTerminalDriver):
             self.send_status(disconnected=True, request_data=transaction)
 
     def cancelTransaction(self, transaction):
-        # Force to wait before starting the transaction if necessary
-        self._check_transaction_delay()
-        self.send_status(stage='waitingCancel', request_data=transaction)
+        super().cancelTransaction(transaction)
 
         error_code = create_ctypes_string_buffer()
         _logger.info("cancel transaction request")
-        result = self.easyCTEP.abortTransaction(ctypes.byref(self.dev),
-                                                error_code)  # std::shared_ptr<ect::CTEPTerminal> trm
+        result = self.easyCTEP.abortTransaction(
+            ctypes.byref(self.dev), error_code
+        )  # std::shared_ptr<ect::CTEPTerminal> trm
         _logger.debug("end cancel transaction request")
 
         if not result:

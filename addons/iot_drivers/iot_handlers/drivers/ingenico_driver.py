@@ -394,7 +394,7 @@ class OutgoingIngenicoMessage(IngenicoMessage):
 
         :param bytearray msg: the message to calculate the CRC for
         """
-        return unhexlify(f'{crc32(msg):08x}')
+        return crc32(msg).to_bytes(4, byteorder='big')
 
     @classmethod
     def _generateTag(cls, tagName, content):
@@ -517,7 +517,7 @@ class OutgoingIngenicoMessage(IngenicoMessage):
                         self._generateTag("ResultCode", self.resultCode)
         elif messageTypeId == message_types["TransactionRequest"]:
             inner_body = (
-                self._generateTag("TransactionId", unhexlify(f'{int(self.transactionId):016x}'))
+                self._generateTag("TransactionId", int(self.transactionId).to_bytes(8, byteorder='big'))
                 + self._generateTag(
                     "Group_TransactionData",
                     self._generateTag("Amount", int(str(self.amount), 16).to_bytes(4, byteorder='big')),
@@ -774,8 +774,8 @@ class IngenicoDriver(Driver):
         # changing the architecture of Interface and how interfaces and drivers can
         # talk to each other.
         sock = socket_devices[self.device_identifier].dev
-        contextlib.suppress(OSError)
-        sock.shutdown(socket.SHUT_RD)
+        with contextlib.suppress(OSError):
+            sock.shutdown(socket.SHUT_RD)
         sock.close()
 
         super().disconnect()
