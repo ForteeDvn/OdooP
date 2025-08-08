@@ -920,9 +920,19 @@ class TestUblBis3(AccountTestInvoicingCommon):
             ],
         })
         invoice.action_post()
+
+        self.env['account.payment.register']\
+            .with_context(active_model='account.move', active_ids=invoice.ids)\
+            .create({'payment_date': '2018-07-01'})\
+            ._create_payments()
+        # TODO: check we only paid the discounted amount
+        self.assertRecordValues(invoice, [{'amount_residual': 0.0}])
+
+        invoice = invoice.with_context(test_beg_testcase06_discount_with_cash_payment=True)  # TODO: remove
         self.env['account.move.send']._generate_and_send_invoices(invoice, sending_methods=['manual'])
         self.assertTrue(invoice.ubl_cii_xml_id)
 
+        # Note: in the test case `PaymentID` is `Invoice 2019000005` even though `ID` is `2019000006`
         xpath = '''
             <xpath expr="//*[local-name()='ID']" position="replace"
                 xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"
@@ -939,7 +949,7 @@ class TestUblBis3(AccountTestInvoicingCommon):
             <xpath expr="//*[local-name()='PaymentMeans']/*[local-name()='PaymentID' and text()='INV/2018/00001']" position="replace"
                 xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"
                 xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2">
-                <cbc:PaymentID>Invoice 2019000006</cbc:PaymentID>
+                <cbc:PaymentID>Invoice 2019000005</cbc:PaymentID>
             </xpath>
             <xpath expr="//*[local-name()='PaymentTerms']/*[local-name()='Note' and text()='Payment terms: 31 Days, 2% Early Payment Discount under 14 days']" position="replace"
                 xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"
@@ -976,6 +986,7 @@ class TestUblBis3(AccountTestInvoicingCommon):
 
     def test_beg_testcase06_discount_with_cash_payment_old(self):
         self.env['ir.config_parameter'].sudo().set_param('account_edi_ubl_cii.use_new_dict_to_xml_helpers', False)
+        # TODO: ?: won't fix? (AllowanceCharge node filtering)
         self.test_beg_testcase06_discount_with_cash_payment()
 
     def test_beg_testcase10_invoice_in_usd_and_eur_vat_21(self):
