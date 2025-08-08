@@ -570,8 +570,21 @@ patch(PosStore.prototype, {
 
     computeDiscountProductIdsForAllRewards(data) {
         const products = this.models[data.model].readMany(data.ids);
+        const productsSerialized = products.map((p) => {
+            return {
+                product: p,
+                serialized: p.serialize(),
+            };
+        });
+
         for (const reward of this.models["loyalty.reward"].getAll()) {
+<<<<<<< 4a8fc35bcd9a322af744ae2ef840156cb5fed19b:addons/pos_loyalty/static/src/app/services/pos_store.js
             this.computeDiscountProductIds(reward, products);
+||||||| e6316821e1b8407199d2fc5e6c33a237d54f0b69:addons/pos_loyalty/static/src/overrides/models/pos_store.js
+            this.compute_discount_product_ids(reward, products);
+=======
+            this.compute_discount_product_ids(reward, products, productsSerialized);
+>>>>>>> d0a3ece5f16d2d1bd42fd07a93190414c0defd89:addons/pos_loyalty/static/src/overrides/models/pos_store.js
         }
     },
 
@@ -590,7 +603,14 @@ patch(PosStore.prototype, {
         }
     },
 
+<<<<<<< 4a8fc35bcd9a322af744ae2ef840156cb5fed19b:addons/pos_loyalty/static/src/app/services/pos_store.js
     computeDiscountProductIds(reward, products) {
+||||||| e6316821e1b8407199d2fc5e6c33a237d54f0b69:addons/pos_loyalty/static/src/overrides/models/pos_store.js
+    compute_discount_product_ids(reward, products) {
+=======
+    compute_discount_product_ids(reward, products, productsSerialized = []) {
+        // TODO: remove products parameter in master
+>>>>>>> d0a3ece5f16d2d1bd42fd07a93190414c0defd89:addons/pos_loyalty/static/src/overrides/models/pos_store.js
         const reward_product_domain = JSON.parse(reward.reward_product_domain);
         if (!reward_product_domain) {
             return;
@@ -601,7 +621,12 @@ patch(PosStore.prototype, {
         try {
             reward.update({
                 all_discount_product_ids: [
-                    ["link", ...products.filter((p) => domain.contains(p.serialize()))],
+                    [
+                        "link",
+                        ...productsSerialized
+                            .filter((p) => domain.contains(p.serialized))
+                            .map((p) => p.product),
+                    ],
                 ],
             });
         } catch (error) {
