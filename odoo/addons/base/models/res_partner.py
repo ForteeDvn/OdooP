@@ -212,7 +212,8 @@ class ResPartner(models.Model):
     name = fields.Char(index=True, default_export_compatible=True)
     complete_name = fields.Char(compute='_compute_complete_name', store=True, index=True)
     parent_id: ResPartner = fields.Many2one('res.partner', string='Related Company', index=True)
-    parent_name = fields.Char(related='parent_id.name', readonly=True, string='Parent name')
+    # It's Stored intentionally and will act in place of `company_name`
+    parent_name = fields.Char(related='parent_id.name', readonly=False, store=True, string='Parent name')
     child_ids: ResPartner = fields.One2many('res.partner', 'parent_id', string='Contact', domain=[('active', '=', True)], context={'active_test': False})
     ref = fields.Char(string='Reference', index=True)
     lang = fields.Selection(_lang_get, string='Language',
@@ -302,9 +303,8 @@ class ResPartner(models.Model):
         'res.partner', string='Commercial Entity',
         compute='_compute_commercial_partner', store=True,
         recursive=True, index=True)
-    commercial_company_name = fields.Char('Company Name Entity', compute='_compute_commercial_company_name',
+    commercial_company_name = fields.Char('Company Name Entity', related='commercial_partner_id.name',
                                           store=True)
-    company_name = fields.Char('Company Name')
     barcode = fields.Char(help="Use a barcode to identify this contact.", copy=False, company_dependent=True)
 
     # hack to allow using plain browse record in qweb views, and used in ir.qweb.field.contact
@@ -388,7 +388,7 @@ class ResPartner(models.Model):
                 name = f"{self.commercial_company_name or self.sudo().parent_id.name}, {name}"
         return name.strip()
 
-    @api.depends('is_company', 'name', 'parent_id.name', 'type', 'company_name', 'commercial_company_name')
+    @api.depends('is_company', 'name', 'parent_id.name', 'type', 'commercial_company_name')
     def _compute_complete_name(self):
         for partner in self:
             partner.complete_name = partner.with_context({})._get_complete_name()
@@ -918,6 +918,16 @@ class ResPartner(models.Model):
         for partner, values in zip(partners, vals_list):
             if 'lang' not in values and partner.parent_id:
                 partner._compute_lang()
+            if values.get('parent_name') and not partner.parent_id:
+                # Create parent company if we got 'parent_name'
+                parent_values = dict(name=values.get('parent_name'), vat=partner.vat)
+                parent_values.update(self._convert_fields_to_values(self._address_fields()))
+                parent_company = self.create(parent_values)
+                # Set new company as parent
+                partner.write({
+                    'parent_id': parent_company.id,
+                    'child_ids': [Command.update(partner_id, dict(parent_id=parent_company.id)) for partner_id in partner.child_ids.ids]
+                })
 
         if self.env.context.get('_partners_skip_fields_sync'):
             return partners
@@ -979,20 +989,6 @@ class ResPartner(models.Model):
             partner._children_sync(vals)
             partner._handle_first_contact_creation()
         return partners
-
-    def create_company(self):
-        self.ensure_one()
-        if self.company_name:
-            # Create parent company
-            values = dict(name=self.company_name, is_company=True, vat=self.vat)
-            values.update(self._convert_fields_to_values(self._address_fields()))
-            new_company = self.create(values)
-            # Set new company as my parent
-            self.write({
-                'parent_id': new_company.id,
-                'child_ids': [Command.update(partner_id, dict(parent_id=new_company.id)) for partner_id in self.child_ids.ids]
-            })
-        return True
 
     def open_commercial_entity(self):
         """ Utility method used to add an "Open Company" button in partner views """
