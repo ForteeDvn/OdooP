@@ -40,3 +40,11 @@ class ProductProduct(models.Model):
 
     def _get_line_header(self):
         return self.name
+
+    def _get_image_1024_url(self):
+        """ Returns the local url of the product main image.
+        Note: self.ensure_one()
+        :rtype: str
+        """
+        self.ensure_one()
+        return self.env['website'].image_url(self, 'image_1024')

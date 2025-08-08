@@ -205,7 +205,7 @@
                                         <a t-att-href="product.website_url" class="d-flex align-items-center gap-2 text-decoration-none text-truncate">
                                             <t t-set="combination_info" t-value="product._get_combination_info_variant()"/>
                                             <div class="o_mini_product_img_container flex-shrink-0">
-                                                <img t-attf-src="/web/image/product.product/#{product.id}/image_128"
+                                                <img t-att-src="product._get_image_1024_url()"
                                                     t-att-class="
                                                         'img-fluid flex-shrink-0 w-100 h-100 rounded border object-fit-cover ' + (
                                                         'o_img_ratio_4_3' if is_view_active('website_sale.products_thumb_4_3') else
@@ -249,7 +249,7 @@
                                         <t t-set="combination_info" t-value="product._get_combination_info_variant()"/>
                                         <a t-att-href="product.website_url">
                                             <img
-                                                t-attf-src="/web/image/product.product/#{product.id}/image_512"
+                                                t-att-src="product._get_image_1024_url()"
                                                 t-att-class="
                                                     'img img-fluid w-100 h-100 object-fit-cover border rounded ' + ('o_img_ratio_4_3' if is_view_active('website_sale.products_thumb_4_3') else
                                                     'o_img_ratio_4_5' if is_view_active('website_sale.products_thumb_4_5') else
