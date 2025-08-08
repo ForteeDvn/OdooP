@@ -822,9 +822,9 @@ class Website(models.Model):
     def _get_product_page_grid_image_spacing_classes(self):
         spacing_map = {
             'none': 'm-0',
-            'small': 'm-1',
-            'medium': 'm-2',
-            'big': 'm-3',
+            'small': 'mx-1 mb-1',
+            'medium': 'mx-2 mb-2',
+            'big': 'mx-3 mb-3',
         }
         return spacing_map.get(self.product_page_image_spacing)
 

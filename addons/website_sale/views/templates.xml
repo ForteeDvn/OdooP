@@ -1950,17 +1950,15 @@
                     <div class="row align-items-start" id="product_detail_main" data-name="Product Page"
                         t-att-data-image_width="website.product_page_image_width"
                         t-att-data-image_layout="website.product_page_image_layout">
-                        <!-- <t t-set="image_cols" t-value="website._get_product_page_proportions()"/> -->
                         <div
-                            t-attf-class="col mt-lg-4 o_wsale_product_images o_wsale_product_sticky_col position-sticky"
-                            t-if="website.product_page_image_width != 'none'"
+                            t-attf-class="col pt-lg-4 o_wsale_product_images o_wsale_product_sticky_col position-sticky"
                             t-att-data-image-amount="len(product_variant._get_images() if product_variant else product._get_images())"
                         >
                             <t t-call="website_sale.shop_product_images"/>
                         </div>
-                        <div t-attf-class="col position-sticky o_wsale_product_sticky_col mt-md-4" id="product_details">
+                        <div t-attf-class="col position-sticky o_wsale_product_sticky_col pt-md-4" id="product_details">
                             <div id="o_wsale_product_details_content" t-attf-class="js_product js_main_product">
-                                <div class="d-flex justify-content-center d-lg-none pt-2 pb-4 border-top">
+                                <div class="o_wsale_product_details_handle justify-content-center d-lg-none pt-2 pb-4">
                                     <span class="rounded pt-1 px-5 bg-300"/>
                                 </div>
 

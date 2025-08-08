@@ -979,6 +979,7 @@ a.no-decoration {
 
 .o_wsale_product_page_opt_image_width_none {
     --o-wsale-product-images-col-display: none;
+    --o-wsale-product-details-handle-display: none;
 }
 .o_wsale_product_page_opt_image_width_33_pc {
     @include media-breakpoint-up(lg) {
@@ -1004,6 +1005,10 @@ a.no-decoration {
     --o-wsale-product-images-col-max-width: 100%;
 }
 
+.o_wsale_product_details_handle {
+    display: var(--o-wsale-product-details-handle-display, flex);
+}
+
 .o_wsale_product_images {
     display: var(--o-wsale-product-images-col-display);
     flex: 0 0 auto;
@@ -1020,6 +1025,10 @@ a.no-decoration {
     max-width: var(--o-wsale-product-details-col-max-width);
     background-color: $body-bg;
     container: product-details / inline-size;
+}
+
+.o_wsale_product_sticky_col {
+    transition: top 200s; // Should be a general rule
 }
 
 #o_wsale_product_details_content {
@@ -1042,7 +1051,6 @@ a.no-decoration {
                 max-width: var(--o-wsale-product-details-content-section-max-width);
             }
 
-            // Form now handles the top section with title, attributes, and CTA
             form {
                 grid-area: form;
                 display: grid;
@@ -1051,6 +1059,7 @@ a.no-decoration {
                     "left-2 spacer right";
                 grid-template-columns: minmax(480px, 520px) auto minmax(360px, 420px);
                 grid-template-rows: auto auto;
+                gap: 0 $grid-gutter-width * 0.5;
 
                 .o_wsale_product_details_content_section_title {
                     grid-area: left-1;
@@ -1284,13 +1293,13 @@ a.no-decoration {
 
 // Customization of the grid on /product page.
 .o_wsale_product_page_grid_column div {
-    &:first-child {
-        margin-top: 0 !important;
-    }
+    // &:first-child {
+    //     margin-top: 0 !important;
+    // }
 
-    &:last-child {
-        margin-bottom: 0 !important;
-    }
+    // &:last-child {
+    //     margin-bottom: 0 !important;
+    // }
 }
 
 .ecom-zoomable {
