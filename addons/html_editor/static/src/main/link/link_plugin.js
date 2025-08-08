@@ -12,6 +12,7 @@ import { rpc } from "@web/core/network/rpc";
 import { memoize } from "@web/core/utils/functions";
 import { withSequence } from "@html_editor/utils/resource";
 import { isBlock, closestBlock } from "@html_editor/utils/blocks";
+import { FONT_SIZE_CLASSES } from "@html_editor/utils/formatting";
 
 /**
  * @typedef {import("@html_editor/core/selection_plugin").EditorSelection} EditorSelection
@@ -654,6 +655,7 @@ export class LinkPlugin extends Plugin {
      * @param {EditorSelection} selection
      * @return {boolean}
      */
+<<<<<<< 09a384525d93b25bf154fcbb3d345aa027316253
     extendLinkToSelection(linkElement, selection) {
         this.dependencies.split.splitSelection();
         const targetedNodes = this.dependencies.selection.getTargetedNodes();
@@ -661,6 +663,124 @@ export class LinkPlugin extends Plugin {
         while (before !== null && targetedNodes.includes(before)) {
             linkElement.insertBefore(before, linkElement.firstChild);
             before = linkElement.previousSibling;
+||||||| e6316821e1b8407199d2fc5e6c33a237d54f0b69
+    getOrCreateLink() {
+        const selection = this.dependencies.selection.getEditableSelection();
+        const linkElement = findInSelection(selection, "a");
+        if (linkElement) {
+            if (
+                !linkElement.contains(selection.anchorNode) ||
+                !linkElement.contains(selection.focusNode)
+            ) {
+                this.dependencies.split.splitSelection();
+                const targetedNodes = this.dependencies.selection.getTargetedNodes();
+                let before = linkElement.previousSibling;
+                while (before !== null && targetedNodes.includes(before)) {
+                    linkElement.insertBefore(before, linkElement.firstChild);
+                    before = linkElement.previousSibling;
+                }
+                let after = linkElement.nextSibling;
+                while (after !== null && targetedNodes.includes(after)) {
+                    linkElement.appendChild(after);
+                    after = linkElement.nextSibling;
+                }
+                this.dependencies.selection.setCursorEnd(linkElement);
+                this.dependencies.history.addStep();
+            }
+            return linkElement;
+        } else {
+            // create a new link element
+            this.LinkPopoverState.editing = true;
+            const targetedNodes = this.dependencies.selection.getTargetedNodes();
+            const imageNode = targetedNodes.find((node) => node.tagName === "IMG");
+
+            const link = this.document.createElement("a");
+            if (!selection.isCollapsed) {
+                const content = this.dependencies.selection.extractContent(selection);
+                link.append(content);
+                link.normalize();
+            }
+            this.dependencies.dom.insert(link);
+            if (!imageNode) {
+                this.dependencies.selection.setCursorEnd(link);
+            } else {
+                this.dependencies.selection.setSelection({
+                    anchorNode: link,
+                    anchorOffset: 0,
+                    focusNode: link,
+                    focusOffset: nodeSize(link),
+                });
+            }
+            return link;
+=======
+    getOrCreateLink() {
+        const selection = this.dependencies.selection.getEditableSelection();
+        const linkElement = findInSelection(selection, "a");
+        if (linkElement) {
+            if (
+                !linkElement.contains(selection.anchorNode) ||
+                !linkElement.contains(selection.focusNode)
+            ) {
+                this.dependencies.split.splitSelection();
+                const targetedNodes = this.dependencies.selection.getTargetedNodes();
+                let before = linkElement.previousSibling;
+                while (before !== null && targetedNodes.includes(before)) {
+                    linkElement.insertBefore(before, linkElement.firstChild);
+                    before = linkElement.previousSibling;
+                }
+                let after = linkElement.nextSibling;
+                while (after !== null && targetedNodes.includes(after)) {
+                    linkElement.appendChild(after);
+                    after = linkElement.nextSibling;
+                }
+                this.dependencies.selection.setCursorEnd(linkElement);
+                this.dependencies.history.addStep();
+            }
+            return linkElement;
+        } else {
+            // create a new link element
+            this.LinkPopoverState.editing = true;
+            const targetedNodes = this.dependencies.selection.getTargetedNodes();
+            const imageNode = targetedNodes.find((node) => node.tagName === "IMG");
+
+            const link = this.document.createElement("a");
+            if (!selection.isCollapsed) {
+                let content;
+                const fontSizeWrapper = closestElement(
+                    selection.commonAncestorContainer,
+                    (el) =>
+                        el.tagName === "SPAN" &&
+                        (FONT_SIZE_CLASSES.some((cls) => el.classList.contains(cls)) ||
+                            el.style?.fontSize)
+                );
+                // Split selection to include font-size <span>
+                // inside <a> to preserve styling.
+                if (fontSizeWrapper) {
+                    this.dependencies.split.splitSelection();
+                    const selectedNodes = this.dependencies.selection.getSelectedNodes();
+                    content = this.dependencies.split.splitAroundUntil(
+                        selectedNodes,
+                        fontSizeWrapper
+                    );
+                } else {
+                    content = this.dependencies.selection.extractContent(selection);
+                }
+                link.append(content);
+                link.normalize();
+            }
+            this.dependencies.dom.insert(link);
+            if (!imageNode) {
+                this.dependencies.selection.setCursorEnd(link);
+            } else {
+                this.dependencies.selection.setSelection({
+                    anchorNode: link,
+                    anchorOffset: 0,
+                    focusNode: link,
+                    focusOffset: nodeSize(link),
+                });
+            }
+            return link;
+>>>>>>> c8e95e72bde63340f5e29db88d803ae3e688c37b
         }
         let after = linkElement.nextSibling;
         while (after && targetedNodes.includes(after)) {
