@@ -25,6 +25,7 @@
     </BuilderRow>
     <BuilderRow
         label.translate="Content Order"
+        t-if="!this.isActiveItem('opt_product_page_image_width_full')"
         tooltip.translate="Reverses the horizontal order of items on desktop and larger screens (mobile layout remains unchanged)"
     >
         <div class="d-flex align-items-baseline">
@@ -64,6 +65,7 @@
             />
             <BuilderButton
                 title.translate="Full-width"
+                id="'opt_product_page_image_width_full'"
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_100_pc'}"
                 actionValue="'100_pc'"
                 iconImg="'/website_sale/static/src/img/snippet_options/image-width-100.svg'"
@@ -82,7 +84,7 @@
 	        </BuilderSelect>
 	    </BuilderRow>
     </t>
-    <t t-if="!domState.isGrid and domState.multipleImages">
+    <t>
 	    <BuilderRow label.translate="Ratio" level="1">
 	        <BuilderSelect action="'websiteConfig'" id="'o_wsale_image_ratio'">
 	            <BuilderSelectItem actionParam="{ views: [] }">Default (1x1)</BuilderSelectItem>

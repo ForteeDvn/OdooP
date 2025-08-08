@@ -2099,64 +2099,68 @@
                                         <t
                                             t-call="website_sale.cta_wrapper"
                                         />
-                                    </div>
-                                </form>
-                                <div class="o_wsale_product_details_content_section o_wsale_product_details_content_section_details">
-                                    <p t-if="(not product._is_add_to_cart_possible()) and (not product.active)" class="alert alert-warning">
-                                        This product is no longer available.
-                                    </p>
-                                    <p t-elif="not product._is_add_to_cart_possible()" class="alert alert-warning">
-                                        This product has no valid combination.
-                                    </p>
-                                    <t t-call="website_sale.product_accordion"/>
-                                    <div
-                                        id="contact_us_wrapper"
-                                        t-attf-class="{{'d-flex' if combination_info['prevent_zero_price_sale'] else 'd-none'}} oe_structure oe_structure_solo #{_div_classes}"
-                                    >
-                                        <section
-                                            class="s_text_block"
-                                            data-snippet="s_text_block"
-                                            data-name="Text">
-                                            <div class="container">
-                                                <a
-                                                    t-att-href="website.contact_us_button_url"
-                                                    t-att-data-url="website.contact_us_button_url"
-                                                    class="btn btn-primary btn_cta"
-                                                >
-                                                    Contact Us
-                                                </a>
-                                            </div>
-                                        </section>
-                                    </div>
-                                    <div
-                                        t-if="not is_view_active('website_sale_comparison.accordion_specs_item')"
-                                        id="product_attributes_simple"
-                                    >
                                         <t
-                                            t-set="single_value_attributes"
-                                            t-value="product.valid_product_template_attribute_line_ids._prepare_single_value_for_display()"
+                                            t-call="website_sale.product_terms_and_conditions"
                                         />
-                                        <table t-attf-class="table table-sm text-muted {{'' if single_value_attributes else 'd-none'}}">
-                                            <t t-foreach="single_value_attributes" t-as="attribute">
-                                                <tr>
-                                                    <td>
-                                                        <span t-field="attribute.name"/>:
-                                                        <t
-                                                            t-foreach="single_value_attributes[attribute]"
-                                                            t-as="ptal"
-                                                        >
-                                                            <span t-field="ptal.product_template_value_ids._only_active().name"/>
-                                                            <t t-if="not ptal_last">, </t>
-                                                        </t>
-                                                    </td>
-                                                </tr>
-                                            </t>
-                                        </table>
+                                    </div>
+
+                                    <div class="o_wsale_product_details_content_section o_wsale_product_details_content_section_details">
+                                        <p t-if="(not product._is_add_to_cart_possible()) and (not product.active)" class="alert alert-warning">
+                                            This product is no longer available.
+                                        </p>
+                                        <p t-elif="not product._is_add_to_cart_possible()" class="alert alert-warning">
+                                            This product has no valid combination.
+                                        </p>
+                                        <t t-call="website_sale.product_accordion"/>
+                                        <div
+                                            id="contact_us_wrapper"
+                                            t-attf-class="{{'d-flex' if combination_info['prevent_zero_price_sale'] else 'd-none'}} oe_structure oe_structure_solo #{_div_classes}"
+                                        >
+                                            <section
+                                                class="s_text_block"
+                                                data-snippet="s_text_block"
+                                                data-name="Text">
+                                                <div class="container">
+                                                    <a
+                                                        t-att-href="website.contact_us_button_url"
+                                                        t-att-data-url="website.contact_us_button_url"
+                                                        class="btn btn-primary btn_cta"
+                                                    >
+                                                        Contact Us
+                                                    </a>
+                                                </div>
+                                            </section>
+                                        </div>
+                                        <div
+                                            t-if="not is_view_active('website_sale_comparison.accordion_specs_item')"
+                                            id="product_attributes_simple"
+                                        >
+                                            <t
+                                                t-set="single_value_attributes"
+                                                t-value="product.valid_product_template_attribute_line_ids._prepare_single_value_for_display()"
+                                            />
+                                            <table t-attf-class="table table-sm text-muted {{'' if single_value_attributes else 'd-none'}}">
+                                                <t t-foreach="single_value_attributes" t-as="attribute">
+                                                    <tr>
+                                                        <td>
+                                                            <span t-field="attribute.name"/>:
+                                                            <t
+                                                                t-foreach="single_value_attributes[attribute]"
+                                                                t-as="ptal"
+                                                            >
+                                                                <span t-field="ptal.product_template_value_ids._only_active().name"/>
+                                                                <t t-if="not ptal_last">, </t>
+                                                            </t>
+                                                        </td>
+                                                    </tr>
+                                                </t>
+                                            </table>
+                                        </div>
                                     </div>
                                     <t t-set="product_documents" t-value="product.sudo().product_document_ids.filtered(lambda doc: doc.shown_on_product_page)"/>
                                     <div
                                         id="product_documents"
-                                        class="my-4"
+                                        class="o_wsale_product_details_content_section o_wsale_product_details_content_section_documents my-4"
                                         t-if="product_documents"
                                     >
                                         <h6>Documents</h6>
@@ -2184,11 +2188,7 @@
                                             </t>
                                         </div>
                                     </div>
-                                    <t
-                                        t-if="not is_fullwidth_content"
-                                        t-call="website_sale.product_terms_and_conditions"
-                                    />
-                                </div>
+                                </form>
                             </div>
                         </div>
                     </div>
