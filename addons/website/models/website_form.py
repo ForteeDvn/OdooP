@@ -2,9 +2,10 @@
 
 from ast import literal_eval
 
-from odoo import models, fields, api, SUPERUSER_ID
+from odoo import models, fields, api, SUPERUSER_ID, _
 from odoo.http import request
 from odoo.osv import expression
+from odoo.exceptions import UserError
 
 
 class Website(models.Model):
@@ -51,6 +52,14 @@ class IrModel(models.Model):
     @api.model
     def get_authorized_fields(self, model_name, property_origins):
         """ Return the fields of the given model name as a mapping like method `fields_get`. """
+        if model_name not in self.env:
+            raise UserError(
+            _("This form is related to the model (%s), but the model is no longer available. "
+            "It may have been removed or the corresponding module might be uninstalled. "
+            "As a result, you cannot edit this form. "
+            "You can safely remove this form if it is no longer needed.", model_name)
+        )
+
         model = self.env[model_name]
         fields_get = model.fields_get()
 
@@ -154,7 +163,7 @@ class IrModelFields(models.Model):
         :return: nothing of import
         """
         # postgres does *not* like ``in [EMPTY TUPLE]`` queries
-        if not fields:
+        if not fields or model not in self.env:
             return False
 
         # only allow users who can change the website structure
