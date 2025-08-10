@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 import datetime
+from freezegun import freeze_time
 
 from odoo import fields, tests, _
 from odoo.addons.base.tests.common import HttpCaseWithUserDemo
@@ -13,10 +14,14 @@ from odoo.tests.common import new_test_user
 class TestLivechatBasicFlowHttpCase(HttpCaseWithUserDemo, TestLivechatCommon):
     def test_channel_created_on_user_interaction(self):
         self.start_tour('/', 'im_livechat_request_chat', login=None)
-        channel = self.env['discuss.channel'].search([['livechat_active', '=', True], ['livechat_visitor_id', '=', self.visitor.id]])
+        channel = self.env["discuss.channel"].search(
+            [["livechat_end_dt", "=", False], ["livechat_visitor_id", "=", self.visitor.id]]
+        )
         self.assertFalse(channel, 'Channel should not be created until user sends a message')
         self.start_tour('/', 'im_livechat_request_chat_and_send_message', login=None)
-        channel = self.env['discuss.channel'].search([['livechat_active', '=', True], ['livechat_visitor_id', '=', self.visitor.id]])
+        channel = self.env["discuss.channel"].search(
+            [["livechat_end_dt", "=", False], ["livechat_visitor_id", "=", self.visitor.id]]
+        )
         self.assertTrue(channel, 'Channel should be created after sending the first message')
 
     def test_visitor_banner_history(self):
@@ -48,7 +53,10 @@ class TestLivechatBasicFlowHttpCase(HttpCaseWithUserDemo, TestLivechatCommon):
         # Open a new live chat
         res = self.url_open(url=self.open_chat_url, json=self.open_chat_params)
         self.assertEqual(res.status_code, 200)
-        channel_1 = self.env['discuss.channel'].search([('livechat_visitor_id', '=', self.visitor.id), ('livechat_active', '=', True)], limit=1)
+        channel_1 = self.env["discuss.channel"].search(
+            [("livechat_visitor_id", "=", self.visitor.id), ("livechat_end_dt", "=", False)],
+            limit=1,
+        )
 
         # Check Channel naming
         self.assertEqual(channel_1.name, "%s %s" % (f'Visitor #{channel_1.livechat_visitor_id.id}', self.operator.livechat_username))
@@ -66,7 +74,7 @@ class TestLivechatBasicFlowHttpCase(HttpCaseWithUserDemo, TestLivechatCommon):
         # Open a new live chat
         res = self.url_open(url=self.open_chat_url, json=self.open_chat_params)
         self.assertEqual(res.status_code, 200)
-        channel_2 = self.env['discuss.channel'].search([('livechat_visitor_id', '=', self.visitor.id), ('livechat_active', '=', True)], limit=1)
+        channel_2 = self.env['discuss.channel'].search([('livechat_visitor_id', '=', self.visitor.id), ('livechat_end_dt', '=', False)], limit=1)
 
         # Check Channel naming
         self.assertEqual(channel_2.name, "%s %s" % (f'Visitor #{channel_2.livechat_visitor_id.id}', self.operator.name))
@@ -81,7 +89,7 @@ class TestLivechatBasicFlowHttpCase(HttpCaseWithUserDemo, TestLivechatCommon):
         self.assertEqual(len(channel.message_ids), 4)
         self.assertEqual(channel.message_ids[0].author_id, self.env.ref('base.partner_root'), "Odoobot must be the sender of the 'left the conversation' message.")
         self.assertIn(f"Visitor #{channel.livechat_visitor_id.id}", channel.message_ids[0].body)
-        self.assertEqual(channel.livechat_active, False, "The livechat session must be inactive as the visitor sent his feedback.")
+        self.assertTrue(channel.livechat_end_dt, "The livechat session must be inactive as the visitor sent his feedback.")
 
     def test_basic_flow_without_rating(self):
         channel = self._common_basic_flow()
@@ -91,7 +99,7 @@ class TestLivechatBasicFlowHttpCase(HttpCaseWithUserDemo, TestLivechatCommon):
         self.assertEqual(len(channel.message_ids), 3)
         self.assertEqual(channel.message_ids[0].author_id, self.env.ref('base.partner_root'), "Odoobot must be the author the message.")
         self.assertIn(f"Visitor #{channel.livechat_visitor_id.id}", channel.message_ids[0].body)
-        self.assertEqual(channel.livechat_active, False, "The livechat session must be inactive since visitor left the conversation.")
+        self.assertTrue(channel.livechat_end_dt, "The livechat session must be inactive since visitor left the conversation.")
 
     def test_visitor_info_access_rights(self):
         channel = self._common_basic_flow()
@@ -117,7 +125,10 @@ class TestLivechatBasicFlowHttpCase(HttpCaseWithUserDemo, TestLivechatCommon):
         res = self.url_open(url=self.open_chat_url, json=self.open_chat_params)
         self.assertEqual(res.status_code, 200)
 
-        channel = self.env['discuss.channel'].search([('livechat_visitor_id', '=', self.visitor.id), ('livechat_active', '=', True)], limit=1)
+        channel = self.env["discuss.channel"].search(
+            [("livechat_visitor_id", "=", self.visitor.id), ("livechat_end_dt", "=", False)],
+            limit=1,
+        )
 
         # Check Channel and Visitor naming
         self.assertEqual(self.visitor.display_name, "%s #%s" % (_("Website Visitor"), self.visitor.id))
@@ -130,7 +141,7 @@ class TestLivechatBasicFlowHttpCase(HttpCaseWithUserDemo, TestLivechatCommon):
         self.assertEqual(channel.message_ids[0].author_id.id, False, "The author of the message is not a partner.")
         self.assertEqual(channel.message_ids[0].email_from, self.visitor.display_name, "The sender's email should be the visitor's email.")
         self.assertEqual(channel.message_ids[0].body, "<p>Message from Visitor</p>")
-        self.assertEqual(channel.livechat_active, True, "The livechat session must be active as the visitor did not left the conversation yet.")
+        self.assertFalse(channel.livechat_end_dt, "The livechat session must be active as the visitor did not left the conversation yet.")
 
         # Post message from operator
         self._send_message(channel, self.operator.email, "Message from Operator", author_id=self.operator.partner_id.id)
@@ -139,7 +150,10 @@ class TestLivechatBasicFlowHttpCase(HttpCaseWithUserDemo, TestLivechatCommon):
         self.assertEqual(channel.message_ids[0].author_id, self.operator.partner_id, "The author of the message should be the operator.")
         self.assertEqual(channel.message_ids[0].email_from, self.operator.email, "The sender's email should be the operator's email.")
         self.assertEqual(channel.message_ids[0].body, "<p>Message from Operator</p>")
-        self.assertEqual(channel.livechat_active, True, "The livechat session must be active as the visitor did not left the conversation yet.")
+        self.assertFalse(
+            channel.livechat_end_dt,
+            "The livechat session must be active as the visitor did not left the conversation yet.",
+        )
 
         return channel
 
@@ -176,43 +190,35 @@ class TestLivechatBasicFlowHttpCase(HttpCaseWithUserDemo, TestLivechatCommon):
         operator_member = channel.channel_member_ids.filtered(lambda m: m.partner_id == self.operator.partner_id)
         guest_member = channel.channel_member_ids.filtered(lambda m: m.guest_id == guest)
         self.assertEqual(
-            Store(channel).get_result(),
+            Store().add(channel).get_result(),
             {
                 "discuss.channel": self._filter_channels_fields(
                     {
-                        "anonymous_name": f"Visitor #{self.visitor.id}",
-                        "avatar_cache_key": "no-avatar",
                         "channel_type": "livechat",
                         "country_id": False,
                         "create_uid": self.user_public.id,
                         "default_display_mode": False,
-                        "description": False,
                         "fetchChannelInfoState": "fetched",
-                        "from_message_id": False,
-                        "group_ids": [],
-                        "group_public_id": False,
                         "id": channel.id,
                         "invited_member_ids": [("ADD", [])],
                         "is_editable": True,
                         "last_interest_dt": fields.Datetime.to_string(channel.last_interest_dt),
-                        "livechat_active": True,
                         "livechat_channel_id": self.livechat_channel.id,
-                        "livechat_operator_id": {
-                            "id": self.operator.partner_id.id,
-                            "type": "partner",
-                        },
+                        "livechat_end_dt": False,
+                        "livechat_note": False,
+                        "livechat_status": "in_progress",
+                        "livechat_outcome": "no_failure",
+                        "livechat_expertise_ids": [],
+                        "livechat_operator_id": self.operator.partner_id.id,
                         "livechat_visitor_id": self.visitor.id,
                         "member_count": 2,
                         "message_needaction_counter": 0,
                         "message_needaction_counter_bus_id": 0,
                         "name": f"Visitor #{self.visitor.id} El Deboulonnator",
-                        "parent_channel_id": False,
                         "requested_by_operator": False,
                         "rtc_session_ids": [("ADD", [])],
                         "uuid": channel.uuid,
-                        "wa_account_id": False,
-                        "whatsapp_channel_valid_until": False,
-                        "whatsapp_partner_id": False,
+                        'livechat_with_ai_agent': False,
                     }
                 ),
                 "discuss.channel.member": [
@@ -222,7 +228,7 @@ class TestLivechatBasicFlowHttpCase(HttpCaseWithUserDemo, TestLivechatCommon):
                         "id": operator_member.id,
                         "livechat_member_type": "agent",
                         "last_seen_dt": False,
-                        "partner_id": {"id": self.operator.partner_id.id, "type": "partner"},
+                        "partner_id": self.operator.partner_id.id,
                         "seen_message_id": False,
                         "channel_id": {"id": channel.id, "model": "discuss.channel"},
                     },
@@ -232,7 +238,7 @@ class TestLivechatBasicFlowHttpCase(HttpCaseWithUserDemo, TestLivechatCommon):
                         "id": guest_member.id,
                         "livechat_member_type": "visitor",
                         "last_seen_dt": False,
-                        "guest_id": {"id": guest.id, "type": "guest"},
+                        "guest_id": guest.id,
                         "seen_message_id": False,
                         "channel_id": {"id": channel.id, "model": "discuss.channel"},
                     },
@@ -291,52 +297,41 @@ class TestLivechatBasicFlowHttpCase(HttpCaseWithUserDemo, TestLivechatCommon):
     def test_channel_to_store_after_operator_left(self):
         channel = self._common_basic_flow()
         guest = self.env["mail.guest"].search([], order="id desc", limit=1)
-        channel.with_user(self.operator).action_unfollow()
+        agent_left_dt = fields.Datetime.now()
+        with freeze_time(agent_left_dt):
+            channel.with_user(self.operator).action_unfollow()
         self._reset_bus()
         self.assertFalse(
             channel.channel_member_ids.filtered(lambda m: m.partner_id == self.operator.partner_id)
         )
         self.assertEqual(
-            Store(channel.with_context(guest=guest).with_user(self.user_public)).get_result()["discuss.channel"],
+            Store().add(
+                channel.with_user(self.user_public).with_context(guest=guest),
+            ).get_result()["discuss.channel"],
             self._filter_channels_fields(
                 {
-                    "anonymous_name": f"Visitor #{self.visitor.id}",
-                    "avatar_cache_key": "no-avatar",
                     "channel_type": "livechat",
                     "country_id": False,
                     "create_uid": self.user_public.id,
-                    "custom_channel_name": False,
-                    "custom_notifications": False,
                     "default_display_mode": False,
-                    "description": False,
                     "fetchChannelInfoState": "fetched",
-                    "from_message_id": False,
-                    "group_ids": [],
-                    "group_public_id": False,
                     "id": channel.id,
                     "invited_member_ids": [("ADD", [])],
                     "is_editable": False,
                     "is_pinned": True,
                     "last_interest_dt": fields.Datetime.to_string(channel.last_interest_dt),
-                    "livechat_active": False,
-                    "livechat_operator_id": {
-                        "id": self.operator.partner_id.id,
-                        "type": "partner",
-                    },
+                    "livechat_end_dt": fields.Datetime.to_string(agent_left_dt),
+                    "livechat_operator_id": self.operator.partner_id.id,
                     "member_count": 1,
                     "message_needaction_counter": 0,
                     "message_needaction_counter_bus_id": 0,
-                    "mute_until_dt": False,
                     "name": f"Visitor #{self.visitor.id} El Deboulonnator",
-                    "parent_channel_id": False,
                     "requested_by_operator": False,
                     "rtc_session_ids": [("ADD", [])],
                     "uuid": channel.uuid,
-                    "wa_account_id": False,
-                    "whatsapp_channel_valid_until": False,
-                    "whatsapp_partner_id": False,
-                }
-            ),
+                    'livechat_with_ai_agent': False,
+                },
+            )
         )
 
     def test_livechat_not_available_with_hide_button_rule(self):
@@ -364,6 +359,16 @@ class TestLivechatBasicFlowHttpCase(HttpCaseWithUserDemo, TestLivechatCommon):
             headers={"Referer": "/hide"},
         )
         self.assertEqual(result["Store"]["livechat_available"], False)
+
+    def test_livechat_visitor_to_store(self):
+        """Test livechat_visitor_id is sent with livechat channels data even when there is no
+        visitor."""
+        self.target_visitor = None
+        channel_info = self.make_jsonrpc_request(
+            "/im_livechat/get_session",
+            {"channel_id": self.livechat_channel.id},
+        )["store_data"]["discuss.channel"][0]
+        self.assertEqual(channel_info["livechat_visitor_id"], False)
 
 
 @tests.tagged('post_install', '-at_install')

@@ -144,8 +144,19 @@ TERM_OPERATORS_NEGATION = orm_domains._INVERSE_OPERATOR | orm_domains._INVERSE_I
 TRUE_LEAF = orm_domains._TRUE_LEAF
 FALSE_LEAF = orm_domains._FALSE_LEAF
 
-TRUE_DOMAIN = [TRUE_LEAF]
-FALSE_DOMAIN = [FALSE_LEAF]
+
+class _ProtectedDomain(tuple):
+    __slots__ = ()
+    __hash__ = None
+
+    def __eq__(self, other): return list(self).__eq__(other)
+    def __add__(self, other): return tuple(self) + tuple(other) if isinstance(other, (list, tuple)) else NotImplemented
+    def __radd__(self, other): return tuple(other) + tuple(self) if isinstance(other, (list, tuple)) else NotImplemented
+    def copy(self): return list(self)
+
+
+TRUE_DOMAIN = _ProtectedDomain([TRUE_LEAF])
+FALSE_DOMAIN = _ProtectedDomain([FALSE_LEAF])
 
 _logger = logging.getLogger(__name__)
 
@@ -159,7 +170,7 @@ def normalize_domain(domain):
        have been made explicit. One property of normalized domain expressions is that they
        can be easily combined together as if they were single domain components.
     """
-    # TODO deprecate use Domain()
+    warnings.warn("Since 19.0, use odoo.fields.Domain", DeprecationWarning)
     if isinstance(domain, orm_domains.Domain):
         # already normalized
         return list(domain)
@@ -228,14 +239,13 @@ def combine(operator, unit, zero, domains):
 
 def AND(domains):
     """AND([D1,D2,...]) returns a domain representing D1 and D2 and ... """
-    # TODO deprecate and use Domain.AND(domains)
-    # (note: used in migrations)
+    warnings.warn("Since 19.0, use odoo.fields.Domain", DeprecationWarning)
     return combine(AND_OPERATOR, [TRUE_LEAF], [FALSE_LEAF], domains)
 
 
 def OR(domains):
     """OR([D1,D2,...]) returns a domain representing D1 or D2 or ... """
-    # TODO deprecate and use Domain.OR(domains)
+    warnings.warn("Since 19.0, use odoo.fields.Domain", DeprecationWarning)
     return combine(OR_OPERATOR, [FALSE_LEAF], [TRUE_LEAF], domains)
 
 
@@ -435,7 +445,7 @@ class expression(object):
             :attr result: the result of the parsing, as a pair (query, params)
             :attr query: Query object holding the final result
         """
-        warnings.warn("Since 19.0, expression() is deprecated, use Domain or _where_calc instead", DeprecationWarning)
+        warnings.warn("Since 19.0, expression() is deprecated, use Domain or _search instead", DeprecationWarning)
         self._unaccent = model.pool.unaccent
         self._has_trigram = model.pool.has_trigram
         self.root_model = model
@@ -443,7 +453,7 @@ class expression(object):
 
         # normalize and prepare the expression for parsing
         domain = orm_domains.Domain(domain)
-        domain = domain.optimize(self.root_model, full=True)
+        domain = domain.optimize_full(self.root_model)
         self.expression = domain
 
         # this object handles all the joins

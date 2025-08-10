@@ -1,9 +1,11 @@
-import { BuilderFontFamilyPicker } from "@website/builder/builder_fontfamilypicker";
 import { Plugin } from "@html_editor/plugin";
+import { getCSSVariableValue, getHtmlStyle } from "@html_editor/utils/formatting";
 import { withSequence } from "@html_editor/utils/resource";
-import { ThemeColorsOption } from "./theme_colors_option";
 import { ThemeAdvancedOption } from "./theme_advanced_option";
-import { getCSSVariableValue } from "@html_builder/utils/utils_css";
+import { ThemeButtonOption } from "./theme_button_option";
+import { ThemeColorsOption } from "./theme_colors_option";
+import { ThemeHeadingsOption } from "./theme_headings_option";
+import { setBuilderCSSVariables } from "@html_builder/utils/utils_css";
 import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { _t } from "@web/core/l10n/translation";
 import { registry } from "@web/core/registry";
@@ -14,6 +16,9 @@ import {
     convertRgbToHsl,
 } from "@web/core/utils/colors";
 import { reactive } from "@odoo/owl";
+import { BuilderAction } from "@html_builder/core/builder_action";
+import { CustomizeWebsiteVariableAction } from "../customize_website_plugin";
+import { EditHeadBodyDialog } from "@website/components/edit_head_body_dialog/edit_head_body_dialog";
 
 export const GRAY_PARAMS = {
     EXTRA_SATURATION: "gray-extra-saturation",
@@ -33,14 +38,18 @@ export const OPTION_POSITIONS = {
 
 export class ThemeTabPlugin extends Plugin {
     static id = "themeTab";
-    static dependencies = ["builderActions", "customizeWebsite", "googleMapsOption"];
-
+    static shared = ["getGrayParams", "getGrays", "setGrays", "setGrayParams", "buildGray"];
     grayParams = {};
     grays = reactive({});
 
     resources = {
-        builder_components: { BuilderFontFamilyPicker },
-        builder_actions: this.getActions(),
+        builder_actions: {
+            CustomizeGrayAction,
+            ChangeColorPaletteAction,
+            EditCustomCodeAction,
+            ConfigureApiKeyAction,
+            CustomizePageLayout,
+        },
         theme_options: [
             withSequence(
                 OPTION_POSITIONS.COLORS,
@@ -63,13 +72,13 @@ export class ThemeTabPlugin extends Plugin {
             withSequence(
                 OPTION_POSITIONS.HEADINGS,
                 this.getThemeOptionBlock("theme-headings", _t("Headings"), {
-                    template: "website.ThemeHeadingsOption",
+                    OptionComponent: ThemeHeadingsOption,
                 })
             ),
             withSequence(
                 OPTION_POSITIONS.BUTTON,
                 this.getThemeOptionBlock("theme-button", _t("Button"), {
-                    template: "website.ThemeButtonOption",
+                    OptionComponent: ThemeButtonOption,
                 })
             ),
             withSequence(
@@ -90,7 +99,6 @@ export class ThemeTabPlugin extends Plugin {
                     OptionComponent: ThemeAdvancedOption,
                     props: {
                         grays: this.grays,
-                        configureGMapsAPI: this.dependencies.googleMapsOption.configureGMapsAPI,
                     },
                 })
             ),
@@ -167,56 +175,17 @@ export class ThemeTabPlugin extends Plugin {
             ? -100
             : 100;
     }
-    getActions() {
-        const getAction = this.dependencies.builderActions.getAction;
-        const dialogService = this.services.dialog;
-        return {
-            customizeGray: this.dependencies.customizeWebsite.withCustomHistory({
-                getValue: ({ params: { mainParam: grayParamName } }) =>
-                    this.grayParams[grayParamName],
-                apply: async ({ params: { mainParam: grayParamName }, value }) => {
-                    // Gray parameters are used *on the JS side* to compute the grays that
-                    // will be saved in the database. We indeed need those grays to be
-                    // computed here for faster previews so this allows to not duplicate
-                    // most of the logic. Also, this gives flexibility to maybe allow full
-                    // customization of grays in custo and themes. Also, this allows to ease
-                    // migration if the computation here was to change: the user grays would
-                    // still be unchanged as saved in the database.
-
-                    this.grayParams[grayParamName] = parseInt(value);
-                    for (let i = 1; i < 10; i++) {
-                        const key = (100 * i).toString();
-                        this.grays[key] = this.buildGray(key);
-                    }
-
-                    // Save all computed (JS side) grays in database
-                    await this.dependencies.customizeWebsite.customizeWebsiteColors(this.grays, {
-                        colorType: "gray",
-                    });
-                },
-            }),
-            get changeColorPalette() {
-                const customizeWebsiteVariable = getAction("customizeWebsiteVariable");
-                return {
-                    ...customizeWebsiteVariable,
-                    apply: async (action) => {
-                        const confirmed = await new Promise((resolve) => {
-                            dialogService.add(ConfirmationDialog, {
-                                body: _t(
-                                    "Changing the color palette will reset all your color customizations, are you sure you want to proceed?"
-                                ),
-                                confirm: () => resolve(true),
-                                cancel: () => resolve(false),
-                            });
-                        });
-                        if (!confirmed) {
-                            return;
-                        }
-                        await customizeWebsiteVariable.apply(action);
-                    },
-                };
-            },
-        };
+    getGrayParams() {
+        return this.grayParams;
+    }
+    getGrays() {
+        return this.grays;
+    }
+    setGrayParams(key, value) {
+        this.grayParams[key] = value;
+    }
+    setGrays(key, value) {
+        this.grays[key] = value;
     }
     buildGray(id) {
         // Getting base grays defined in color_palette.scss
@@ -257,6 +226,93 @@ export class ThemeTabPlugin extends Plugin {
             optionsContainerTopButtons: [],
             snippetModel: {},
         };
+    }
+}
+
+export class CustomizeGrayAction extends BuilderAction {
+    static id = "customizeGray";
+    static dependencies = ["customizeWebsite", "themeTab"];
+    setup() {
+        this.preview = false;
+        this.dependencies.customizeWebsite.withCustomHistory(this);
+    }
+    getValue({ params: { mainParam: grayParamName } }) {
+        return this.dependencies.themeTab.getGrayParams()[grayParamName];
+    }
+    async apply({ params: { mainParam: grayParamName }, value }) {
+        // Gray parameters are used *on the JS side* to compute the grays that
+        // will be saved in the database. We indeed need those grays to be
+        // computed here for faster previews so this allows to not duplicate
+        // most of the logic. Also, this gives flexibility to maybe allow full
+        // customization of grays in custo and themes. Also, this allows to ease
+        // migration if the computation here was to change: the user grays would
+        // still be unchanged as saved in the database.
+
+        this.dependencies.themeTab.setGrayParams(grayParamName, parseInt(value));
+        for (let i = 1; i < 10; i++) {
+            const key = (100 * i).toString();
+            this.dependencies.themeTab.setGrays(key, this.dependencies.themeTab.buildGray(key));
+        }
+
+        // Save all computed (JS side) grays in database
+        await this.dependencies.customizeWebsite.customizeWebsiteColors(
+            this.dependencies.themeTab.getGrays(),
+            {
+                colorType: "gray",
+            }
+        );
+    }
+}
+export class ChangeColorPaletteAction extends CustomizeWebsiteVariableAction {
+    static id = "changeColorPalette";
+    static dependencies = ["customizeWebsite"];
+    setup() {
+        this.preview = false;
+        this.dependencies.customizeWebsite.withCustomHistory(this);
+    }
+    async load() {
+        return new Promise((resolve) => {
+            this.services.dialog.add(ConfirmationDialog, {
+                body: _t(
+                    "Changing the color palette will reset all your color customizations, are you sure you want to proceed?"
+                ),
+                confirm: () => resolve(true),
+                cancel: () => resolve(false),
+            });
+        });
+    }
+    async apply(context) {
+        if (!context.loadResult) {
+            return;
+        }
+        await super.apply(context);
+        setBuilderCSSVariables(getHtmlStyle(this.document));
+    }
+}
+
+export class EditCustomCodeAction extends BuilderAction {
+    static id = "editCustomCode";
+    apply() {
+        this.services.dialog.add(EditHeadBodyDialog);
+    }
+}
+
+export class ConfigureApiKeyAction extends BuilderAction {
+    static id = "configureApiKey";
+    static dependencies = ["googleMapsOption"];
+    apply() {
+        this.dependencies.googleMapsOption.configureGMapsAPI("", true);
+    }
+}
+
+export class CustomizePageLayout extends CustomizeWebsiteVariableAction {
+    static id = "customizePageLayout";
+
+    async apply(...args) {
+        await super.apply(...args);
+        // since we do not reload on website variables customization we need to
+        // trigger resize to have navbar layout recomputed when we modify page layout
+        this.window.dispatchEvent(new Event("resize"));
     }
 }
 

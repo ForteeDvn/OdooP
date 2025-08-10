@@ -189,11 +189,15 @@
         }
 
         tfoot {
+            .o_list_group_input {
+                max-width: 300px;
+            }
             > tr > td {
                 color: $o-list-footer-color;
                 background-color: $o-list-footer-bg-color;
                 font-weight: $o-list-footer-font-weight;
                 @include o-text-overflow(table-cell);
+                vertical-align: baseline;
             }
 
             .o_list_number {
@@ -262,6 +266,9 @@
 
         // Grouped list views
         tbody > tr.o_group_header {
+            &:hover .o_group_config {
+                visibility: visible;
+            }
             > th,
             > td {
                 vertical-align: middle;
@@ -401,6 +408,9 @@
                     margin: 0;
                     width: 100%;
                 }
+                button.o_input { 
+                    width: auto !important;
+                }
                 &.o_field_text {
                     vertical-align: top;
                 }
@@ -472,9 +482,8 @@
     }
 
     .o_data_row.o_selected_row > .o_data_cell.o_invalid_cell:not(.o_readonly_modifier) {
-        border-bottom: 1px solid $danger;
-
         &:not(:focus-within) {
+            border-bottom: 1px solid $danger;
             background-color: $o-input-invalid-bg;
         }
     }

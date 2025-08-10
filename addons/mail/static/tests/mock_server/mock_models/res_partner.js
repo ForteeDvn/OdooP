@@ -164,7 +164,7 @@ export class ResPartner extends webModels.ResPartner {
             store.add(this.browse(member.partner_id));
             store.add(
                 DiscussChannelMember.browse(member.id),
-                makeKwArgs({ fields: { channel: [], persona: [] } })
+                makeKwArgs({ fields: ["channel", "persona"] })
             );
         }
         for (const partnerId of partners) {
@@ -185,11 +185,30 @@ export class ResPartner extends webModels.ResPartner {
     }
 
     compute_im_status(partner) {
+        if (partner.im_status) {
+            return partner.im_status;
+        }
         if (partner.id === serverState.odoobotId) {
             return "bot";
         }
-        return partner.im_status;
+        if (!partner.user_ids.length) {
+            return "im_status";
+        }
+        return "offline";
     }
+
+    /* override */
+    _compute_display_name() {
+        super._compute_display_name();
+        for (const record of this) {
+            if (record.parent_id && !record.name) {
+                const [parent] = this.env["res.partner"].browse(record.parent_id);
+                const type = this._fields.type.selection.find((item) => item[0] === record.type);
+                record.display_name = `${parent.name}, ${type[1]}`;
+            }
+        }
+    }
+
     /**
      * @param {Array} domain
      * @param {number} limit
@@ -224,36 +243,34 @@ export class ResPartner extends webModels.ResPartner {
      * @param {number[]} ids
      * @returns {Record<string, ModelRecord>}
      */
-    _to_store(ids, store, fields, extra_fields) {
-        const kwargs = getKwArgs(arguments, "id", "store", "fields", "extra_fields");
+    _to_store(store, fields, extra_fields) {
+        const kwargs = getKwArgs(arguments, "store", "fields", "extra_fields");
         fields = kwargs.fields;
         extra_fields = kwargs.extra_fields ?? [];
-        if (!fields) {
-            fields = ["avatar_128", "name", "email", "active", "im_status", "is_company", "user"];
-        }
-        fields = [...fields, extra_fields];
+        fields = fields.concat(extra_fields);
 
         /** @type {import("mock_models").ResCountry} */
         const ResCountry = this.env["res.country"];
         /** @type {import("mock_models").ResUsers} */
         const ResUsers = this.env["res.users"];
 
-        for (const partner of this.browse(ids)) {
-            const [data] = this._read_format(
-                partner.id,
-                fields.filter(
-                    (field) =>
-                        ![
-                            "avatar_128",
-                            "country_id",
-                            "display_name",
-                            "isAdmin",
-                            "notification_type",
-                            "user",
-                        ].includes(field)
-                ),
-                false
-            );
+        this._compute_main_user_id(); // compute not automatically triggering when necessary
+        store._add_record_fields(
+            this,
+            fields.filter(
+                (field) =>
+                    ![
+                        "avatar_128",
+                        "country_id",
+                        "display_name",
+                        "is_admin",
+                        "notification_type",
+                        "user",
+                    ].includes(field)
+            )
+        );
+        for (const partner of this) {
+            const data = {};
             if (fields.includes("avatar_128")) {
                 data.avatar_128_access_token = partner.id;
                 data.write_date = partner.write_date;
@@ -270,25 +287,42 @@ export class ResPartner extends webModels.ResPartner {
                 data.im_status_access_token = partner.id;
             }
             if (fields.includes("user")) {
-                const users = ResUsers.browse(partner.user_ids);
-                const internalUsers = users.filter((user) => !user.share);
-                let mainUser;
-                if (internalUsers.length > 0) {
-                    mainUser = internalUsers[0];
-                } else if (users.length > 0) {
-                    mainUser = users[0];
+                data.main_user_id = partner.main_user_id;
+                if (partner.main_user_id) {
+                    store._add_record_fields(ResUsers.browse(partner.main_user_id), ["share"]);
                 }
-                data.userId = mainUser ? mainUser.id : false;
-                data.isInternalUser = mainUser ? !mainUser.share : false;
-                if (fields.includes("isAdmin")) {
-                    data.isAdmin = true; // mock server simplification
+                if (partner.main_user_id && fields.includes("is_admin")) {
+                    const users = ResUsers.search([["login", "=", "admin"]]);
+                    store._add_record_fields(ResUsers.browse(partner.main_user_id), {
+                        is_admin:
+                            this.env.cookie.get("authenticated_user_sid") ===
+                                (Number.isInteger(users?.[0]) ? users?.[0] : users?.[0]?.id) ??
+                            false,
+                    }); // mock server simplification
                 }
-                if (fields.includes("notification_type")) {
-                    data.notification_preference = mainUser.notification_type;
+                if (partner.main_user_id && fields.includes("notification_type")) {
+                    store._add_record_fields(
+                        ResUsers.browse(partner.main_user_id),
+                        makeKwArgs({ fields: ["notification_type"] })
+                    );
                 }
             }
-            store.add(this.browse(partner.id), data);
+            if (Object.keys(data).length) {
+                store._add_record_fields(this.browse(partner.id), data);
+            }
         }
+    }
+
+    get _to_store_defaults() {
+        return [
+            "avatar_128",
+            "name",
+            "email",
+            "active",
+            "im_status",
+            "is_company",
+            mailDataHelpers.Store.one("main_user_id", ["share"]),
+        ];
     }
 
     /**

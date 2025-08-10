@@ -1,4 +1,6 @@
+import { BuilderAction } from "@html_builder/core/builder_action";
 import { before, SNIPPET_SPECIFIC_END } from "@html_builder/utils/option_sequence";
+import { getElementsWithOption } from "@html_builder/utils/utils";
 import { Plugin } from "@html_editor/plugin";
 import { withSequence } from "@html_editor/utils/resource";
 import { registry } from "@web/core/registry";
@@ -11,34 +13,32 @@ class CountdownOptionPlugin extends Plugin {
             withSequence(before(SNIPPET_SPECIFIC_END), {
                 template: "website.CountdownOption",
                 selector: ".s_countdown",
-                cleanForSave: this.cleanForSave.bind(this),
+                cleanForSave,
             }),
         ],
         so_content_addition_selector: [".s_countdown"],
         builder_actions: {
             // TODO AGAU: update after merging generalized restart interactions
             //  remove this and xml BuilderContext
-            reloadCountdown: {
-                apply: ({ editingElement }) => {
-                    this.dispatchTo("update_interactions", editingElement);
-                },
-            },
-            setEndAction: {
-                apply: this.setEndAction.bind(this),
-                isApplied: this.isEndActionApplied.bind(this),
-            },
-            previewEndMessage: {
-                apply: ({ editingElement }) => this.toggleEndMessagePreview(editingElement, true),
-                clean: ({ editingElement }) => this.toggleEndMessagePreview(editingElement, false),
-                isApplied: this.isEndMessagePreviewed.bind(this),
-            },
-            setLayout: {
-                apply: this.setLayout.bind(this),
-                isApplied: this.isLayoutApplied.bind(this),
-            },
+            ReloadCountdownAction,
+            SetEndActionAction,
+            PreviewEndMessageAction,
+            SetLayoutAction,
+        },
+        on_cloned_handlers: ({ cloneEl }) => {
+            const countdownEls = getElementsWithOption(cloneEl, ".s_countdown");
+            for (const countdownEl of countdownEls) {
+                countdownEl.classList.remove("s_countdown_enable_preview");
+            }
         },
     };
+}
 
+function cleanForSave(editingEl) {
+    editingEl.classList.remove("s_countdown_enable_preview");
+}
+export class BaseCountdownAction extends BuilderAction {
+    static id = "baseCountdown";
     /**
      * Used to preserve modified end messages through end action changes. This
      * allows the user to test options without losing their progress while in
@@ -49,7 +49,7 @@ class CountdownOptionPlugin extends Plugin {
     editingElEndMessages = new WeakMap();
 
     cleanForSave(editingEl) {
-        editingEl.classList.remove("s_countdown_enable_preview");
+        return cleanForSave(editingEl);
     }
 
     setEndAction({ editingElement, value }) {
@@ -118,6 +118,52 @@ class CountdownOptionPlugin extends Plugin {
 
     toggleEndMessagePreview(editingElement, doShow) {
         editingElement?.classList.toggle("s_countdown_enable_preview", doShow === true);
+    }
+}
+
+// TODO AGAU: update after merging generalized restart interactions
+//  remove this and xml BuilderContext
+export class ReloadCountdownAction extends BaseCountdownAction {
+    static id = "reloadCountdown";
+    apply({ editingElement }) {
+        return this.dispatchTo("update_interactions", editingElement);
+    }
+}
+
+export class SetEndActionAction extends BaseCountdownAction {
+    static id = "setEndAction";
+    apply(context) {
+        return this.setEndAction(context);
+    }
+    isApplied(context) {
+        return this.isEndActionApplied(context);
+    }
+}
+
+export class PreviewEndMessageAction extends BaseCountdownAction {
+    static id = "previewEndMessage";
+    static dependencies = ["builderOptions"];
+    apply({ editingElement }) {
+        this.toggleEndMessagePreview(editingElement, true);
+    }
+    clean({ editingElement }) {
+        this.toggleEndMessagePreview(editingElement, false);
+        // Activate the countdown options, to not stay on the message preview
+        // ones if they were active.
+        this.dependencies.builderOptions.setNextTarget(editingElement);
+    }
+    isApplied(context) {
+        return this.isEndMessagePreviewed(context);
+    }
+}
+
+export class SetLayoutAction extends BaseCountdownAction {
+    static id = "setLayout";
+    apply(context) {
+        return this.setLayout(context);
+    }
+    isApplied(context) {
+        return this.isLayoutApplied(context);
     }
 }
 registry.category("website-plugins").add(CountdownOptionPlugin.id, CountdownOptionPlugin);

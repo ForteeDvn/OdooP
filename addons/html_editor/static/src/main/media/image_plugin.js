@@ -1,9 +1,10 @@
 import { Plugin } from "../../plugin";
 import { _t } from "@web/core/l10n/translation";
 import { isImageUrl } from "@html_editor/utils/url";
-import { ImageDescription } from "./image_description";
+import { ImageDescription, ImageDescriptionPopover } from "./image_description";
 import { ImageToolbarDropdown } from "./image_toolbar_dropdown";
 import { createFileViewer } from "@web/core/file_viewer/file_viewer_hook";
+import { isHtmlContentSupported } from "@html_editor/core/selection_plugin";
 import { boundariesOut } from "@html_editor/utils/position";
 import { withSequence } from "@html_editor/utils/resource";
 import { ImageTransformButton } from "./image_transform_button";
@@ -35,8 +36,8 @@ const IMAGE_SIZE = [
 
 export class ImagePlugin extends Plugin {
     static id = "image";
-    static dependencies = ["history", "link", "powerbox", "dom", "selection"];
-    static shared = ["getTargetedImage", "previewImage"];
+    static dependencies = ["history", "link", "powerbox", "dom", "selection", "overlay"];
+    static shared = ["getTargetedImage", "previewImage", "resetImageTransformation"];
     resources = {
         user_commands: [
             {
@@ -44,38 +45,48 @@ export class ImagePlugin extends Plugin {
                 description: _t("Remove (DELETE) image"),
                 icon: "fa-trash text-danger",
                 run: this.deleteImage.bind(this),
+                isAvailable: isHtmlContentSupported,
             },
             {
                 id: "previewImage",
                 description: _t("Preview image"),
                 icon: "fa-search-plus",
                 run: this.previewImage.bind(this),
+                isAvailable: isHtmlContentSupported,
             },
             {
                 id: "setImageShapeRounded",
                 description: _t("Set shape: Rounded"),
                 icon: "fa-square",
                 run: () => this.setImageShape("rounded", { excludeClasses: ["rounded-circle"] }),
+                isAvailable: isHtmlContentSupported,
             },
             {
                 id: "setImageShapeCircle",
                 description: _t("Set shape: Circle"),
                 icon: "fa-circle-o",
                 run: () => this.setImageShape("rounded-circle", { excludeClasses: ["rounded"] }),
+                isAvailable: isHtmlContentSupported,
             },
             {
                 id: "setImageShapeShadow",
                 description: _t("Set shape: Shadow"),
                 icon: "fa-sun-o",
                 run: () => this.setImageShape("shadow"),
+                isAvailable: isHtmlContentSupported,
             },
             {
                 id: "setImageShapeThumbnail",
                 description: _t("Set shape: Thumbnail"),
                 icon: "fa-picture-o",
                 run: () => this.setImageShape("img-thumbnail"),
+                isAvailable: isHtmlContentSupported,
             },
-            { id: "resizeImage", run: this.resizeImage.bind(this) },
+            {
+                id: "resizeImage",
+                run: this.resizeImage.bind(this),
+                isAvailable: isHtmlContentSupported,
+            },
         ],
         toolbar_namespaces: [
             {
@@ -108,10 +119,9 @@ export class ImagePlugin extends Plugin {
                 groupId: "image_description",
                 Component: ImageDescription,
                 props: {
-                    getDescription: () => this.getImageAttribute("alt"),
-                    getTooltip: () => this.getImageAttribute("title"),
-                    updateImageDescription: this.updateImageDescription.bind(this),
+                    openImageDescriptionPopover: this.openImageDescriptionPopover.bind(this),
                 },
+                isAvailable: isHtmlContentSupported,
             },
             {
                 id: "shape_rounded",
@@ -150,6 +160,7 @@ export class ImagePlugin extends Plugin {
                         this.setImagePadding({ size: item.value });
                     },
                 },
+                isAvailable: isHtmlContentSupported,
             },
             {
                 id: "image_size",
@@ -165,6 +176,7 @@ export class ImagePlugin extends Plugin {
                         this.updateImageParams();
                     },
                 },
+                isAvailable: isHtmlContentSupported,
             },
             {
                 id: "image_transform",
@@ -172,6 +184,7 @@ export class ImagePlugin extends Plugin {
                 description: _t("Transform the picture (click twice to reset transformation)"),
                 Component: ImageTransformButton,
                 props: this.getImageTransformProps(),
+                isAvailable: isHtmlContentSupported,
             },
             {
                 id: "image_delete",
@@ -204,6 +217,9 @@ export class ImagePlugin extends Plugin {
             }
         });
         this.fileViewer = createFileViewer();
+        this.overlay = this.dependencies.overlay.createOverlay(ImageDescriptionPopover, {
+            className: "popover",
+        });
     }
 
     destroy() {
@@ -237,6 +253,7 @@ export class ImagePlugin extends Plugin {
             return;
         }
         targetedImg.style.width = size || "";
+        targetedImg.style.height = size || "";
         this.dependencies.history.addStep();
     }
 
@@ -279,7 +296,7 @@ export class ImagePlugin extends Plugin {
     deleteImage() {
         const targetedImg = this.getTargetedImage();
         if (targetedImg) {
-            if (this.delegateTo("delete_image_handlers", targetedImg)) {
+            if (this.delegateTo("delete_image_overrides", targetedImg)) {
                 return;
             }
             const cursors = this.dependencies.selection.preserveSelection();
@@ -361,6 +378,8 @@ export class ImagePlugin extends Plugin {
             "style",
             (image.getAttribute("style") || "").replace(/[^;]*transform[\w:]*;?/g, "")
         );
+        image.style.removeProperty("width");
+        image.style.removeProperty("height");
         this.dependencies.history.addStep();
     }
 
@@ -380,5 +399,22 @@ export class ImagePlugin extends Plugin {
 
     updateImageParams() {
         this.imageSize.displayName = this.imageSizeName;
+    }
+
+    openImageDescriptionPopover() {
+        const image = this.getTargetedImage();
+        if (image) {
+            this.overlay.open({
+                target: image,
+                props: {
+                    close: () => this.overlay.close(),
+                    description: this.getImageAttribute("alt"),
+                    tooltip: this.getImageAttribute("title"),
+                    onConfirm: (description, tooltip) => {
+                        this.updateImageDescription({ description, tooltip });
+                    },
+                },
+            });
+        }
     }
 }

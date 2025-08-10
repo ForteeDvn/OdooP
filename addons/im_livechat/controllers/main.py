@@ -3,11 +3,10 @@
 from markupsafe import Markup
 from werkzeug.exceptions import NotFound
 from urllib.parse import urlsplit
+from pytz import timezone
 
 from odoo import http, _
-from odoo.exceptions import UserError
-from odoo.http import request
-from odoo.tools import replace_exceptions
+from odoo.http import content_disposition, request
 from odoo.addons.base.models.ir_qweb_fields import nl2br
 from odoo.addons.mail.tools.discuss import add_guest_to_context, Store
 
@@ -78,46 +77,44 @@ class LivechatController(http.Controller):
 
     @http.route('/im_livechat/get_session', methods=["POST"], type="jsonrpc", auth='public')
     @add_guest_to_context
-    def get_session(self, channel_id, anonymous_name, previous_operator_id=None, chatbot_script_id=None, persisted=True):
-        store = Store()
-        user_id = None
-        country_id = None
+    def get_session(self, channel_id, previous_operator_id=None, chatbot_script_id=None, extra_operator_lookup_params=None, persisted=True):
+        if extra_operator_lookup_params is None:
+            extra_operator_lookup_params = {}
         channel = request.env["discuss.channel"]
+        country = request.env["res.country"]
         guest = request.env["mail.guest"]
-        # if the user is identifiy (eg: portal user on the frontend), don't use the anonymous name. The user will be added to session.
-        if request.session.uid:
-            user_id = request.env.user.id
-            country_id = request.env.user.country_id.id
-        else:
-            # if geoip, add the country name to the anonymous name
-            if request.geoip.country_code:
-                # get the country of the anonymous person, if any
-                country = request.env['res.country'].sudo().search([('code', '=', request.geoip.country_code)], limit=1)
-                if country:
-                    country_id = country.id
-
-        if previous_operator_id:
-            previous_operator_id = int(previous_operator_id)
-
-        chatbot_script = request.env["chatbot.script"]
-        if chatbot_script_id:
-            chatbot_script = request.env['chatbot.script'].sudo().with_context(
-                lang=request.env["chatbot.script"]._get_chatbot_language()
-            ).browse(chatbot_script_id)
-        channel_vals = request.env["im_livechat.channel"].with_context(lang=False).sudo().browse(channel_id)._get_livechat_discuss_channel_vals(
-            anonymous_name,
-            previous_operator_id=previous_operator_id,
-            chatbot_script=chatbot_script,
-            user_id=user_id,
-            country_id=country_id,
-            lang=request.cookies.get('frontend_lang')
+        store = Store()
+        livechat_channel = (
+            request.env["im_livechat.channel"]
+            .with_context(lang=False)
+            .sudo()
+            .search([("id", "=", channel_id)])
         )
-        if not channel_vals:
+        if not livechat_channel:
+            raise NotFound()
+        if not request.env.user._is_public():
+            country = request.env.user.country_id
+        elif request.geoip.country_code:
+            country = request.env["res.country"].search(
+                [("code", "=", request.geoip.country_code)], limit=1
+            )
+        operator_info = livechat_channel._get_operator_info(
+            previous_operator_id=previous_operator_id,
+            chatbot_script_id=chatbot_script_id,
+            country_id=country.id,
+            lang=request.cookies.get("frontend_lang"),
+            **extra_operator_lookup_params
+        )
+        if not operator_info['operator_partner']:
             return False
-        channel_id = -1  # only one temporary thread at a time, id does not matter.
+
+        chatbot_script = operator_info['chatbot_script']
+        is_chatbot_script = operator_info['operator_model'] == 'chatbot.script'
+
         if not persisted:
+            channel_id = -1  # only one temporary thread at a time, id does not matter.
             chatbot_data = None
-            if chatbot_script:
+            if is_chatbot_script:
                 welcome_steps = chatbot_script._get_welcome_steps()
                 chatbot_data = {
                     "script": chatbot_script.id,
@@ -125,55 +122,59 @@ class LivechatController(http.Controller):
                 }
                 store.add(chatbot_script)
                 store.add(welcome_steps)
-            operator = request.env["res.partner"].sudo().browse(channel_vals["livechat_operator_id"])
+            operator_partner = operator_info['operator_partner']
             channel_info = {
                 "fetchChannelInfoState": "fetched",
                 "id": channel_id,
                 "isLoaded": True,
-                "livechat_active": True,
                 "livechat_operator_id": Store.One(
-                    operator, self.env["discuss.channel"]._store_livechat_operator_id_fields(),
+                    operator_partner, self.env["discuss.channel"]._store_livechat_operator_id_fields(),
                 ),
-                "name": channel_vals["name"],
                 "scrollUnread": False,
                 "channel_type": "livechat",
                 "chatbot": chatbot_data,
             }
             store.add_model_values("discuss.channel", channel_info)
         else:
+            if request.env.user._is_public():
+                guest = guest.sudo()._get_or_create_guest(
+                    guest_name=self._get_guest_name(),
+                    country_code=request.geoip.country_code,
+                    timezone=request.env["mail.guest"]._get_timezone_from_request(request),
+                )
+                livechat_channel = livechat_channel.with_context(guest=guest)
+                request.update_context(guest=guest)
+            channel_vals = livechat_channel._get_livechat_discuss_channel_vals(**operator_info)
+            lang = request.env["res.lang"].search(
+                [("code", "=", request.cookies.get("frontend_lang"))]
+            )
+            channel_vals.update({"country_id": country.id, "livechat_lang_id": lang.id})
             channel = request.env['discuss.channel'].with_context(
-                mail_create_nosubscribe=False,
                 lang=request.env['chatbot.script']._get_chatbot_language()
             ).sudo().create(channel_vals)
             channel_id = channel.id
-            if chatbot_script:
+            if is_chatbot_script:
                 chatbot_script._post_welcome_steps(channel)
-            with replace_exceptions(UserError, by=NotFound()):
-                # sudo: mail.guest - creating a guest and their member in a dedicated channel created from livechat
-                __, guest = channel.sudo()._find_or_create_persona_for_channel(
-                    guest_name=self._get_guest_name(),
-                    country_code=request.geoip.country_code,
-                    timezone=request.env['mail.guest']._get_timezone_from_request(request),
-                    create_member_params={"livechat_member_type": "visitor"},
-                    post_joined_message=False
-                )
-            channel = channel.with_context(guest=guest)  # a new guest was possibly created
-            if not chatbot_script or chatbot_script.operator_partner_id != channel.livechat_operator_id:
+            if not is_chatbot_script or chatbot_script.operator_partner_id != channel.livechat_operator_id:
                 channel._broadcast([channel.livechat_operator_id.id])
             if guest:
                 store.add_global_values(guest_token=guest.sudo()._format_auth_cookie())
-        request.env["res.users"].with_context(guest=guest)._init_store_data(store)
-        guest._bus_send_store(store)
+        request.env["res.users"]._init_store_data(store)
         # Make sure not to send "isLoaded" value on the guest bus, otherwise it
         # could be overwritten.
         if channel:
              store.add(
                  channel,
                  extra_fields={
-                     "isLoaded": not chatbot_script,
+                     "isLoaded": not is_chatbot_script,
                      "scrollUnread": False,
                  },
              )
+        if not request.env.user._is_public():
+            store.add(
+                request.env.user.partner_id,
+                {"email": request.env.user.partner_id.email},
+            )
         return {
             "store_data": store.get_result(),
             "channel_id": channel_id,
@@ -237,11 +238,37 @@ class LivechatController(http.Controller):
             if pid in channel.sudo().channel_member_ids.partner_id.ids:
                 request.env["res.partner"].browse(pid)._bus_send_history_message(channel, page_history)
 
-    @http.route("/im_livechat/email_livechat_transcript", type="jsonrpc", auth="public")
+    @http.route("/im_livechat/email_livechat_transcript", type="jsonrpc", auth="user")
     @add_guest_to_context
     def email_livechat_transcript(self, channel_id, email):
         if channel := request.env["discuss.channel"].search([("id", "=", channel_id)]):
-            channel._email_livechat_transcript(email)
+            channel._email_livechat_transcript(
+                email if not request.env.user.share else request.env.user.email,
+            )
+
+    @http.route("/im_livechat/download_transcript/<int:channel_id>", type="http", auth="public")
+    @add_guest_to_context
+    def download_livechat_transcript(self, channel_id):
+        channel = request.env["discuss.channel"].search([("id", "=", channel_id)])
+        if not channel:
+            raise NotFound()
+        partner, guest = request.env["res.partner"]._get_current_persona()
+        tz = timezone(partner.tz or guest.timezone or "UTC")
+        pdf, _type = (
+            request.env["ir.actions.report"]
+            .sudo()
+            ._render_qweb_pdf(
+                "im_livechat.action_report_livechat_conversation",
+                channel.ids,
+                data={"company": request.env.company, "tz": tz},
+            )
+        )
+        headers = [
+            ("Content-Disposition", content_disposition(f"transcript_{channel.id}.pdf", "inline")),
+            ("Content-Length", len(pdf)),
+            ("Content-Type", "application/pdf"),
+        ]
+        return request.make_response(pdf, headers=headers)
 
     @http.route("/im_livechat/visitor_leave_session", type="jsonrpc", auth="public")
     @add_guest_to_context

@@ -6,14 +6,13 @@ import {
     manuallyDispatchProgrammaticEvent,
     middleClick,
     press,
-    queryAll,
     queryAllAttributes,
     queryAllTexts,
     queryFirst,
 } from "@odoo/hoot-dom";
 import {
-    Deferred,
     animationFrame,
+    Deferred,
     mockTimeZone,
     mockTouch,
     runAllTimers,
@@ -52,6 +51,7 @@ import {
     onRpc,
     patchWithCleanup,
     serverState,
+    stepAllNetworkCalls,
     toggleActionMenu,
     toggleMenuItem,
     toggleSearchBarMenu,
@@ -658,6 +658,40 @@ test(`form with o2m having a selection field with fieldDependencies`, async () =
 
     await contains(`.o_field_widget[name=o2m] .o_field_x2many_list_row_add a`).click();
     expect(`.modal .o_form_view .o_field_widget[name=display_name]`).toHaveCount(1);
+});
+
+test(`form view: widget having a o2m field as fieldDependencies`, async () => {
+    class MyWidget extends Component {
+        static template = xml`<span>My custom widget</span>`;
+        static props = ["*"];
+    }
+    widgetsRegistry.add("my_widget", {
+        component: MyWidget,
+        fieldDependencies: [{ name: "child_ids", type: "one2many" }],
+    });
+
+    await mountView({
+        resModel: "res.users",
+        type: "form",
+        arch: `
+            <form>
+                <field name="partner_ids" >
+                    <list>
+                        <field name="name"/>
+                        <widget name="my_widget" />
+                    </list>
+                    <form>
+                        <field name="name"/>
+                        <widget name="my_widget" />
+                    </form>
+                </field>
+            </form>
+        `,
+        resId: 17,
+    });
+
+    await contains(`.o_list_view .o_field_cell[name="name"]`).click();
+    expect(`.modal .o_form_view .o_widget_my_widget`).toHaveCount(1);
 });
 
 test(`fieldDependencies are readonly by default`, async () => {
@@ -1973,6 +2007,7 @@ test(`readonly stat buttons stays disabled on mobile`, async () => {
     expect(`button.oe_stat_button[disabled]`).toHaveCount(1);
 
     await contains(`button[name=action_to_perform]`).click();
+    await contains(".o_bottom_sheet_backdrop").click();
     await contains(".o-form-buttonbox .o_button_more").click();
     expect(`button.oe_stat_button[disabled]`).toHaveCount(1, {
         message: "After performing the action, only one button should be disabled.",
@@ -2979,6 +3014,83 @@ test(`form views in dialogs do not have class o_xxl_form_view`, async () => {
     await getService("action").doAction(1);
     expect(`.o_dialog .o_form_view`).toHaveCount(1);
     expect(`.o_dialog .o_form_view`).not.toHaveClass("o_xxl_form_view");
+});
+
+test(`form with custom cog action that has a confirmation target="new" action`, async () => {
+    PartnerType._views = {
+        form: `
+            <form>
+                Are you sure blablabla
+                <footer>
+                    <button name="my_action" type="action" string="Do it"/>
+                </footer>
+            </form>`,
+    };
+    const contextualAction = {
+        id: 80,
+        name: "Sort of confirmation dialog",
+        res_model: "partner.type",
+        context: "{}",
+        views: [[false, "form"]],
+        type: "ir.actions.act_window",
+        target: "new",
+    };
+    Partner._toolbar = {
+        action: [contextualAction],
+        print: [],
+    };
+    Partner._views = {
+        form: `<form><field name="foo"/></form>`,
+        list: `<list><field name="foo"/></list>`,
+        search: `<search/>`,
+    };
+    defineActions([
+        {
+            id: 1,
+            name: "Partner",
+            res_model: "partner",
+            views: [[false, "form"]],
+            res_id: 1,
+        },
+        {
+            id: 2,
+            name: "Partner",
+            res_model: "partner",
+            views: [[false, "list"]],
+            xml_id: "my_action",
+        },
+        contextualAction,
+    ]);
+
+    stepAllNetworkCalls();
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+    expect(".o_form_view").toHaveCount(1);
+
+    await contains(`.o_cp_action_menus button:has(.fa-cog)`).click();
+    await contains(`.o-dropdown-item:contains(Sort of confirmation dialog)`).click();
+    expect(".o_dialog").toHaveCount(1);
+
+    await contains(".o_dialog footer button:contains(Do it)").click();
+    expect(".o_dialog").toHaveCount(0);
+    expect(".o_list_view").toHaveCount(1);
+
+    // should not reload the first form view when confirming with Do it
+    expect.verifySteps([
+        "/web/webclient/translations",
+        "/web/webclient/load_menus",
+        "/web/action/load",
+        "get_views",
+        "web_read",
+        "/web/action/load",
+        "get_views",
+        "onchange",
+        "web_save",
+        "/web/action/load",
+        "get_views",
+        "web_search_read",
+        "has_group",
+    ]);
 });
 
 test.tags("desktop");
@@ -4687,7 +4799,7 @@ test(`discard changes on a dirty form view (for date field)`, async () => {
     await contains(`.o_form_button_cancel`).click();
 
     await contains(`.o_form_button_save`).click();
-    expect(`.o_field_widget input`).toHaveValue("01/25/2017");
+    expect(`.o_field_widget button`).toHaveValue("01/25/2017");
 });
 
 test.tags("desktop");
@@ -6503,13 +6615,13 @@ test(`onchanges on date(time) fields`, async () => {
         `,
         resId: 1,
     });
-    expect(`.o_field_widget[name=date] input`).toHaveValue("01/25/2017");
-    expect(`.o_field_widget[name=datetime] input`).toHaveValue("12/12/2016 12:55");
+    expect(`.o_field_widget[name=date] button`).toHaveValue("01/25/2017");
+    expect(`.o_field_widget[name=datetime] button`).toHaveValue("12/12/2016 12:55:05");
 
     // trigger the onchange
     await contains(`.o_field_widget[name="foo"] input`).edit("coucou");
-    expect(`.o_field_widget[name=date] input`).toHaveValue("12/12/2021");
-    expect(`.o_field_widget[name=datetime] input`).toHaveValue("12/12/2021 12:55");
+    expect(`.o_field_widget[name=date] button`).toHaveValue("12/12/2021");
+    expect(`.o_field_widget[name=datetime] button`).toHaveValue("12/12/2021 12:55:05");
 });
 
 test(`onchanges are not sent for invalid values`, async () => {
@@ -7502,10 +7614,10 @@ test(`modifiers are considered on multiple <footer/> tags`, async () => {
 
     await mountWithCleanup(WebClient);
     await getService("action").doAction(1);
-    expect(queryAllTexts`.modal-footer button:not(.d-none)`).toEqual(["Hello", "World"]);
+    expect(queryAllTexts`.modal-footer button:visible`).toEqual(["Hello", "World"]);
 
     await contains(`.o_field_boolean input`).click();
-    expect(queryAllTexts`.modal-footer button:not(.d-none)`).toEqual(["Foo"]);
+    expect(queryAllTexts`.modal-footer button:visible`).toEqual(["Foo"]);
 });
 
 test(`buttons in footer are moved to $buttons if necessary`, async () => {
@@ -7852,7 +7964,6 @@ test(`correct amount of buttons`, async () => {
     };
 
     await assertFormContainsNButtonsWithSizeClass(SIZES.XS, 0);
-    await assertFormContainsNButtonsWithSizeClass(SIZES.VSM, 0);
     await assertFormContainsNButtonsWithSizeClass(SIZES.SM, 0);
     await assertFormContainsNButtonsWithSizeClass(SIZES.MD, 7);
     await assertFormContainsNButtonsWithSizeClass(SIZES.LG, 3);
@@ -10100,7 +10211,7 @@ test(`form view with inline list view with optional fields and local storage moc
     ]);
     expect(`.o_list_table th`).toHaveCount(2);
     expect(`th[data-name="foo"]`).toBeVisible();
-    expect(`th[data-name="bar"]`).not.toBeVisible();
+    expect(`th[data-name="bar"]`).not.toHaveCount();
 
     // optional fields
     await contains(`.o_optional_columns_dropdown .dropdown-toggle`).click();
@@ -10167,7 +10278,7 @@ test(`form view with list_view_ref with optional fields and local storage mock`,
         `getItem debug_open_view,${localStorageKey}`,
     ]);
     expect(`.o_list_table th`).toHaveCount(2);
-    expect(`th[data-name="foo"]`).not.toBeVisible();
+    expect(`th[data-name="foo"]`).not.toHaveCount();
     expect(`th[data-name="bar"]`).toBeVisible();
 
     // optional fields
@@ -10289,20 +10400,19 @@ test("resequence list lines when previous resequencing crashed", async () => {
     await contains(".o_form_button_save").click();
     await animationFrame();
 
-    const getNames = () => [...queryAll(".o_list_char")].map((el) => el.textContent);
-    expect(getNames()).toEqual(["first line", "second line"]);
+    expect(queryAllTexts(".o_list_char")).toEqual(["first line", "second line"]);
     await contains("tbody.ui-sortable tr:nth-child(1) .o_handle_cell").dragAndDrop(
         "tbody.ui-sortable tr:nth-child(2)"
     );
     await animationFrame();
     expect.verifyErrors(["RPC_ERROR"]);
-    expect(getNames()).toEqual(["first line", "second line"]);
+    expect(queryAllTexts(".o_list_char")).toEqual(["first line", "second line"]);
 
     await contains("tbody.ui-sortable tr:nth-child(1) .o_handle_cell").dragAndDrop(
         "tbody.ui-sortable tr:nth-child(2)"
     );
     await animationFrame();
-    expect(getNames()).toEqual(["second line", "first line"]);
+    expect(queryAllTexts(".o_list_char")).toEqual(["second line", "first line"]);
     expect.verifySteps(["resequence onChange crash", "resequence onChange ok"]);
 });
 
@@ -10982,6 +11092,7 @@ test(`status indicator: field dirty state (date)`, async () => {
     });
     expect(`.o_form_status_indicator_buttons.invisible`).toHaveCount(1);
 
+    await contains(".o_field_widget button").click();
     await contains(`.o_field_widget input`).edit("03/26/2019", { confirm: false });
     expect(`.o_form_status_indicator_buttons.invisible`).toHaveCount(0);
 });
@@ -10996,6 +11107,7 @@ test(`status indicator: field dirty state (datetime)`, async () => {
     });
     expect(`.o_form_status_indicator_buttons.invisible`).toHaveCount(1);
 
+    await contains(".o_field_widget button").click();
     await contains(`.o_field_widget input`).edit("12/12/2012 11:55:05", { confirm: false });
     expect(`.o_form_status_indicator_buttons.invisible`).toHaveCount(0);
 });
@@ -12100,6 +12212,75 @@ test(`field with special data`, async () => {
     expect.verifySteps(["get_special_data 9", "get_special_data 42"]);
 });
 
+test(`field with special data (with persistent Cache)`, async () => {
+    class MyWidget extends Component {
+        static props = ["*"];
+        static template = xml`<div class="my_widget">MyWidget <t t-esc="specialData.data.test"/></div>`;
+        setup() {
+            this.specialData = useSpecialData((orm, props) => {
+                const { record } = props;
+                return orm.call("my.model", "get_special_data", [record.data.int_field]);
+            });
+        }
+    }
+    widgetsRegistry.add("my_widget", { component: MyWidget });
+
+    let def = new Deferred();
+    onRpc("get_special_data", ({ args }) => {
+        expect.step(`get_special_data ${args[0]}`);
+        return def;
+    });
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partner",
+            res_model: "partner",
+            views: [[false, "form"]],
+            view_mode: "form",
+            res_id: 2,
+        },
+        {
+            id: 2,
+            res_model: "res.users",
+            res_id: 19,
+            view_mode: "form",
+            views: [[false, "form"]],
+        },
+    ]);
+    Partner._views = {
+        form: `
+            <form>
+                <field name="int_field" />
+                <widget name="my_widget" />
+            </form>`,
+    };
+    await mountWithCleanup(WebClient);
+
+    def.resolve({ test: 1 });
+    await getService("action").doAction(1);
+    expect(`.o_last_breadcrumb_item`).toHaveText("second record");
+    expect(`.my_widget`).toHaveText("MyWidget 1");
+    await contains(`[name='int_field'] input`).edit("42");
+    expect.verifySteps(["get_special_data 9", "get_special_data 42"]);
+
+    // Go to another model, to remove the model cache
+    await getService("action").doAction(2);
+    expect(`.o_last_breadcrumb_item`).toHaveText("Christine");
+
+    //Came back to the model with the special data
+    def = new Deferred();
+    await getService("action").doAction(1);
+    expect(`.o_last_breadcrumb_item`).toHaveText("second record");
+    expect(`.my_widget`).toHaveText("MyWidget 1");
+
+    def.resolve({ test: 2 });
+    await animationFrame();
+    expect(`.o_last_breadcrumb_item`).toHaveText("second record");
+    expect(`.my_widget`).toHaveText("MyWidget 2");
+    expect.verifySteps(["get_special_data 42"]);
+});
+
 test(`x2many field in form dialog view is correctly saved when using a view button`, async () => {
     defineActions([
         {
@@ -12351,6 +12532,7 @@ test(`statusbar buttons are correctly rendered in mobile`, async () => {
     expect(".o_statusbar_buttons button:eq(0)").toHaveText("Confirm");
     // open the dropdown
     await contains(".o_statusbar_buttons button:has(.oi-ellipsis-v)").click();
+    await animationFrame();
     expect(".o-dropdown--menu:visible").toHaveCount(1, { message: "dropdown should be visible" });
     expect(".o-dropdown--menu button").toHaveCount(1, {
         message: "should have 1 button in the dropdown",
@@ -12394,50 +12576,6 @@ test(`statusbar widgets should appear in the CogMenu dropdown`, async () => {
     expect(".o_statusbar_buttons button:eq(0)").toHaveText("Attach document");
     expect(".o_statusbar_buttons button:has(.oi-ellipsis-v)").toHaveCount(0, {
         message: "shouldn't have 'More' dropdown",
-    });
-});
-
-test.tags("mobile");
-test(`CogMenu dropdown should keep its open/close state`, async () => {
-    await mountView({
-        type: "form",
-        resModel: "partner",
-        arch: `
-                <form>
-                    <header>
-                        <button string="Just more than one" />
-                        <button string="Confirm" invisible="name == ''" />
-                        <button string="Do it" invisible="name != ''" />
-                    </header>
-                    <sheet>
-                        <field name="name" />
-                    </sheet>
-                </form>
-            `,
-    });
-    expect(".o_cp_action_menus button:has(.fa-cog)").toHaveCount(1, {
-        message: "should have a 'CogMenu' dropdown",
-    });
-
-    expect(".o_cp_action_menus button:has(.fa-cog)").not.toHaveClass("show", {
-        message: "dropdown should be closed",
-    });
-
-    // open the dropdown
-    await contains(".o_cp_action_menus button:has(.fa-cog)").click();
-    expect(".o_cp_action_menus button:has(.fa-cog)").toHaveClass("show", {
-        message: "dropdown should be opened",
-    });
-
-    // change name to update buttons' modifiers
-    await contains(".o_field_widget[name=name] input").edit("test");
-
-    expect(".o_cp_action_menus button:has(.fa-cog)").toHaveCount(1, {
-        message: "should have a 'CogMenu' dropdown",
-    });
-
-    expect(".o_cp_action_menus button:has(.fa-cog)").not.toHaveClass("show", {
-        message: "dropdown should be opened",
     });
 });
 
@@ -12769,4 +12907,119 @@ test(`pager is up to date`, async () => {
         message: "the pager indicator should be displayed",
     });
     expect(".o_pager_indicator").toHaveText("2 / 2");
+});
+
+test(`cached web_read`, async () => {
+    let def = null;
+    onRpc("web_read", async () => {
+        expect.step("web_read");
+        return def;
+    });
+
+    Partner._views = {
+        form: `<form><field name="foo"/></form>`,
+    };
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partner",
+            res_model: "partner",
+            res_id: 1,
+            views: [[false, "form"]],
+            cache: true, // true is the default !
+        },
+        {
+            id: 2,
+            name: "Partner",
+            res_model: "partner",
+            res_id: 2,
+            views: [[false, "form"]],
+        },
+    ]);
+
+    await mountWithCleanup(WebClient);
+    // Open and Cache the first action
+    await getService("action").doAction(1);
+    expect(`.o_field_char input`).toHaveValue("yop");
+    expect(`.o_last_breadcrumb_item`).toHaveText("first record");
+
+    // Change the record to the second record
+    await getService("action").doAction(2);
+    expect(`.o_field_char input`).toHaveValue("blip");
+    expect(`.o_last_breadcrumb_item`).toHaveText("second record");
+
+    def = new Deferred();
+
+    // Come back to the first action
+    getService("action").doAction(1);
+    await animationFrame();
+    // The record is shown even if the rpc is not finish (cached values)
+    expect(`.o_field_char input`).toHaveValue("yop");
+    expect(`.o_last_breadcrumb_item`).toHaveText("first record");
+
+    def.resolve([{ id: 1, foo: "new yop", display_name: "new first record" }]);
+    await animationFrame();
+    // The record is updated with the new values
+    expect(`.o_field_char input`).toHaveValue("new yop");
+    expect(`.o_last_breadcrumb_item`).toHaveText("new first record");
+    expect.verifySteps(["web_read", "web_read", "web_read"]);
+});
+
+test(`cached web_read: don't cache if action have cache:false`, async () => {
+    let def = null;
+    onRpc("web_read", async () => {
+        expect.step("web_read");
+        return def;
+    });
+
+    Partner._views = {
+        form: `<form><field name="foo"/></form>`,
+    };
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partner",
+            res_model: "partner",
+            res_id: 1,
+            views: [[false, "form"]],
+            cache: false, // true is the default !
+        },
+        {
+            id: 2,
+            name: "Partner",
+            res_model: "partner",
+            res_id: 2,
+            views: [[false, "form"]],
+            cache: false, // true is the default !
+        },
+    ]);
+
+    await mountWithCleanup(WebClient);
+    // Open the first action
+    await getService("action").doAction(1);
+    expect(`.o_field_char input`).toHaveValue("yop");
+    expect(`.o_last_breadcrumb_item`).toHaveText("first record");
+
+    // Change the record (the second record)
+    await getService("action").doAction(2);
+    expect(`.o_field_char input`).toHaveValue("blip");
+    expect(`.o_last_breadcrumb_item`).toHaveText("second record");
+
+    def = new Deferred();
+
+    // Come back to the first action
+    getService("action").doAction(1);
+    await animationFrame();
+    // The second record is still shown, waiting to the RPC to be finish
+    expect(`.o_field_char input`).toHaveValue("blip");
+    expect(`.o_last_breadcrumb_item`).toHaveText("second record");
+
+    def.resolve([{ id: 1, foo: "new yop", display_name: "new first record" }]);
+    await animationFrame();
+    // Show the new values when the rpc is finish
+    expect(`.o_field_char input`).toHaveValue("new yop");
+    expect(`.o_last_breadcrumb_item`).toHaveText("new first record");
+    expect.verifySteps(["web_read", "web_read", "web_read"]);
 });

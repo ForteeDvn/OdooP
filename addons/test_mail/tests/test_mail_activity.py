@@ -3,7 +3,6 @@
 
 from datetime import date, datetime, timedelta
 from dateutil.relativedelta import relativedelta
-from freezegun import freeze_time
 from psycopg2 import IntegrityError
 from unittest.mock import patch
 from unittest.mock import DEFAULT
@@ -15,6 +14,7 @@ from odoo.addons.mail.tests.common import mail_new_test_user
 from odoo.addons.mail.tests.common_activity import ActivityScheduleCase
 from odoo.addons.test_mail.models.test_mail_models import MailTestActivity
 from odoo.tests import Form, HttpCase, users
+from odoo.tests.common import freeze_time
 from odoo.tools import mute_logger
 
 
@@ -196,7 +196,7 @@ class TestActivityFlow(TestActivityCommon):
             self.assertEqual(test_record.activity_ids, self.env['mail.activity'])
 
             # employee record an activity and check the deadline
-            self.env['mail.activity'].create({
+            activity = self.env['mail.activity'].create({
                 'summary': 'Test Activity',
                 'date_deadline': date.today() + relativedelta(days=1),
                 'activity_type_id': self.env.ref('mail.mail_activity_data_email').id,
@@ -213,7 +213,8 @@ class TestActivityFlow(TestActivityCommon):
             self.assertEqual(test_record.activity_state, 'today')
 
             # activity is done
-            test_record.activity_ids.action_feedback(feedback='So much feedback')
+            activity.action_feedback(feedback='So much feedback')
+            self.assertEqual(activity.feedback, 'So much feedback')
             self.assertEqual(test_record.activity_ids, self.env['mail.activity'])
             self.assertEqual(test_record.message_ids[0].subtype_id, self.env.ref('mail.mt_activities'))
 
@@ -355,46 +356,192 @@ class TestActivitySystray(TestActivityCommon, HttpCase):
             {'name': 'Test Lead 1'},
             {'name': 'Test Lead 2'},
         ])
+        cls.dt_reference = datetime(2024, 1, 15, 8, 0, 0)
 
-    @freeze_time("2024-01-15 14:00:00 UTC")
+        # records and leads and free activities
+        # have 1 record (or activity) for today, one for tomorrow
+        for record, summary, dt in (
+            (cls.test_record, "Summary Today'", cls.dt_reference),
+            (cls.test_record_2, "Summary Tomorrow'", cls.dt_reference + timedelta(days=1)),
+            (cls.test_lead_records[0], "Summary Today'", cls.dt_reference),
+            (cls.test_lead_records[1], "Summary Tomorrow'", cls.dt_reference + timedelta(days=1)),
+        ):
+            record.with_user(cls.user_employee).activity_schedule(
+                "test_mail.mail_act_test_todo_generic",
+                date_deadline=dt.date(),
+                summary=summary,
+                user_id=cls.user_employee.id,
+            )
+        for dt in (cls.dt_reference, cls.dt_reference + timedelta(days=1)):
+            cls.env['mail.activity'].with_user(cls.user_employee).create({
+                'date_deadline': dt,
+                'summary': "Summary",
+                'user_id': cls.user_employee.id,
+            })
+
     @users("employee")
     def test_systray_activities_for_various_records(self):
         """Check that activities made on archived or not archived records, to
         check they are shown in the systray activities."""
         # archive record 1, add activities
         self.test_record.action_archive()
-        self.test_record.activity_schedule(
-            "test_mail.mail_act_test_todo",
-            user_id=self.user_employee.id,
-        )
-        # record 2 and leads and free activities
-        for summary in ["Summary1", "Summary2"]:
-            for record in [self.test_record_2, self.test_lead_records[0], self.test_lead_records[1]]:
-                record.activity_schedule(
-                    "test_mail.mail_act_test_todo",
-                    summary=summary,
-                    user_id=self.user_employee.id,
-                )
-            self.env['mail.activity'].with_user(self.user_employee).create({
-                'summary': summary,
-                'user_id': self.user_employee.id,
-            })
 
         self.authenticate(self.user_employee.login, self.user_employee.login)
-        data = self.make_jsonrpc_request("/mail/data", {"fetch_params": ["systray_get_activities"]})
-        total_activity_count = sum(
-            record["total_count"]
-            for record in data["Store"]["activityGroups"]
-            if record.get("model") == self.test_record._name
+        with freeze_time(self.dt_reference):
+            data = self.make_jsonrpc_request("/mail/data", {"fetch_params": ["systray_get_activities"]})
+        for model_name, msg, exp_total, exp_today, exp_planned, exp_overdue in [
+            ('mail.activity', 'Free activities', 2, 2, 0, 0),
+            (self.test_record._name, 'Archiving does not remove activities', 1, 1, 1, 0),
+            (self.test_lead_records._name, 'Planned do not count in total', 1, 1, 1, 0),
+        ]:
+            with self.subTest(model_name=model_name, msg=msg):
+                total_count = sum(
+                    record["total_count"] for record in data["Store"]["activityGroups"]
+                    if record.get("model") == model_name
+                )
+                today_count = sum(
+                    record["today_count"] for record in data["Store"]["activityGroups"]
+                    if record.get("model") == model_name
+                )
+                planned_count = sum(
+                    record["planned_count"] for record in data["Store"]["activityGroups"]
+                    if record.get("model") == model_name
+                )
+                overdue_count = sum(
+                    record["overdue_count"] for record in data["Store"]["activityGroups"]
+                    if record.get("model") == model_name
+                )
+                self.assertEqual(total_count, exp_total)
+                self.assertEqual(today_count, exp_today)
+                self.assertEqual(planned_count, exp_planned)
+                self.assertEqual(overdue_count, exp_overdue)
+        self.assertEqual(
+            data["Store"]["activityCounter"], 4,
+            '1 from lead (today), 2 from free (today), each activity=record-like, 1 from activity-test-model'
         )
-        self.assertEqual(total_activity_count, 2)
-        total_lead_count = sum(
-            record["total_count"]
-            for record in data["Store"]["activityGroups"]
-            if record.get("model") == self.test_lead_records._name
-        )
-        self.assertEqual(total_lead_count, 2)
-        self.assertEqual(data["Store"]["activityCounter"], 5)
+
+
+@tests.tagged('mail_activity')
+@freeze_time("2024-01-01 09:00:00")
+class TestActivitySystrayBusNotify(TestActivityCommon):
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.user_employee_2 = cls.user_employee.copy(default={'login': 'employee_2', 'email': 'user_employee_2@test.lan'})
+
+        cls.activity_vals = [
+            {
+                'res_model_id': cls.env['ir.model']._get_id(cls.test_record._name),
+                'res_id': cls.test_record.id,
+                'date_deadline': dt,
+                'user_id': cls.user_employee.id,
+            } | extra
+            for dt, extra in zip(
+                (datetime(2023, 12, 31, 15, 0, 0), datetime(2023, 12, 31, 15, 0, 0), datetime(2024, 1, 1, 15, 0, 0), datetime(2024, 1, 2, 15, 0, 0)),
+                ({'active': False}, {}, {}, {}),
+            )
+        ]
+
+    @users('employee')
+    def test_notify_create_unlink_activities(self):
+        """Check creating and unlinking activities notifies of the change in 'to be done' activity count per user."""
+        users = self.env.user + self.user_employee_2
+
+        expected_create_notifs = [
+            ([(self.env.cr.dbname, user.partner_id._name, user.partner_id.id)], [{
+                "type": "mail.activity/updated",
+                "payload": {
+                    "activity_created": True,
+                    "count_diff": 2,
+                },
+            }])
+            for user in users
+        ]
+        expected_unlink_notifs = [
+            ([(self.env.cr.dbname, user.partner_id._name, user.partner_id.id)], [{
+                "type": "mail.activity/updated",
+                "payload": {
+                    "activity_deleted": True,
+                    "count_diff": -2,
+                },
+            }])
+            for user in users
+        ]
+        for (
+            user,
+            (expected_create_notif_channels, expected_create_notif_message_items),
+            (expected_unlink_notif_channels, expected_unlink_notif_message_items),
+        ) in zip(users, expected_create_notifs, expected_unlink_notifs):
+            user_activity_vals = [vals | {'user_id': user.id} for vals in self.activity_vals]
+            with self.assertBus(expected_create_notif_channels, expected_create_notif_message_items):
+                activities = self.env['mail.activity'].create(user_activity_vals)
+            self._reset_bus()
+            with self.assertBus(expected_unlink_notif_channels, expected_unlink_notif_message_items):
+                activities.unlink()
+
+    @users('employee')
+    def test_notify_update_activities(self):
+        write_vals_all = [
+            # added to counter for employee 2, removed from counter for current employee
+            {'user_id': self.user_employee_2.id},
+            {'user_id': self.user_employee_2.id, 'date_deadline': datetime(2023, 12, 31, 15, 0, 0), 'active': True},
+            # just notify
+            {'date_deadline': datetime(2024, 1, 2, 15, 0, 0)},  # everything is in the future -> all removed from counter
+            {'date_deadline': datetime(2023, 12, 31, 15, 0, 0)},  # everything is in the past -> the one from the future is added
+            {'active': False},  # everything is archived -> all removed from counter
+            {'active': True},  # the archived one is unarchived -> added to counter
+            {},  # no "to be done" count change -> no notif
+            [{'date_deadline': datetime(2024, 1, 2, 15, 0, 0), 'active': True}, {}, {}, {}],
+        ]
+
+        expected_notifs = [
+            # transfer 4 activities to the second employee, 2 todos taken and 2 given
+            [
+                ([(self.env.cr.dbname, user.partner_id._name, user.partner_id.id)], [{
+                    "type": "mail.activity/updated",
+                    "payload": {
+                        "count_diff": count_diff,
+                    } | ({"activity_created": True} if count_diff > 0 else {"activity_deleted": True}),
+                }])
+                for user, count_diff
+                in zip(self.user_employee + self.user_employee_2, [-2, 2])
+            ],
+            # transfer 4 activities to the second employee, 2 todos are taken and 4 are given
+            [
+                ([(self.env.cr.dbname, user.partner_id._name, user.partner_id.id)], [{
+                    "type": "mail.activity/updated",
+                    "payload": {
+                        "count_diff": count_diff,
+                    } | ({"activity_created": True} if count_diff > 0 else {"activity_deleted": True}),
+                }])
+                for user, count_diff
+                in zip(self.user_employee + self.user_employee_2, [-2, 4])
+            ],
+        ] + [[
+                ([(self.env.cr.dbname, self.user_employee.partner_id._name, self.user_employee.partner_id.id)], [{
+                    "type": "mail.activity/updated",
+                    "payload": {
+                        "count_diff": count_diff,
+                    } | ({"activity_created": True} if count_diff > 0 else {"activity_deleted": True}),
+                }])
+            ] for count_diff in (-2, 1, -2, 1)
+        ] + [
+            [([], [])],  # no change -> no notif
+            [([], [])],  # no change in "todo" count -> no notif
+        ]
+        for write_vals, expected_notif_vals in zip(write_vals_all, expected_notifs):
+            with self.subTest(vals=write_vals):
+                _past_archived, _past_active, _today, _tomorrow = activities = self.env['mail.activity'].create(self.activity_vals)
+                self._reset_bus()
+                if isinstance(write_vals, list):
+                    for activity, vals in zip(activities, write_vals):
+                        activity.write(vals)
+                else:
+                    activities.write(write_vals)
+                for (notif_channels, notif_messages) in expected_notif_vals:
+                    self.assertBusNotifications(notif_channels, notif_messages)
+                activities.unlink()
 
 
 @tests.tagged('mail_activity')

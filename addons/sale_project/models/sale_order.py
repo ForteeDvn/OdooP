@@ -13,9 +13,9 @@ class SaleOrder(models.Model):
     _inherit = 'sale.order'
 
     @api.model
-    def default_get(self, fields_list):
-        res = super().default_get(fields_list)
-        if 'origin' in fields_list and (task_id := self.env.context.get('create_for_task_id')):
+    def default_get(self, fields):
+        res = super().default_get(fields)
+        if 'origin' in fields and (task_id := self.env.context.get('create_for_task_id')):
             task = self.env['project.task'].browse(task_id)
             res['origin'] = self.env._('[Project] %(task_name)s', task_name=task.name)
         return res
@@ -33,7 +33,7 @@ class SaleOrder(models.Model):
     show_task_button = fields.Boolean(compute='_compute_show_project_and_task_button', groups='project.group_project_user', export_string_translation=False)
     closed_task_count = fields.Integer(compute='_compute_tasks_ids', groups="project.group_project_user", export_string_translation=False)
     completed_task_percentage = fields.Float(compute="_compute_completed_task_percentage", groups="project.group_project_user", export_string_translation=False)
-    project_id = fields.Many2one('project.project', domain=[('allow_billable', '=', True)], copy=False, help="A task will be created for the project upon sales order confirmation. The analytic distribution of this project will also serve as a reference for newly created sales order items.")
+    project_id = fields.Many2one('project.project', domain=[('allow_billable', '=', True), ('is_template', '=', False)], copy=False, help="A task will be created for the project upon sales order confirmation. The analytic distribution of this project will also serve as a reference for newly created sales order items.")
     project_account_id = fields.Many2one('account.analytic.account', related='project_id.account_id')
 
     def _compute_milestone_count(self):
@@ -55,7 +55,6 @@ class SaleOrder(models.Model):
         show_button_ids = self.env['sale.order.line']._read_group([
             ('order_id', 'in', self.ids),
             ('order_id.state', 'not in', ['draft', 'sent']),
-            ('product_id.type', '=', 'service'),
         ], aggregates=['order_id:array_agg'])[0][0]
         for order in self:
             order.show_project_button = order.id in show_button_ids and order.project_count
@@ -201,7 +200,7 @@ class SaleOrder(models.Model):
         return action
 
     def _tasks_ids_domain(self):
-        return ['&', ('project_id', '!=', False), '|', ('sale_line_id', 'in', self.order_line.ids), ('sale_order_id', 'in', self.ids)]
+        return ['&', ('project_id', '!=', False), '|', ('sale_line_id', 'in', self.order_line.ids), ('sale_order_id', 'in', self.ids), ('has_template_ancestor', '=', False)]
 
     def action_create_project(self):
         self.ensure_one()
@@ -211,7 +210,7 @@ class SaleOrder(models.Model):
                 'tag': 'display_notification',
                 'params': {
                     'type': 'danger',
-                    'message': _("The project couldn't be created as the Sales Order must be confirmed, is already linked to a project, or doesn't involve any services."),
+                    'message': self.env._("The project couldn't be created as the Sales Order must be confirmed or is already linked to a project."),
                 }
             }
 
@@ -224,6 +223,7 @@ class SaleOrder(models.Model):
             **self.env["ir.actions.actions"]._for_xml_id("project.open_create_project"),
             'context': {
                 'default_sale_order_id': self.id,
+                'default_reinvoiced_sale_order_id': self.id,
                 'default_sale_line_id': default_sale_line.id,
                 'default_partner_id': self.partner_id.id,
                 'default_user_ids': [self.env.uid],
@@ -251,7 +251,7 @@ class SaleOrder(models.Model):
             'views': [(False, 'kanban'), (False, 'list'), (False, 'form')],
             'view_mode': 'kanban,list,form',
             'context': {
-                **self._context,
+                **self.env.context,
                 'default_partner_id': self.partner_id.id,
                 'default_sale_line_id': default_sale_line.id,
                 'default_allow_billable': 1,
@@ -308,9 +308,9 @@ class SaleOrder(models.Model):
                 task.sale_line_id = service_sol
         return created_records
 
-    def write(self, values):
-        res = super().write(values)
-        if 'state' in values and values['state'] == 'cancel':
+    def write(self, vals):
+        res = super().write(vals)
+        if 'state' in vals and vals['state'] == 'cancel':
             # Remove sale line field reference from all projects
             self.env['project.project'].sudo().search([('sale_line_id.order_id', 'in', self.ids)]).sale_line_id = False
         return res

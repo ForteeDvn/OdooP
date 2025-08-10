@@ -47,7 +47,7 @@ class ReportPosOrder(models.Model):
                 SELECT
                     pol.id AS pos_order_line_id,
                     pm.pos_order_id as pos_order_id,
-                    (array_agg(pm.payment_method_id))[1] AS payment_method_id
+                    (array_agg(pm.payment_method_id ORDER BY pm.id ASC))[1] AS payment_method_id
                 FROM pos_order_line pol
                 LEFT JOIN pos_order po ON (po.id = pol.order_id)
                 LEFT JOIN pos_payment pm ON (pm.pos_order_id=po.id)
@@ -114,8 +114,8 @@ class ReportPosOrder(models.Model):
         return ""
 
     def init(self):
-        tools.drop_view_if_exists(self._cr, self._table)
-        self._cr.execute("""
+        tools.drop_view_if_exists(self.env.cr, self._table)
+        self.env.cr.execute("""
             CREATE OR REPLACE VIEW %s AS (
                 %s
                 %s

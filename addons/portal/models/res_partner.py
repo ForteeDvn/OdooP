@@ -18,8 +18,7 @@ class ResPartner(models.Model):
             'zipcode', 'vat', 'company_name',
         }
 
-    def _can_edit_name(self):
-        """ Name can be changed more often than the VAT """
+    def _can_edit_country(self):
         self.ensure_one()
         return True
 
@@ -44,6 +43,8 @@ class ResPartner(models.Model):
     @api.model
     def _get_current_partner(self, **kwargs):
         """ Get main partner of the current user base on logged in user and kwargs. """
+        if self.env.user._is_public():
+            return self.env['res.partner']
         return self.env.user.partner_id
 
     def _get_delivery_address_domain(self):

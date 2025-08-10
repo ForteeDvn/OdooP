@@ -61,7 +61,6 @@ class TestImLivechatMessage(ChatbotCase, MailCommon):
         data = self.make_jsonrpc_request(
             "/im_livechat/get_session",
             {
-                "anonymous_name": "Visitor",
                 "channel_id": self.livechat_channel.id,
                 "chatbot_script_id": self.chatbot_script.id,
                 "persisted": True,
@@ -75,15 +74,12 @@ class TestImLivechatMessage(ChatbotCase, MailCommon):
         )
         chatbot_message = discuss_channel.chatbot_message_ids.mail_message_id[:1]
         self.assertEqual(
-            Store(chatbot_message, for_current_user=True).get_result()["mail.message"],
+            Store().add(chatbot_message).get_result()["mail.message"],
             [
                 {
                     "attachment_ids": [],
                     "author_guest_id": False,
-                    "author_id": {
-                        "id": self.chatbot_script.operator_partner_id.id,
-                        "type": "partner",
-                    },
+                    "author_id": self.chatbot_script.operator_partner_id.id,
                     "body": ["markup", "<p>Can you give us your email please?</p>"],
                     "chatbotStep": {
                         "message": chatbot_message.id,
@@ -92,6 +88,7 @@ class TestImLivechatMessage(ChatbotCase, MailCommon):
                     "create_date": fields.Datetime.to_string(chatbot_message.create_date),
                     "date": fields.Datetime.to_string(chatbot_message.date),
                     "default_subject": "Testing Bot",
+                    "email_from": False,
                     "id": chatbot_message.id,
                     "incoming_email_cc": False,
                     "incoming_email_to": False,
@@ -130,7 +127,6 @@ class TestImLivechatMessage(ChatbotCase, MailCommon):
             self.make_jsonrpc_request(
                 "/im_livechat/get_session",
                 {
-                    "anonymous_name": "anon 1",
                     "previous_operator_id": self.users[0].partner_id.id,
                     "channel_id": im_livechat_channel.id,
                 },
@@ -153,19 +149,20 @@ class TestImLivechatMessage(ChatbotCase, MailCommon):
             rating_id=record_rating.id,
         )
         self.assertEqual(
-            Store(message, for_current_user=True).get_result(),
+            Store().add(message).get_result(),
             {
                 "mail.message": self._filter_messages_fields(
                     {
                         "attachment_ids": [],
                         "author_guest_id": False,
-                        "author_id": {"id": self.users[1].partner_id.id, "type": "partner"},
+                        "author_id": self.users[1].partner_id.id,
                         "body": ["markup", message.body],
                         "date": fields.Datetime.to_string(message.date),
                         "write_date": fields.Datetime.to_string(message.write_date),
                         "create_date": fields.Datetime.to_string(message.create_date),
                         "id": message.id,
                         "default_subject": "test1 Ernest Employee",
+                        "email_from": '"test1" <test1@example.com>',
                         "incoming_email_cc": False,
                         "incoming_email_to": False,
                         "message_link_preview_ids": [],
@@ -216,11 +213,13 @@ class TestImLivechatMessage(ChatbotCase, MailCommon):
                         ].partner_id._get_avatar_128_access_token(),
                         "id": self.users[1].partner_id.id,
                         "is_company": False,
-                        "isInternalUser": True,
+                        "main_user_id": self.users[1].id,
                         "user_livechat_username": "chuck",
-                        "userId": self.users[1].id,
                         "write_date": fields.Datetime.to_string(self.users[1].write_date),
                     },
+                ),
+                "res.users": self._filter_users_fields(
+                    {"id": self.users[1].id, "share": False},
                 ),
             },
         )
@@ -238,7 +237,6 @@ class TestImLivechatMessage(ChatbotCase, MailCommon):
             self.make_jsonrpc_request(
                 "/im_livechat/get_session",
                 {
-                    "anonymous_name": "anon 1",
                     "previous_operator_id": self.users[0].partner_id.id,
                     "channel_id": im_livechat_channel.id,
                 },
@@ -268,10 +266,7 @@ class TestImLivechatMessage(ChatbotCase, MailCommon):
                                     {
                                         "attachment_ids": [],
                                         "author_guest_id": False,
-                                        "author_id": {
-                                            "id": self.env.user.partner_id.id,
-                                            "type": "partner",
-                                        },
+                                        "author_id": self.env.user.partner_id.id,
                                         "body": [
                                             "markup",
                                             '<div class="o_mail_notification o_hide_author">Rating: <img class="o_livechat_emoji_rating" src="/rating/static/src/img/rating_5.png" alt="rating"><br>\nGood service</div>',
@@ -326,15 +321,17 @@ class TestImLivechatMessage(ChatbotCase, MailCommon):
                                     {
                                         "avatar_128_access_token": self.env.user.partner_id._get_avatar_128_access_token(),
                                         "id": self.env.user.partner_id.id,
-                                        "isInternalUser": False,
                                         "is_company": False,
+                                        "main_user_id": self.env.user.id,
                                         "name": "Chell Gladys",
-                                        "userId": self.env.user.id,
                                         "user_livechat_username": False,
                                         "write_date": fields.Datetime.to_string(
                                             self.env.user.write_date
                                         ),
                                     },
+                                ),
+                                "res.users": self._filter_users_fields(
+                                    {"id": self.env.user.id, "share": True},
                                 ),
                             },
                             "id": channel.id,

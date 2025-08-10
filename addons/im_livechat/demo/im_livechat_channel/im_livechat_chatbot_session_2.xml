@@ -7,7 +7,6 @@
             <field name="livechat_operator_id" ref="welcome_bot_operator_partner_demo"/>
             <field name="livechat_failure">no_failure</field>
             <field name="name">Visitor #235, Odoo</field>
-            <field name="anonymous_name">Visitor #235</field>
             <field name="create_date" eval="DateTime.today() + relativedelta(months=-1)"/>
         </record>
         <record id="livechat_channel_chatbot_session_2_member_bot_demo" model="discuss.channel.member">
@@ -20,10 +19,16 @@
         <record id="livechat_channel_chatbot_session_2_guest_demo" model="mail.guest">
             <field name="name">Visitor #235</field>
         </record>
+        <record id="livechat_channel_chatbot_session_2_history_guest_demo" model="im_livechat.channel.member.history">
+            <field name="channel_id" ref="livechat_channel_chatbot_session_2_demo"/>
+            <field name="guest_id" ref="livechat_channel_chatbot_session_2_guest_demo"/>
+            <field name="livechat_member_type">visitor</field>
+            <field name="create_date" eval="DateTime.today() + relativedelta(months=-1)"/>
+        </record>
         <record id="livechat_channel_chatbot_session_2_member_guest_demo" model="discuss.channel.member">
             <field name="guest_id" ref="livechat_channel_chatbot_session_2_guest_demo"/>
             <field name="channel_id" ref="livechat_channel_chatbot_session_2_demo"/>
-            <field name="livechat_member_type">visitor</field>
+            <field name="livechat_member_history_ids" eval="[(4, ref('livechat_channel_chatbot_session_2_history_guest_demo'))]"/>
         </record>
 
         <record id="livechat_channel_chatbot_session_2_message_1_demo" model="mail.message">

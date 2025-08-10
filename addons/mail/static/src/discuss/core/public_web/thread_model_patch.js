@@ -13,6 +13,13 @@ const threadPatch = {
                 return this.channel_type === "channel" && this.isUnread ? this.store.discuss : null;
             },
         });
+        this.categoryAsThreadWithCounter = fields.One("DiscussAppCategory", {
+            compute() {
+                return this.displayInSidebar && this.importantCounter > 0
+                    ? this.discussAppCategory
+                    : null;
+            },
+        });
         this.discussAppCategory = fields.One("DiscussAppCategory", {
             compute() {
                 return this._computeDiscussAppCategory();
@@ -65,7 +72,7 @@ const threadPatch = {
         super.delete(...arguments);
     },
     get hasSubChannelFeature() {
-        return ["channel", "group"].includes(this.channel_type) && !this.parent_channel_id;
+        return ["channel", "group"].includes(this.channel_type);
     },
     get isEmpty() {
         return !this.from_message_id && super.isEmpty;
@@ -77,7 +84,7 @@ const threadPatch = {
      */
     async createSubChannel({ initialMessage, name } = {}) {
         const { data, sub_channel } = await rpc("/discuss/channel/sub_channel/create", {
-            parent_channel_id: this.id,
+            parent_channel_id: this.parent_channel_id?.id || this.id,
             from_message_id: initialMessage?.id,
             name,
         });
@@ -129,6 +136,14 @@ const threadPatch = {
         if (!this.is_pinned && !this.isLocallyPinned) {
             this.sub_channel_ids.forEach((c) => (c.isLocallyPinned = false));
         }
+    },
+    /** @override */
+    openChannel() {
+        if (this.store.discuss.isActive && !this.store.env.services.ui.isSmall) {
+            this.setAsDiscussThread();
+            return true;
+        }
+        return super.openChannel();
     },
     setAsDiscussThread() {
         super.setAsDiscussThread(...arguments);

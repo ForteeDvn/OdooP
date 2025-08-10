@@ -3,10 +3,10 @@
 from collections import defaultdict
 from random import randint
 
-from odoo import api, Command, fields, models, _
+from odoo import api, fields, models, _
 from odoo.exceptions import UserError, ValidationError
-from odoo.osv import expression
-from odoo.tools import float_compare, float_is_zero, clean_context
+from odoo.fields import Command, Domain
+from odoo.tools import float_compare
 from odoo.tools.misc import format_date, unique
 
 MAP_REPAIR_TO_PICKING_LOCATIONS = {
@@ -178,12 +178,9 @@ class RepairOrder(models.Model):
 
     # Return Binding
     picking_id = fields.Many2one(
-        'stock.picking', 'Return', check_company=True, index='btree_not_null',
+        'stock.picking', 'Transfer', check_company=True, index='btree_not_null',
         domain="[('return_id', '!=', False), ('product_id', '=?', product_id)]",
-        copy=False, help="Return Order from which the product to be repaired comes from.")
-    is_returned = fields.Boolean(
-        "Returned", compute='_compute_is_returned',
-        help="True if this repair is linked to a Return Order and the order is 'Done'. False otherwise.")
+        copy=False, help="Transfer from which the product to be repaired is picked")
     picking_product_ids = fields.One2many('product.product', compute='_compute_picking_product_ids')
     picking_product_id = fields.Many2one(related="picking_id.product_id")
     allowed_lot_ids = fields.One2many('stock.lot', compute='_compute_allowed_lot_ids')
@@ -236,9 +233,9 @@ class RepairOrder(models.Model):
     @api.depends('product_id', 'company_id', 'picking_id', 'picking_id.move_ids', 'picking_id.move_ids.lot_ids')
     def _compute_allowed_lot_ids(self):
         for repair in self:
-            domain = [('product_id', '=', repair.product_id.id)]
+            domain = Domain('product_id', '=', repair.product_id.id)
             if repair.picking_id:
-                domain = expression.AND([domain, [('id', 'in', repair.picking_id.move_ids.lot_ids.ids)]])
+                domain &= Domain('id', 'in', repair.picking_id.move_ids.lot_ids.ids)
             repair.allowed_lot_ids = self.env['stock.lot'].search(domain)
 
     @api.depends('product_id', 'product_id.uom_id')
@@ -320,12 +317,6 @@ class RepairOrder(models.Model):
             elif repair.parts_availability_state == 'late':
                 repair.is_parts_late = True
 
-    @api.depends('picking_id', 'picking_id.state')
-    def _compute_is_returned(self):
-        self.is_returned = False
-        returned = self.filtered(lambda r: r.picking_id and r.picking_id.state == 'done')
-        returned.is_returned = True
-
     @api.depends('move_ids.quantity', 'move_ids.product_uom_qty', 'move_ids.product_uom.rounding')
     def _compute_has_uncomplete_moves(self):
         for repair in self:
@@ -365,12 +356,12 @@ class RepairOrder(models.Model):
             }
 
     @api.model
-    def default_get(self, fields_list):
+    def default_get(self, fields):
         # Adds the picking_id if it comes from a return. Avoids having a default_picking_id pollute the context for further move creation.
-        res = super().default_get(fields_list)
-        if 'picking_id' not in res and 'picking_id' in fields_list and 'default_repair_picking_id' in self.env.context:
+        res = super().default_get(fields)
+        if 'picking_id' not in res and 'picking_id' in fields and 'default_repair_picking_id' in self.env.context:
             res['picking_id'] = self.env.context.get('default_repair_picking_id')
-        if 'lot_id' not in res and 'lot_id' in fields_list and 'default_repair_lot_id' in self.env.context:
+        if 'lot_id' not in res and 'lot_id' in fields and 'default_repair_lot_id' in self.env.context:
             res['lot_id'] = self.env.context.get('default_repair_lot_id')
         return res
 
@@ -533,7 +524,6 @@ class RepairOrder(models.Model):
                 owner_id = repair.partner_id.id
 
             product_move_vals.append({
-                'name': repair.name,
                 'product_id': repair.product_id.id,
                 'product_uom': repair.product_uom.id or repair.product_id.uom_id.id,
                 'product_uom_qty': repair.product_qty,
@@ -725,7 +715,7 @@ class RepairOrder(models.Model):
         return {**default_data, **new_default_data}
 
     def _get_product_catalog_domain(self):
-        return expression.AND([super()._get_product_catalog_domain(), [('type', '=', 'consu')]])
+        return super()._get_product_catalog_domain() & Domain('type', '=', 'consu')
 
     def _get_product_catalog_order_data(self, products, **kwargs):
         product_catalog = super()._get_product_catalog_order_data(products, **kwargs)

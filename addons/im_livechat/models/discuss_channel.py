@@ -2,9 +2,19 @@
 
 from odoo import api, fields, models, _
 from odoo.addons.mail.tools.discuss import Store
-from odoo.tools import email_normalize, html2plaintext, plaintext2html
+from odoo.tools import email_normalize, email_split, html2plaintext, plaintext2html
 
 from markupsafe import Markup
+from pytz import timezone
+
+
+def is_livechat_channel(channel):
+    """Predicate to filter channels for which the channel type is 'livechat'.
+
+    :returns: Whether the channel is a live chat channel.
+    :rtype: bool
+    """
+    return channel.channel_type == "livechat"
 
 
 class DiscussChannel(models.Model):
@@ -16,13 +26,24 @@ class DiscussChannel(models.Model):
     _name = 'discuss.channel'
     _inherit = ['rating.mixin', 'discuss.channel']
 
-    anonymous_name = fields.Char('Anonymous Name')
     channel_type = fields.Selection(selection_add=[('livechat', 'Livechat Conversation')], ondelete={'livechat': 'cascade'})
     duration = fields.Float('Duration', compute='_compute_duration', help='Duration of the session in hours')
-    livechat_active = fields.Boolean('Is livechat ongoing?', help='Livechat session is active until visitor or operator leaves the conversation.')
+    livechat_lang_id = fields.Many2one("res.lang", string="Language", help="Lang of the visitor of the channel.")
+    livechat_end_dt = fields.Datetime(
+        "Session end date",
+        help="Session is closed when either the visitor or the last agent leaves the conversation.",
+    )
     livechat_channel_id = fields.Many2one('im_livechat.channel', 'Channel', index='btree_not_null')
     livechat_operator_id = fields.Many2one('res.partner', string='Operator', index='btree_not_null')
     livechat_channel_member_history_ids = fields.One2many("im_livechat.channel.member.history", "channel_id")
+    livechat_expertise_ids = fields.Many2many(
+        "im_livechat.expertise",
+        "discuss_channel_im_livechat_expertise_rel",
+        "discuss_channel_id",
+        "im_livechat_expertise_id",
+        related="livechat_agent_history_ids.agent_expertise_ids",
+        store=True,
+    )
     livechat_agent_history_ids = fields.One2many(
         "im_livechat.channel.member.history",
         string="Agents (History)",
@@ -33,6 +54,7 @@ class DiscussChannel(models.Model):
         "im_livechat.channel.member.history",
         string="Bots (History)",
         compute="_compute_livechat_bot_history_ids",
+        search="_search_livechat_bot_history_ids",
     )
     livechat_customer_history_ids = fields.One2many(
         "im_livechat.channel.member.history",
@@ -49,8 +71,11 @@ class DiscussChannel(models.Model):
     )
     livechat_bot_partner_ids = fields.Many2many(
         "res.partner",
+        "im_livechat_channel_member_history_discuss_channel_bot_rel",
         string="Bots",
         compute="_compute_livechat_bot_partner_ids",
+        context={"active_test": False},
+        store=True,
     )
     livechat_customer_partner_ids = fields.Many2many(
         "res.partner",
@@ -76,6 +101,58 @@ class DiscussChannel(models.Model):
         compute="_compute_livechat_agent_providing_help_history",
         store=True,
     )
+    livechat_note = fields.Html(
+        "Live Chat Note",
+        sanitize_style=True,
+        groups="base.group_user",
+        help="Note about the session, visible to all internal users having access to the session.",
+    )
+    livechat_status = fields.Selection(
+        selection=[
+            ("in_progress", "In progress"),
+            ("waiting", "Waiting for customer"),
+            ("need_help", "Looking for help"),
+        ],
+        compute="_compute_livechat_status",
+        groups="base.group_user",
+        readonly=False,
+        store=True,
+    )
+    livechat_outcome = fields.Selection(
+        [
+            ("no_answer", "Never Answered"),
+            ("no_agent", "No one Available"),
+            ("no_failure", "Success"),
+            ("escalated", "Escalated"),
+        ],
+        compute="_compute_livechat_outcome",
+        store=True,
+    )
+    livechat_start_hour = fields.Float(
+        "Session Start Hour", compute="_compute_livechat_start_hour", store=True
+    )
+    livechat_week_day = fields.Selection(
+        [
+            ("0", "Monday"),
+            ("1", "Tuesday"),
+            ("2", "Wednesday"),
+            ("3", "Thursday"),
+            ("4", "Friday"),
+            ("5", "Saturday"),
+            ("6", "Sunday"),
+        ],
+        string="Day of the Week",
+        compute="_compute_livechat_week_day",
+        store=True,
+    )
+    livechat_matches_self_lang = fields.Boolean(
+        compute="_compute_livechat_matches_self_lang", search="_search_livechat_matches_self_lang"
+    )
+    livechat_matches_self_expertise = fields.Boolean(
+        compute="_compute_livechat_matches_self_expertise",
+        search="_search_livechat_matches_self_expertise",
+    )
+
     chatbot_current_step_id = fields.Many2one('chatbot.script.step', string='Chatbot Current Step')
     chatbot_message_ids = fields.One2many('chatbot.message', 'discuss_channel_id', string='Chatbot Messages')
     country_id = fields.Many2one('res.country', string="Country", help="Country of the visitor of the channel")
@@ -94,8 +171,11 @@ class DiscussChannel(models.Model):
         "CHECK((channel_type = 'livechat' and livechat_operator_id is not null) or (channel_type != 'livechat'))",
         'Livechat Operator ID is required for a channel of type livechat.',
     )
-
-    _livechat_active_idx = models.Index("(livechat_active) WHERE livechat_active IS TRUE")
+    _livechat_end_dt_status_constraint = models.Constraint(
+        "CHECK(livechat_end_dt IS NULL or livechat_status IS NULL)",
+        "Closed Live Chat session should not have a status.",
+    )
+    _livechat_end_dt_idx = models.Index("(livechat_end_dt) WHERE livechat_end_dt IS NULL")
     _livechat_failure_idx = models.Index(
         "(livechat_failure) WHERE livechat_failure IN ('no_answer', 'no_agent')"
     )
@@ -106,14 +186,33 @@ class DiscussChannel(models.Model):
         "(channel_type, create_date) WHERE channel_type = 'livechat'"
     )
 
-    @api.depends('message_ids')
+    def write(self, vals):
+        if "livechat_status" not in vals:
+            return super().write(vals)
+        needing_help_before = self.filtered(lambda c: c.livechat_status == "need_help")
+        result = super().write(vals)
+        needing_help_after = self.filtered(lambda c: c.livechat_status == "need_help")
+        if needing_help_before != needing_help_after:
+            self.env.ref("im_livechat.im_livechat_group_user")._bus_send(
+                "im_livechat.looking_for_help/update",
+                {
+                    "added_channel_ids": (needing_help_after - needing_help_before).ids,
+                    "removed_channel_ids": (needing_help_before - needing_help_after).ids,
+                },
+                subchannel="LOOKING_FOR_HELP",
+            )
+        return result
+
+    @api.depends("livechat_end_dt")
     def _compute_duration(self):
-        last_msg_by_channel_id = {
-            message.res_id: message for message in self._get_last_messages()
-        }
         for record in self:
-            end = last.date if (last := last_msg_by_channel_id.get(record.id)) else fields.Datetime.now()
+            end = record.livechat_end_dt or fields.Datetime.now()
             record.duration = (end - record.create_date).total_seconds() / 3600
+
+    @api.depends("livechat_end_dt")
+    def _compute_livechat_status(self):
+        for channel in self.filtered(lambda c: c.livechat_end_dt):
+            channel.livechat_status = False
 
     @api.depends("livechat_agent_history_ids")
     def _compute_livechat_is_escalated(self):
@@ -135,6 +234,17 @@ class DiscussChannel(models.Model):
             channel.livechat_bot_history_ids = channel.livechat_channel_member_history_ids.filtered(
                 lambda h: h.livechat_member_type == "bot",
             )
+
+    def _search_livechat_bot_history_ids(self, operator, value):
+        if operator != "in":
+            return NotImplemented
+        bot_history_query = self.env["im_livechat.channel.member.history"]._search(
+            [
+                ("livechat_member_type", "=", "bot"),
+                ("id", "in", value),
+            ],
+        )
+        return [("id", "in", bot_history_query.subselect("channel_id"))]
 
     @api.depends("livechat_channel_member_history_ids.livechat_member_type")
     def _compute_livechat_customer_history_ids(self):
@@ -164,17 +274,32 @@ class DiscussChannel(models.Model):
             )
 
     def _search_livechat_agent_history_ids(self, operator, value):
-        if operator != "in":
+        if operator not in ("any", "in"):
             return NotImplemented
+        if operator == "in" and len(value) == 1 and not next(iter(value)):
+            return [
+                (
+                    "id",
+                    "not in",
+                    self.env["im_livechat.channel.member.history"]
+                    ._search([("livechat_member_type", "=", "agent")])
+                    .subselect("channel_id"),
+                ),
+            ]
+        query = (
+            self.env["im_livechat.channel.member.history"]._search(value)
+            if isinstance(value, fields.Domain)
+            else value
+        )
         agent_history_query = self.env["im_livechat.channel.member.history"]._search(
             [
                 ("livechat_member_type", "=", "agent"),
-                ("id", "in", value),
+                ("id", "in", query),
             ],
         )
         return [("id", "in", agent_history_query.subselect("channel_id"))]
 
-    # @api.depends("livechat_bot_history_ids.partner_id")
+    @api.depends("livechat_bot_history_ids.partner_id")
     def _compute_livechat_bot_partner_ids(self):
         for channel in self:
             channel.livechat_bot_partner_ids = (
@@ -215,34 +340,98 @@ class DiscussChannel(models.Model):
                 else None
             )
 
+    @api.depends("livechat_is_escalated", "livechat_failure")
+    def _compute_livechat_outcome(self):
+        for channel in self:
+            self.livechat_outcome = (
+                "escalated" if channel.livechat_is_escalated else channel.livechat_failure
+            )
+
+    @api.depends_context("user")
+    def _compute_livechat_matches_self_lang(self):
+        for channel in self:
+            channel.livechat_matches_self_lang = (
+                channel.livechat_lang_id in self.env.user.livechat_lang_ids
+                or channel.livechat_lang_id.code == self.env.user.lang
+            )
+
+    def _search_livechat_matches_self_lang(self, operator, value):
+        if operator != "in" or value not in ({True}, {False}):
+            return NotImplemented
+        operator = "in" if value == {True} else "not in"
+        lang_codes = self.env.user.livechat_lang_ids.mapped("code")
+        lang_codes.append(self.env.user.lang)
+        return [("livechat_lang_id.code", operator, lang_codes)]
+
+    @api.depends_context("user")
+    def _compute_livechat_matches_self_expertise(self):
+        for channel in self:
+            channel.livechat_matches_self_expertise = bool(
+                channel.livechat_expertise_ids & self.env.user.livechat_expertise_ids
+            )
+
+    def _search_livechat_matches_self_expertise(self, operator, value):
+        if operator != "in" or value not in ({True}, {False}):
+            return NotImplemented
+        operator = "in" if value == {True} else "not in"
+        return [("livechat_expertise_ids", operator, self.env.user.livechat_expertise_ids.ids)]
+
+    @api.depends("create_date")
+    def _compute_livechat_start_hour(self):
+        for channel in self:
+            channel.livechat_start_hour = channel.create_date.hour
+
+    @api.depends("create_date")
+    def _compute_livechat_week_day(self):
+        for channel in self:
+            channel.livechat_week_day = str(channel.create_date.weekday())
+
     def _sync_field_names(self):
-        return super()._sync_field_names() + [
+        field_names = super()._sync_field_names()
+        field_names[None].append(
             Store.One(
                 "livechat_operator_id",
                 self.env["discuss.channel"]._store_livechat_operator_id_fields(),
+                predicate=is_livechat_channel,
             ),
-        ]
+        )
+        field_names["internal_users"].extend([
+            Store.Attr("livechat_note", predicate=is_livechat_channel),
+            Store.Attr("livechat_status", predicate=is_livechat_channel),
+            Store.Many("livechat_expertise_ids", ["name"], predicate=is_livechat_channel),
+        ])
+        return field_names
 
     def _store_livechat_operator_id_fields(self):
         """Return the standard fields to include in Store for livechat_operator_id."""
         return ["avatar_128", *self.env["res.partner"]._get_store_livechat_username_fields()]
 
-    def _to_store_defaults(self, for_current_user=True):
+    def _to_store_defaults(self, target: Store.Target):
         fields = [
-            "anonymous_name",
             "chatbot_current_step",
-            Store.One("country_id", ["code", "name"]),
-            "livechat_active",
+            Store.One("country_id", ["code", "name"], predicate=is_livechat_channel),
+            Store.Attr("livechat_end_dt", predicate=is_livechat_channel),
             # sudo - res.partner: accessing livechat operator is allowed
             Store.One(
                 "livechat_operator_id",
                 self.env["discuss.channel"]._store_livechat_operator_id_fields(),
+                predicate=is_livechat_channel,
                 sudo=True,
             ),
         ]
-        if self.env.user._is_internal():
-            fields.append(Store.One("livechat_channel_id", ["name"], sudo=True))
-        return super()._to_store_defaults(for_current_user=for_current_user) + fields
+        if target.is_internal(self.env):
+            fields.append(
+                Store.One(
+                    "livechat_channel_id", ["name"], predicate=is_livechat_channel, sudo=True
+                )
+            )
+            fields.extend([
+                Store.Attr("livechat_note", predicate=is_livechat_channel),
+                Store.Attr("livechat_outcome", predicate=is_livechat_channel),
+                Store.Attr("livechat_status", predicate=is_livechat_channel),
+                Store.Many("livechat_expertise_ids", ["name"], predicate=is_livechat_channel),
+            ])
+        return super()._to_store_defaults(target) + fields
 
     def _to_store(self, store: Store, fields):
         """Extends the channel header by adding the livechat operator and the 'anonymous' profile"""
@@ -303,14 +492,14 @@ class DiscussChannel(models.Model):
     def _close_livechat_session(self, **kwargs):
         """ Set deactivate the livechat channel and notify (the operator) the reason of closing the session."""
         self.ensure_one()
-        if self.livechat_active:
+        if not self.livechat_end_dt:
             member = self.channel_member_ids.filtered(lambda m: m.is_self)
             if member:
                 # sudo: discuss.channel.rtc.session - member of current user can leave call
                 member.sudo()._rtc_leave_call()
             # sudo: discuss.channel - visitor left the conversation, state must be updated
-            self.sudo().livechat_active = False
-            self.sudo()._bus_send_store(Store(self, "livechat_active"))
+            self.sudo().livechat_end_dt = fields.Datetime.now()
+            Store(bus_channel=self).add(self, "livechat_end_dt").bus_send()
             # avoid useless notification if the channel is empty
             if not self.message_ids:
                 return
@@ -331,9 +520,17 @@ class DiscussChannel(models.Model):
 
     def _email_livechat_transcript(self, email):
         company = self.env.user.company_id
+        tz = "UTC"
+        # sudo: discuss.channel - access partner's/guest's timezone
+        for customer in self.sudo().livechat_customer_history_ids:
+            customer_tz = customer.partner_id.tz or customer.guest_id.timezone
+            if customer_tz:
+                tz = customer_tz
+                break
         render_context = {
             "company": company,
             "channel": self,
+            "tz": timezone(tz),
         }
         mail_body = self.env['ir.qweb']._render('im_livechat.livechat_email_template', render_context, minimal_qcontext=True)
         mail_body = self.env['mail.render.mixin']._replace_local_links(mail_body)
@@ -341,7 +538,7 @@ class DiscussChannel(models.Model):
             'subject': _('Conversation with %s', self.livechat_operator_id.user_livechat_username or self.livechat_operator_id.name),
             'email_from': company.catchall_formatted or company.email_formatted,
             'author_id': self.env.user.partner_id.id,
-            'email_to': email,
+            'email_to': email_split(email)[0],
             'body_html': mail_body,
         })
         mail.send()
@@ -368,6 +565,8 @@ class DiscussChannel(models.Model):
             last_msg_from_chatbot = message.author_id == chatbot_op
         return Markup("").join(parts)
 
+    def _get_livechat_session_fields_to_store(self):
+        return []
 
     # =======================
     # Chatbot
@@ -426,6 +625,33 @@ class DiscussChannel(models.Model):
             'error_message': error_message,
         }
 
+    def _add_members(
+        self,
+        *,
+        guests=None,
+        partners=None,
+        users=None,
+        create_member_params=None,
+        invite_to_rtc_call=False,
+        post_joined_message=True,
+        inviting_partner=None,
+    ):
+        all_new_members = super()._add_members(
+            guests=guests,
+            partners=partners,
+            users=users,
+            create_member_params=create_member_params,
+            invite_to_rtc_call=invite_to_rtc_call,
+            post_joined_message=post_joined_message,
+            inviting_partner=inviting_partner,
+        )
+        for channel in all_new_members.channel_id:
+            # sudo: discuss.channel - accessing livechat_status in internal code is acceptable
+            if channel.sudo().livechat_status == "need_help":
+                # sudo: discuss.channel - writing livechat_status when a new operator joins is acceptable
+                channel.sudo().livechat_status = "in_progress"
+        return all_new_members
+
     def _message_post_after_hook(self, message, msg_vals):
         """
         This method is called just before _notify_thread() method which is calling the _to_store()
@@ -456,7 +682,7 @@ class DiscussChannel(models.Model):
                 question_msg.user_script_answer_id = selected_answer
                 question_msg.user_raw_script_answer_id = selected_answer.id
                 if store := self.env.context.get("message_post_store"):
-                    store.add(message, for_current_user=True).add(question_msg.mail_message_id)
+                    store.add(message).add(question_msg.mail_message_id)
 
             self.env["chatbot.message"].sudo().create(
                 {
@@ -466,21 +692,38 @@ class DiscussChannel(models.Model):
                 }
             )
 
-        if (
-            # sudo: discuss.channel - visitor can access channel member history
-            self.livechat_active and self.sudo().livechat_channel_member_history_ids.filtered(
-                lambda h: h.partner_id == message.author_id and h.livechat_member_type == "agent"
+        author_history = self.env["im_livechat.channel.member.history"]
+        # sudo - discuss.channel: accessing history to update its state is acceptable
+        if message.author_id or message.author_guest_id:
+            author_history = self.sudo().livechat_channel_member_history_ids.filtered(
+                lambda h: h.partner_id == message.author_id
+                if message.author_id
+                else h.guest_id == message.author_guest_id
             )
-        ):
+        if author_history:
+            if message.message_type not in ("notification", "user_notification"):
+                author_history.message_count += 1
+        if author_history.livechat_member_type == "agent" and not author_history.response_time_hour:
+            author_history.response_time_hour = (
+                fields.Datetime.now() - author_history.create_date
+            ).total_seconds() / 3600
+        if not self.livechat_end_dt and author_history.livechat_member_type == "agent":
             self.livechat_failure = "no_failure"
-
+        # sudo: discuss.channel - accessing livechat_status in internal code is acceptable
+        if (
+            not self.livechat_end_dt
+            and self.sudo().livechat_status == "waiting"
+            and author_history.livechat_member_type == "visitor"
+        ):
+            # sudo: discuss.channel - writing livechat_status when a message is posted is acceptable
+            self.sudo().livechat_status = "in_progress"
         return super()._message_post_after_hook(message, msg_vals)
 
     def _chatbot_restart(self, chatbot_script):
         # sudo: discuss.channel - visitor can clear current step to restart the script
         self.sudo().chatbot_current_step_id = False
         # sudo: discuss.channel - visitor can reactivate livechat
-        self.sudo().livechat_active = True
+        self.sudo().livechat_end_dt = False
         # sudo: chatbot.message - visitor can clear chatbot messages to restart the script
         self.sudo().chatbot_message_ids.unlink()
         return self._chatbot_post_message(
@@ -505,7 +748,147 @@ class DiscussChannel(models.Model):
         # sudo - discuss.channel: user just left but we need to close the live
         # chat if the last operator left.
         channel_sudo = self.sudo()
-        if channel_sudo.livechat_active and len(channel_sudo.channel_member_ids) == 1:
+        if (
+            channel_sudo.channel_type == "livechat"
+            and not channel_sudo.livechat_end_dt
+            and channel_sudo.member_count == 1
+        ):
             # sudo: discuss.channel - last operator left the conversation, state must be updated.
-            channel_sudo.livechat_active = False
-            self._bus_send_store(self, "livechat_active")
+            channel_sudo.livechat_end_dt = fields.Datetime.now()
+            Store(bus_channel=self).add(channel_sudo, "livechat_end_dt").bus_send()
+
+    def livechat_join_channel_needing_help(self):
+        """Join a live chat for which help was requested.
+
+        :returns: Whether the live chat was joined. False if the live chat could not
+            be joined because another agent already joined the channel in the meantime.
+        :rtype: bool
+        """
+        self.ensure_one()
+        if self.livechat_status != "need_help":
+            return False
+        self._add_members(users=self.env.user)
+        return True
+
+    def _forward_human_operator(self, chatbot_script_step=None, users=None):
+        """ Add a human operator to the conversation. The conversation with the chatbot (scripted chatbot or ai agent) is stopped
+        the visitor will continue the conversation with a real person.
+
+        In case we don't find any operator (e.g: no-one is available) we don't post any messages.
+        The chat with the chatbot will continue normally, which allows to add extra steps when it's the case
+        (e.g: ask for the visitor's email and create a lead).
+
+        :param chatbot_script_step: the forward to operator chatbot script step if the forwarding is done through
+        a scripted chatbot (not used if the forwarding is done through an AI Agent).
+        :param users: recordset of candidate operators, if not provided the currently available
+            users of the livechat channel are used as candidates instead.
+        """
+
+        human_operator = False
+        posted_message = self.env['mail.message']
+        if chatbot_script_step is None:
+            chatbot_script_step = self.env['chatbot.script.step']
+
+        if self.livechat_channel_id:
+            human_operator = self._get_human_operator(users, chatbot_script_step)
+
+        # handle edge case where we found yourself as available operator -> don't do anything
+        # it will act as if no-one is available (which is fine)
+        if human_operator and human_operator != self.env.user:
+
+            # first post the message of the step (if we have one)
+            posted_message = self._post_current_chatbot_step_message(chatbot_script_step)
+
+            # sudo - discuss.channel: let the chat bot proceed to the forward step (change channel operator, add human operator
+            # as member, remove bot from channel, rename channel and finally broadcast the channel to the new operator).
+            channel_sudo = self.sudo()
+            bot_partner_id = channel_sudo.channel_member_ids.filtered(lambda m: m.livechat_member_type == "bot").partner_id
+
+            # next, add the human_operator to the channel and post a "Operator invited to the channel" notification
+            create_member_params = {'livechat_member_type': 'agent'}
+            if chatbot_script_step:
+                create_member_params['agent_expertise_ids'] = chatbot_script_step.operator_expertise_ids.ids
+            channel_sudo._add_new_members_to_channel(
+                create_member_params=create_member_params,
+                inviting_partner=bot_partner_id,
+                users=human_operator,
+            )
+            channel_sudo._action_unfollow(partner=bot_partner_id, post_leave_message=False)
+
+            # finally, rename the channel to include the operator's name
+            channel_sudo._update_channel_info(
+                livechat_failure="no_answer",
+                livechat_operator_id=human_operator.partner_id,
+                operator_name=human_operator.livechat_username if human_operator.livechat_username else human_operator.name,
+            )
+            channel_sudo._add_next_step_message_to_store(chatbot_script_step)
+            channel_sudo._broadcast(human_operator.partner_id.ids)
+            self.channel_pin(pinned=True)
+        else:
+            # sudo: discuss.channel - visitor tried getting operator, outcome must be updated
+            self.sudo().livechat_failure = "no_agent"
+
+        return posted_message
+
+    def _get_human_operator(self, users, chatbot_script_step):
+        operator_params = {
+            'lang': self.env.context.get("lang"),
+            'country_id': self.country_id.id,
+            'users': users
+        }
+        if chatbot_script_step:
+            operator_params['expertises'] = chatbot_script_step.operator_expertise_ids
+        # sudo: res.users - visitor can access operator of their channel
+        human_operator = self.livechat_channel_id.sudo()._get_operator(**operator_params)
+        return human_operator
+
+    def _post_current_chatbot_step_message(self, chatbot_script_step):
+        posted_message = self.env['mail.message']
+        if chatbot_script_step and chatbot_script_step.message:
+            posted_message = self._chatbot_post_message(chatbot_script_step.chatbot_script_id, plaintext2html(chatbot_script_step.message))
+        return posted_message
+
+    def _add_new_members_to_channel(self, create_member_params, inviting_partner, users=None, partners=None):
+        member_params = {
+            'create_member_params': create_member_params,
+            'inviting_partner': inviting_partner
+        }
+        if users:
+            member_params['users'] = users
+        if partners:
+            member_params['partners'] = partners
+        self._add_members(**member_params)
+
+    def _update_channel_info(self, livechat_failure, livechat_operator_id, operator_name):
+        self.write(
+            {
+                "livechat_failure": livechat_failure,
+                "livechat_operator_id": livechat_operator_id,
+                "name": " ".join(
+                    [
+                        self.env.user.display_name
+                        if not self.env.user._is_public()
+                        else self.sudo().self_member_id.guest_id.name,
+                        operator_name
+                    ]
+                )
+            }
+        )
+
+    def _add_next_step_message_to_store(self, chatbot_script_step):
+        if chatbot_script_step:
+            step_message = next((
+                # sudo - chatbot.message.id: visitor can access chat bot messages.
+                m.mail_message_id for m in self.sudo().chatbot_message_ids.sorted("id")
+                if m.script_step_id == chatbot_script_step
+                and m.mail_message_id.author_id == chatbot_script_step.chatbot_script_id.operator_partner_id
+            ), self.env["mail.message"])
+            Store(bus_channel=self).add_model_values(
+                "ChatbotStep",
+                {
+                    "id": (chatbot_script_step.id, step_message.id),
+                    "scriptStep": chatbot_script_step.id,
+                    "message": step_message.id,
+                    "operatorFound": True,
+                },
+            ).bus_send()

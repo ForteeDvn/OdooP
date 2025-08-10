@@ -72,7 +72,7 @@ export class BadgeSelectionField extends Component {
                 if (value === false) {
                     this.props.record.update({ [this.props.name]: false });
                 } else {
-                    const option =  this.options.find((option) => option[0] === value);
+                    const option = this.options.find((option) => option[0] === value);
                     this.props.record.update({
                         [this.props.name]: { id: option[0], display_name: option[1] },
                     });

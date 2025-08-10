@@ -26,6 +26,7 @@ import {
     isTangible,
     isUnprotecting,
     listElementSelector,
+    isEditorTab,
 } from "../utils/dom_info";
 import {
     childNodes,
@@ -39,6 +40,7 @@ import { FONT_SIZE_CLASSES, TEXT_STYLE_CLASSES } from "../utils/formatting";
 import { DIRECTIONS, childNodeIndex, nodeSize, rightPos } from "../utils/position";
 import { normalizeCursorPosition } from "@html_editor/utils/selection";
 import { baseContainerGlobalSelector } from "@html_editor/utils/base_container";
+import { isHtmlContentSupported } from "@html_editor/core/selection_plugin";
 
 /**
  * Get distinct connected parents of nodes
@@ -60,22 +62,34 @@ function getConnectedParents(nodes) {
  * @typedef {Object} DomShared
  * @property { DomPlugin['insert'] } insert
  * @property { DomPlugin['copyAttributes'] } copyAttributes
+ * @property { DomPlugin['canSetTag'] } canSetTag
+ * @property { DomPlugin['setTag'] } setTag
+ * @property { DomPlugin['setTagName'] } setTagName
  */
 
 export class DomPlugin extends Plugin {
     static id = "dom";
     static dependencies = ["baseContainer", "selection", "history", "split", "delete", "lineBreak"];
-    static shared = ["insert", "copyAttributes", "setTag", "setTagName"];
+    static shared = ["insert", "copyAttributes", "canSetTag", "setTag", "setTagName"];
     resources = {
         user_commands: [
-            { id: "insertFontAwesome", run: this.insertFontAwesome.bind(this) },
-            { id: "setTag", run: this.setTag.bind(this) },
+            {
+                id: "insertFontAwesome",
+                run: this.insertFontAwesome.bind(this),
+                isAvailable: isHtmlContentSupported,
+            },
+            {
+                id: "setTag",
+                run: this.setTag.bind(this),
+                isAvailable: isHtmlContentSupported,
+            },
         ],
         /** Handlers */
         clean_for_save_handlers: ({ root }) => {
             this.removeEmptyClassAndStyleAttributes(root);
         },
         clipboard_content_processors: this.removeEmptyClassAndStyleAttributes.bind(this),
+        functional_empty_node_predicates: [isSelfClosingElement, isEditorTab],
     };
     contentEditableToRemove = new Set();
 
@@ -110,8 +124,9 @@ export class DomPlugin extends Plugin {
             container.replaceChildren(content);
         }
 
+        const block = closestBlock(selection.anchorNode);
         for (const cb of this.getResource("before_insert_processors")) {
-            container = cb(container);
+            container = cb(container, block);
         }
         selection = this.dependencies.selection.getEditableSelection();
 
@@ -143,13 +158,9 @@ export class DomPlugin extends Plugin {
         }
 
         startNode = startNode || this.dependencies.selection.getEditableSelection().anchorNode;
-        const block = closestBlock(selection.anchorNode);
 
         const shouldUnwrap = (node) =>
-            (isParagraphRelatedElement(node) ||
-                isListItemElement(node) ||
-                // TODO remove: PRE should be a paragraphRelatedElement
-                node.nodeName === "PRE") &&
+            (isParagraphRelatedElement(node) || isListItemElement(node)) &&
             !isEmptyBlock(block) &&
             !isEmptyBlock(node) &&
             (isContentEditable(node) ||
@@ -158,10 +169,7 @@ export class DomPlugin extends Plugin {
             (node.nodeName === block.nodeName ||
                 (this.dependencies.baseContainer.isCandidateForBaseContainer(node) &&
                     this.dependencies.baseContainer.isCandidateForBaseContainer(block)) ||
-                // TODO add: when PRE is considered as a paragraphRelatedElement
-                // again, consider unwrapping in PRE by re-enabling the
-                // following condition:
-                // block.nodeName === "PRE" ||
+                block.nodeName === "PRE" ||
                 (block.nodeName === "DIV" && this.dependencies.split.isUnsplittable(block))) &&
             // If the selection anchorNode is the editable itself, the content
             // should not be unwrapped.
@@ -526,6 +534,19 @@ export class DomPlugin extends Plugin {
         this.dependencies.selection.setSelection({ anchorNode, anchorOffset });
     }
 
+    getBlocksToTag() {
+        const targetedBlocks = [...this.dependencies.selection.getTargetedBlocks()];
+        return targetedBlocks.filter(
+            (block) =>
+                !descendants(block).some((descendant) => targetedBlocks.includes(descendant)) &&
+                block.isContentEditable
+        );
+    }
+
+    canSetTag() {
+        return this.getBlocksToTag().length > 0;
+    }
+
     /**
      * @param {Object} param0
      * @param {string} param0.tagName
@@ -544,18 +565,9 @@ export class DomPlugin extends Plugin {
             newCandidate = baseContainer;
         }
         const cursors = this.dependencies.selection.preserveSelection();
-        const targetedBlocks = [...this.dependencies.selection.getTargetedBlocks()];
-        const deepestTargetedBlocks = targetedBlocks.filter(
-            (block) =>
-                !descendants(block).some((descendant) => targetedBlocks.includes(descendant)) &&
-                block.isContentEditable
-        );
-        for (const block of deepestTargetedBlocks) {
-            if (
-                isParagraphRelatedElement(block) ||
-                block.nodeName === "PRE" || // TODO remove: PRE should be a paragraphRelatedElement
-                isListItemElement(block)
-            ) {
+        const newEls = [];
+        for (const block of this.getBlocksToTag()) {
+            if (isParagraphRelatedElement(block) || isListItemElement(block)) {
                 if (newCandidate.matches(baseContainerGlobalSelector) && isListItemElement(block)) {
                     continue;
                 }
@@ -575,6 +587,7 @@ export class DomPlugin extends Plugin {
                 if (block.nodeName === "LI") {
                     this.delegateTo("set_tag_overrides", block, newEl);
                 }
+                newEls.push(newEl);
             } else {
                 // eg do not change a <div> into a h1: insert the h1
                 // into it instead.
@@ -584,6 +597,7 @@ export class DomPlugin extends Plugin {
             }
         }
         cursors.restore();
+        this.dispatchTo("set_tag_handlers", newEls);
         this.dependencies.history.addStep();
     }
 

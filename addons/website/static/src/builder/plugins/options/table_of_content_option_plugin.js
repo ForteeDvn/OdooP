@@ -1,6 +1,7 @@
 import { applyFunDependOnSelectorAndExclude } from "@website/builder/plugins/utils";
 import { Plugin } from "@html_editor/plugin";
 import { registry } from "@web/core/registry";
+import { BuilderAction } from "@html_builder/core/builder_action";
 
 /**
  * Returns the TOC id and the heading id from a header element.
@@ -9,7 +10,9 @@ import { registry } from "@web/core/registry";
  * @returns {Object}
  */
 function getTocAndHeadingId(headingEl) {
-    const match = /^table_of_content_heading_(\d+)_(\d+)$/.exec(headingEl.getAttribute("id"));
+    const match = /^table_of_content_heading_(\d+)_(\d+)$/.exec(
+        headingEl && headingEl.getAttribute("id")
+    );
     if (match) {
         return { tocId: parseInt(match[1]), headingId: parseInt(match[2]) };
     }
@@ -18,113 +21,43 @@ function getTocAndHeadingId(headingEl) {
 
 class TableOfContentOptionPlugin extends Plugin {
     static id = "tableOfContentOption";
-    static dependencies = ["clone"];
+    static dependencies = ["clone", "remove"];
     resources = {
         builder_options: [
             {
                 template: "website.TableOfContentOption",
                 selector: ".s_table_of_content",
-                cleanForSave: (editingElement) => {
-                    const navbarEl = editingElement.querySelector(".s_table_of_content_navbar");
-                    navbarEl.removeAttribute("contenteditable");
-                },
             },
             {
                 template: "website.TableOfContentNavbarOption",
                 selector: ".s_table_of_content_navbar_wrap",
             },
         ],
-        builder_actions: this.getActions(),
+        builder_actions: {
+            NavbarPositionAction,
+        },
         normalize_handlers: this.normalize.bind(this),
+        // Prevent dropping a table of content inside another table of content.
         dropzone_selector: {
             selector: ".s_table_of_content",
             excludeAncestor: ".s_table_of_content",
         },
+        // Only allow moving main parts of the table of content by using arrows.
+        is_draggable_handlers: (el) => {
+            if (
+                el.matches(
+                    ".s_table_of_content .s_table_of_content_navbar_wrap, .s_table_of_content .s_table_of_content_main"
+                )
+            ) {
+                return false;
+            }
+            return true;
+        },
+        is_unremovable_selector: ".s_table_of_content_navbar_wrap, .s_table_of_content_main",
+        force_not_editable_selector: ".s_table_of_content_navbar",
     };
 
-    getActions() {
-        return {
-            navbarPosition: {
-                isApplied: ({ editingElement: navbarWrapEl, params: { mainParam: position } }) => {
-                    if (navbarWrapEl.classList.contains("s_table_of_content_horizontal_navbar")) {
-                        return position === "top";
-                    } else {
-                        const mainContent = navbarWrapEl.parentNode.querySelector(
-                            ".s_table_of_content_main"
-                        );
-                        const previousSibling = navbarWrapEl.previousElementSibling;
-
-                        return (previousSibling === mainContent ? "right" : "left") === position;
-                    }
-                },
-                apply: ({ editingElement: navbarWrapEl, params: { mainParam: position } }) => {
-                    const mainContentEl = navbarWrapEl.parentElement.querySelector(
-                        ".s_table_of_content_main"
-                    );
-                    const navbarEl = navbarWrapEl.querySelector(".s_table_of_content_navbar");
-
-                    if (position === "top" || position === "left") {
-                        const previousSibling = navbarWrapEl.previousElementSibling;
-                        if (previousSibling) {
-                            previousSibling.parentNode.insertBefore(navbarWrapEl, previousSibling);
-                        }
-                    }
-                    if (position === "left" || position === "right") {
-                        navbarWrapEl.classList.add(
-                            "s_table_of_content_vertical_navbar",
-                            "col-lg-3"
-                        );
-                        mainContentEl.classList.add("col-lg-9");
-                    }
-                    if (position === "right") {
-                        const nextSibling = navbarWrapEl.nextElementSibling;
-                        if (nextSibling) {
-                            nextSibling.parentNode.insertBefore(
-                                navbarWrapEl,
-                                nextSibling.nextSibling
-                            );
-                        }
-                    }
-                    if (position === "top") {
-                        navbarWrapEl.classList.add(
-                            "s_table_of_content_horizontal_navbar",
-                            "col-lg-12"
-                        );
-                        navbarEl.classList.add("list-group-horizontal-md");
-                        mainContentEl.classList.add("col-lg-12");
-                    }
-                },
-                clean: ({ editingElement: navbarWrapEl, params: { mainParam: position } }) => {
-                    const mainContentEl = navbarWrapEl.parentElement.querySelector(
-                        ".s_table_of_content_main"
-                    );
-                    const navbarEl = navbarWrapEl.querySelector(".s_table_of_content_navbar");
-
-                    if (position === "top") {
-                        navbarWrapEl.classList.remove(
-                            "s_table_of_content_horizontal_navbar",
-                            "col-lg-12"
-                        );
-                        mainContentEl.classList.remove("col-lg-12");
-                        navbarEl.classList.remove("list-group-horizontal-md");
-                    }
-
-                    if (position === "left" || position === "right") {
-                        navbarWrapEl.classList.remove(
-                            "s_table_of_content_vertical_navbar",
-                            "col-lg-3"
-                        );
-                        mainContentEl.classList.remove("col-lg-9");
-                    }
-                },
-            },
-        };
-    }
-
     normalize(root) {
-        for (const navbar of root.querySelectorAll(".s_table_of_content_navbar")) {
-            navbar.setAttribute("contenteditable", "false");
-        }
         applyFunDependOnSelectorAndExclude(this.updateTableOfContentNavbar.bind(this), root, {
             selector: ".s_table_of_content_main",
         });
@@ -140,7 +73,7 @@ class TableOfContentOptionPlugin extends Plugin {
 
         if (tableOfContentMain.children.length === 0) {
             // Remove the table of content if empty content.
-            tableOfContent.remove();
+            this.dependencies.remove.removeElement(tableOfContent)
             return;
         }
 
@@ -192,7 +125,7 @@ class TableOfContentOptionPlugin extends Plugin {
         const headingIds = currentHeadingItems.map(({ el }) => getTocAndHeadingId(el).headingId);
         let maxHeadingIds = Math.max(0, ...headingIds);
 
-        tableOfContentNavbar.innerHTML = "";
+        tableOfContentNavbar.textContent = "";
         const uniqueHeadingIds = new Set();
         for (const { title, el } of currentHeadingItems) {
             let { headingId } = getTocAndHeadingId(el);
@@ -221,4 +154,60 @@ class TableOfContentOptionPlugin extends Plugin {
         }
     }
 }
+
+export class NavbarPositionAction extends BuilderAction {
+    static id = "navbarPosition";
+    isApplied({ editingElement: navbarWrapEl, params: { mainParam: position } }) {
+        if (navbarWrapEl.classList.contains("s_table_of_content_horizontal_navbar")) {
+            return position === "top";
+        } else {
+            const mainContent = navbarWrapEl.parentNode.querySelector(".s_table_of_content_main");
+            const previousSibling = navbarWrapEl.previousElementSibling;
+
+            return (previousSibling === mainContent ? "right" : "left") === position;
+        }
+    }
+    apply({ editingElement: navbarWrapEl, params: { mainParam: position } }) {
+        const mainContentEl = navbarWrapEl.parentElement.querySelector(".s_table_of_content_main");
+        const navbarEl = navbarWrapEl.querySelector(".s_table_of_content_navbar");
+
+        if (position === "top" || position === "left") {
+            const previousSibling = navbarWrapEl.previousElementSibling;
+            if (previousSibling) {
+                previousSibling.parentNode.insertBefore(navbarWrapEl, previousSibling);
+            }
+        }
+        if (position === "left" || position === "right") {
+            navbarWrapEl.classList.add("s_table_of_content_vertical_navbar", "col-lg-3");
+            mainContentEl.classList.add("col-lg-9");
+        }
+        if (position === "right") {
+            const nextSibling = navbarWrapEl.nextElementSibling;
+            if (nextSibling) {
+                nextSibling.parentNode.insertBefore(navbarWrapEl, nextSibling.nextSibling);
+            }
+        }
+        if (position === "top") {
+            navbarWrapEl.classList.add("s_table_of_content_horizontal_navbar", "col-lg-12");
+            navbarEl.classList.add("list-group-horizontal-md");
+            mainContentEl.classList.add("col-lg-12");
+        }
+    }
+    clean({ editingElement: navbarWrapEl, params: { mainParam: position } }) {
+        const mainContentEl = navbarWrapEl.parentElement.querySelector(".s_table_of_content_main");
+        const navbarEl = navbarWrapEl.querySelector(".s_table_of_content_navbar");
+
+        if (position === "top") {
+            navbarWrapEl.classList.remove("s_table_of_content_horizontal_navbar", "col-lg-12");
+            mainContentEl.classList.remove("col-lg-12");
+            navbarEl.classList.remove("list-group-horizontal-md");
+        }
+
+        if (position === "left" || position === "right") {
+            navbarWrapEl.classList.remove("s_table_of_content_vertical_navbar", "col-lg-3");
+            mainContentEl.classList.remove("col-lg-9");
+        }
+    }
+}
+
 registry.category("website-plugins").add(TableOfContentOptionPlugin.id, TableOfContentOptionPlugin);

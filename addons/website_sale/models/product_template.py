@@ -1,19 +1,31 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 import logging
+from collections import defaultdict
 
 from odoo import _, api, fields, models
 from odoo.fields import Domain
 from odoo.http import request
-from odoo.osv import expression
 from odoo.tools import float_is_zero, is_html_empty
+from odoo.tools.sql import create_column, column_exists, SQL
 from odoo.tools.translate import html_translate
 
 from odoo.addons.website.models import ir_http
 from odoo.addons.website.tools import text_from_html
 from odoo.addons.website_sale.const import SHOP_PATH
 
+# A delimiter that users aren't likely to search for in product codes.
+RARE_DELIMITER = '\u241E'
+
 _logger = logging.getLogger(__name__)
+
+
+def get_translated_field_gist_index(registry, column_name):
+    if not registry.has_trigram:
+        return ""
+    if registry.has_unaccent:
+        return f"USING GIST(unaccent((JSONB_PATH_QUERY_ARRAY({column_name}, '$.*'::jsonpath))::text) gist_trgm_ops)"
+    return f"USING GIST((JSONB_PATH_QUERY_ARRAY({column_name}, '$.*'::jsonpath)::text) gist_trgm_ops)"
 
 
 class ProductTemplate(models.Model):
@@ -52,6 +64,7 @@ class ProductTemplate(models.Model):
         sanitize_overridable=True,
         sanitize_attributes=False,
         sanitize_form=False,
+        index='trigram',
     )
     description_ecommerce = fields.Html(
         string="eCommerce Description",
@@ -142,6 +155,47 @@ class ProductTemplate(models.Model):
         help="Add a strikethrough price to your /shop and product pages for comparison purposes."
              "It will not be displayed if pricelists apply.",
     )
+    variants_default_code = fields.Char(
+        compute='_compute_variants_default_code',
+        store=True,
+        index='trigram',
+        help="Technical field to enhance performance when looking up default code of product"
+             "variants (LIKE/ILIKE)",
+    )
+    description = fields.Html(index='trigram')
+    description_sale = fields.Text(index='trigram')
+
+    # === INDEXES === #
+
+    # We need gist indexes for similarity check in ecommerce fuzzy search.
+    _name_gist_idx = models.Index(lambda registry: get_translated_field_gist_index(registry, "name"))
+    _description_gist_idx = models.Index(lambda registry: get_translated_field_gist_index(registry, "description"))
+    _description_sale_gist_idx = models.Index(lambda registry: get_translated_field_gist_index(registry, "description_sale"))
+    _default_code_gist_idx = models.Index(
+        lambda registry: 'USING GIST(unaccent(default_code) gist_trgm_ops)'
+        if registry.has_trigram and registry.has_unaccent
+        else ('USING GIST(default_code gist_trgm_ops)' if registry.has_trigram else '')
+    )
+
+    def _auto_init(self):
+        """Override _auto_init to prevent MemoryError on ecommerce installation in dbs with lots of products"""
+        if not column_exists(self.env.cr, 'product_template', 'variants_default_code'):
+            create_column(self.env.cr, 'product_template', 'variants_default_code', 'varchar')
+            self.env.cr.execute(SQL(
+                """
+                    UPDATE product_template
+                    SET variants_default_code = variants.default_codes
+                    FROM (
+                        SELECT pt.id AS template_id,
+                               STRING_AGG(pv.default_code, %s) AS default_codes
+                        FROM product_template pt
+                        JOIN product_product pv ON pv.product_tmpl_id = pt.id
+                        WHERE pv.default_code IS NOT NULL
+                        GROUP BY pt.id
+                    ) AS variants
+                    WHERE product_template.id = variants.template_id
+                """, RARE_DELIMITER))
+        return super()._auto_init()
 
     #=== COMPUTE METHODS ===#
 
@@ -192,6 +246,13 @@ class ProductTemplate(models.Model):
             if product.id:
                 product.website_url = "/shop/%s" % self.env['ir.http']._slug(product)
 
+    @api.depends('product_variant_ids.default_code')
+    def _compute_variants_default_code(self):
+        for template in self:
+            template.variants_default_code = RARE_DELIMITER.join(
+                template.product_variant_ids.filtered('default_code').mapped('default_code')
+            )
+
     #=== CRUD METHODS ===#
 
     def write(self, vals):
@@ -209,9 +270,9 @@ class ProductTemplate(models.Model):
         return variant_dict
 
     def _get_website_accessory_product(self):
-        domain = self.env['website'].sale_product_domain()
+        domain = Domain(self.env['website'].sale_product_domain())
         if not self.env.user._is_internal():
-            domain = expression.AND([domain, [('is_published', '=', True)]])
+            domain &= Domain('is_published', '=', True)
         return self.accessory_product_ids.filtered_domain(domain)
 
     def _get_website_alternative_product(self):
@@ -274,6 +335,35 @@ class ProductTemplate(models.Model):
             return keys
 
         return self._get_possible_variants(parent_combination).sorted(_sort_key_variant)
+
+    def _get_previewed_attribute_values(self):
+        """Compute previewed product attribute values for each product in the recordset.
+
+        :return: the previewed attribute values per product
+        :rtype: dict
+        """
+        res = defaultdict(dict)
+        show_count = 20
+        for template in self:
+            available_attribute_lines = template.attribute_line_ids.filtered(
+                lambda ptal: ptal.attribute_id.preview_variants != 'hidden'
+            )
+            if available_attribute_lines:
+                previewed_ptal = available_attribute_lines[0]
+                previewed_ptavs = previewed_ptal.product_template_value_ids._only_active()
+                if len(previewed_ptavs) > 1:
+                    previewed_ptavs_data = []
+                    for ptav in previewed_ptavs[:show_count]:
+                        matching_variant = ptav.ptav_product_variant_ids.sorted('id')[0]
+                        previewed_ptavs_data.append({
+                            'ptav': ptav,
+                            'variant_image_url': self.env['website'].image_url(matching_variant, 'image_512'),
+                        })
+                    res[template.id] = {
+                        'ptavs_data': previewed_ptavs_data,
+                        'hidden_ptavs_count': max(0, len(previewed_ptavs) - show_count)
+                    }
+        return res
 
     def _get_sales_prices(self, website):
         if not self:
@@ -356,9 +446,9 @@ class ProductTemplate(models.Model):
         return next(self._get_possible_combinations(parent_combination), False) is not False
 
     def _get_combination_info(
-        self, combination=False, product_id=False, add_qty=1.0, only_template=False,
+        self, combination=False, product_id=False, add_qty=1.0, uom_id=False, only_template=False,
     ):
-        """ Return info about a given combination.
+        """Return info about a given combination.
 
         Note: this method does not take into account whether the combination is
         actually possible.
@@ -374,6 +464,7 @@ class ProductTemplate(models.Model):
 
         :param float add_qty: the quantity for which to get the info,
             indeed some pricelist rules might depend on it.
+        :param int|None uom_id: the uom for which to get the info, as an `uom.uom` id.
 
         :param only_template: boolean, if set to True, get the info for the
             template only: ignore combination and don't try to find variant
@@ -404,6 +495,7 @@ class ProductTemplate(models.Model):
 
         combination = combination or self.env['product.template.attribute.value']
         website = request.website.with_context(self.env.context)
+        uom = self.env['uom.uom'].browse(uom_id) or self.uom_id
 
         if not product_id and not combination and not only_template:
             combination = self._get_first_possible_combination()
@@ -441,6 +533,7 @@ class ProductTemplate(models.Model):
             **self._get_additionnal_combination_info(
                 product_or_template=product_or_template,
                 quantity=add_qty or 1.0,
+                uom=uom,
                 date=fields.Date.context_today(self),
                 website=website,
             )
@@ -467,12 +560,13 @@ class ProductTemplate(models.Model):
 
         return combination_info
 
-    def _get_additionnal_combination_info(self, product_or_template, quantity, date, website):
-        """Computes additional combination info, based on given parameters
+    def _get_additionnal_combination_info(self, product_or_template, quantity, uom, date, website):
+        """Compute additional combination info, based on given parameters.
 
         :param product_or_template: `product.product` or `product.template` record
             as variant values must take precedence over template values (when we have a variant)
-        :param float quantity:
+        :param float quantity: requested quantity
+        :param uom: `uom.uom` record
         :param date date: today's date, avoids useless calls to today/context_today and harmonize
             behavior
         :param website: `website` record holding the current website of the request (if any),
@@ -487,6 +581,7 @@ class ProductTemplate(models.Model):
         pricelist_price, pricelist_rule_id = pricelist._get_product_price_rule(
             product=product_or_template,
             quantity=quantity,
+            uom=uom,
             target_currency=currency,
         )
 
@@ -497,7 +592,7 @@ class ProductTemplate(models.Model):
                 product=product_or_template,
                 quantity=quantity or 1.0,
                 date=date,
-                uom=product_or_template.uom_id,
+                uom=uom,
                 currency=currency,
             )
 
@@ -558,11 +653,12 @@ class ProductTemplate(models.Model):
         })
 
         if self.env['res.groups']._is_feature_enabled('website_sale.group_show_uom_price'):
+            price_per_product_uom = uom._compute_price(
+                price=combination_info['price'], to_unit=self.uom_id
+            )
             combination_info.update({
                 'base_unit_name': product_or_template.base_unit_name,
-                'base_unit_price': product_or_template._get_base_unit_price(
-                    combination_info['price']
-                ),
+                'base_unit_price': product_or_template._get_base_unit_price(price_per_product_uom),
             })
 
         if combination_info['prevent_zero_price_sale']:
@@ -766,7 +862,7 @@ class ProductTemplate(models.Model):
             domains.append([('list_price', '<=', max_price)])
         if attribute_value_dict:
             domains.extend(self._get_attribute_value_domain(attribute_value_dict))
-        search_fields = ['name', 'default_code', 'product_variant_ids.default_code']
+        search_fields = ['name', 'default_code', 'variants_default_code']
         fetch_fields = ['id', 'name', 'website_url']
         mapping = {
             'name': {'name': 'name', 'type': 'text', 'match': True},
@@ -928,3 +1024,34 @@ class ProductTemplate(models.Model):
         if self.description_ecommerce:
             markup_data['description'] = text_from_html(self.description_ecommerce)
         return markup_data
+
+    def _get_ribbon(self, price_vals=None, auto_assign_ribbons=None, variant=None):
+        """Return the ribbon to display for the current template.
+
+        It'll be either the ribbon set on the first variant, or the template, or the first
+        applicable ribbon in the automatically assigned ribbons.
+
+        :param dict price_vals: price values for the current product
+        :param auto_assign_ribbons: automatically assigned recordsets, as a `product.ribbon`
+            recordset
+        :param product.product variant: if any, the displayed variant whose ribbon we're looking
+            for.
+
+        :returns: the ribbon to display, if there is one.
+        :rtype: `product.ribbon` recordset
+        """
+        variant = variant or self.product_variant_id
+        ribbon = variant.variant_ribbon_id or self.website_ribbon_id
+        if not ribbon:
+            # The None check ensures that we do not recompute the ribbons when no ribbons were
+            # previously found.
+            if auto_assign_ribbons is None:
+                # On product page, the auto_assign_ribbons are not provided.
+                auto_assign_ribbons = self.env['product.ribbon'].search([
+                    ('assign', '!=', 'manual'),
+                ])
+            for rb in auto_assign_ribbons:
+                if rb._is_applicable_for(variant, price_vals):
+                    return rb
+
+        return ribbon

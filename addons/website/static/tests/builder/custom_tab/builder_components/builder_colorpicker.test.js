@@ -9,6 +9,7 @@ import {
     defineWebsiteModels,
     setupWebsiteBuilder,
 } from "../../website_helpers";
+import { BuilderAction } from "@html_builder/core/builder_action";
 
 defineWebsiteModels();
 
@@ -37,7 +38,22 @@ test("should apply o_cc color", async () => {
     await contains(".we-bg-options-container .o_we_color_preview").click();
     await click(".o-overlay-item [data-color='o_cc3']");
     await animationFrame();
-    expect(":iframe .test-options-target").toHaveClass("test-options-target o_cc3");
+    expect(":iframe .test-options-target").toHaveClass("test-options-target o_cc o_cc3");
+});
+
+test("should remove o_cc color on reset", async () => {
+    addOption({
+        selector: ".test-options-target",
+        template: xml`<BuilderColorPicker styleAction="'background-color'"/>`,
+    });
+    await setupWebsiteBuilder(`<div class="test-options-target o_cc o_cc3">b</div>`);
+    await contains(":iframe .test-options-target").click();
+    expect(".options-container").toBeDisplayed();
+    await contains(".we-bg-options-container .o_we_color_preview").click();
+    await click(".o-overlay-item .fa-trash");
+    await animationFrame();
+    expect(":iframe .test-options-target").toHaveClass("test-options-target");
+    expect(":iframe .test-options-target").not.toHaveClass("o_cc o_cc3");
 });
 
 test("should apply color to the editing element", async () => {
@@ -103,15 +119,16 @@ test("apply color to a different style than color or backgroundColor", async () 
 test("apply custom action", async () => {
     const styleName = "border-top-color";
     addActionOption({
-        customAction: {
-            load: async () => {
+        customAction: class extends BuilderAction {
+            static id = "customAction";
+            async load() {
                 expect.step("load");
-            },
-            apply: async ({ editingElement }) => {
+            }
+            async apply({ editingElement }) {
                 expect.step(
                     `apply ${getComputedStyle(editingElement).getPropertyValue(styleName)}`
                 );
-            },
+            }
         },
     });
     addOption({
@@ -129,12 +146,15 @@ test("apply custom action", async () => {
 test("apply custom async action", async () => {
     const def = new Deferred();
     addActionOption({
-        customAction: {
-            getValue: () => "",
-            apply: async ({ editingElement }) => {
+        customAction: class extends BuilderAction {
+            static id = "customAction";
+            getValue() {
+                return "";
+            }
+            async apply({ editingElement }) {
                 await def;
                 editingElement.classList.add("applied");
-            },
+            }
         },
     });
     addOption({
@@ -185,14 +205,15 @@ test("should revert preview on escape", async () => {
 
 test("should apply transparent color if no color is defined", async () => {
     addActionOption({
-        customAction: {
-            getValue: ({ editingElement }) => {
+        customAction: class extends BuilderAction {
+            static id = "customAction";
+            getValue({ editingElement }) {
                 expect.step("getValue");
                 return editingElement.dataset.color;
-            },
-            apply: ({ editingElement, value }) => {
+            }
+            apply({ editingElement, value }) {
                 editingElement.dataset.color = value;
-            },
+            }
         },
     });
     addOption({

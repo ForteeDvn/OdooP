@@ -77,7 +77,7 @@ class CalendarAlarm_Manager(models.AbstractModel):
             tuple_params += (seconds,)
 
         self.env.flush_all()
-        self._cr.execute("""
+        self.env.cr.execute("""
             WITH calcul_delta AS (%s)
             SELECT *
                 FROM ( %s WHERE cal.active = True ) AS ALL_EVENTS
@@ -85,7 +85,7 @@ class CalendarAlarm_Manager(models.AbstractModel):
                  AND ALL_EVENTS.last_event_date > (now() at time zone 'utc')
         """ % (delta_request, base_request, first_alarm_max_value), tuple_params)
 
-        for event_id, first_alarm, last_alarm, first_meeting, last_meeting, min_duration, max_duration, rule in self._cr.fetchall():
+        for event_id, first_alarm, last_alarm, first_meeting, last_meeting, min_duration, max_duration, rule in self.env.cr.fetchall():
             result[event_id] = {
                 'event_id': event_id,
                 'first_alarm': first_alarm,
@@ -155,21 +155,21 @@ class CalendarAlarm_Manager(models.AbstractModel):
         design. The attendees receive an invitation for any new event
         already.
         """
-        lastcall = self.env.context.get('lastcall') or fields.Date.today() - timedelta(weeks=1)
+        lastcall = self.env.context.get('lastcall', False) or fields.Date.today() - timedelta(weeks=1)
         extra_conditions = self._get_notify_alert_extra_conditions()
         now = fields.Datetime.now()
         self.env.cr.execute(SQL("""
             SELECT alarm.id, event.id
-            FROM calendar_event AS event
-            JOIN calendar_alarm_calendar_event_rel AS event_alarm_rel
+              FROM calendar_event AS event
+              JOIN calendar_alarm_calendar_event_rel AS event_alarm_rel
                 ON event.id = event_alarm_rel.calendar_event_id
-            JOIN calendar_alarm AS alarm
+              JOIN calendar_alarm AS alarm
                 ON event_alarm_rel.calendar_alarm_id = alarm.id
-            WHERE alarm.alarm_type = %s
-            AND event.active
-            AND event.start - CAST(alarm.duration || ' ' || alarm.interval AS Interval) >= %s
-            AND event.start - CAST(alarm.duration || ' ' || alarm.interval AS Interval) < %s
-            %s
+             WHERE alarm.alarm_type = %s
+               AND event.active
+               AND event.start - CAST(alarm.duration || ' ' || alarm.interval AS Interval) >= %s
+               AND event.start - CAST(alarm.duration || ' ' || alarm.interval AS Interval) < %s
+               %s
         """,
             alarm_type,
             lastcall,

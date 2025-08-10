@@ -71,8 +71,10 @@ class PurchaseOrderLine(models.Model):
         string='Tax calculation rounding method', readonly=True)
     display_type = fields.Selection([
         ('line_section', "Section"),
+        ('line_subsection', "Subsection"),
         ('line_note', "Note")], default=False, help="Technical field for UX purpose.")
     is_downpayment = fields.Boolean()
+    selected_seller_id = fields.Many2one('product.supplierinfo', compute='_compute_selected_seller_id', help='Technical field to get the vendor pricelist used to generate this line')
 
     _accountable_required_fields = models.Constraint(
         'CHECK(display_type IS NOT NULL OR is_downpayment OR (product_id IS NOT NULL AND product_uom_id IS NOT NULL AND date_planned IS NOT NULL))',
@@ -85,6 +87,11 @@ class PurchaseOrderLine(models.Model):
     product_template_attribute_value_ids = fields.Many2many(related='product_id.product_template_attribute_value_ids', readonly=True)
     product_no_variant_attribute_value_ids = fields.Many2many('product.template.attribute.value', string='Product attribute values that do not create variants', ondelete='restrict')
     purchase_line_warn_msg = fields.Text(related='product_id.purchase_line_warn_msg')
+    section_line_id = fields.Many2one(
+        comodel_name='purchase.order.line',
+        compute='_compute_section_line_id',
+        store=True,
+    )
 
     @api.depends('product_qty', 'price_unit', 'tax_ids', 'discount')
     def _compute_amount(self):
@@ -148,9 +155,9 @@ class PurchaseOrderLine(models.Model):
 
     def _get_invoice_lines(self):
         self.ensure_one()
-        if self._context.get('accrual_entry_date'):
+        if self.env.context.get('accrual_entry_date'):
             return self.invoice_lines.filtered(
-                lambda l: l.move_id.invoice_date and l.move_id.invoice_date <= self._context['accrual_entry_date']
+                lambda l: l.move_id.invoice_date and l.move_id.invoice_date <= self.env.context['accrual_entry_date']
             )
         else:
             return self.invoice_lines
@@ -183,6 +190,21 @@ class PurchaseOrderLine(models.Model):
             else:
                 line.qty_received_manual = 0.0
 
+    @api.depends('product_id', 'product_id.seller_ids', 'partner_id', 'product_qty', 'order_id.date_order', 'product_uom_id')
+    def _compute_selected_seller_id(self):
+        for line in self:
+            if line.product_id:
+                params = line._get_select_sellers_params()
+                seller = line.product_id._select_seller(
+                    partner_id=line.partner_id,
+                    quantity=line.product_qty,
+                    date=line.order_id.date_order and line.order_id.date_order.date() or fields.Date.context_today(line),
+                    uom_id=line.product_uom_id,
+                    params=params)
+                line.selected_seller_id = seller.id if seller else False
+            else:
+                line.selected_seller_id = False
+
     @api.model_create_multi
     def create(self, vals_list):
         for values in vals_list:
@@ -198,7 +220,8 @@ class PurchaseOrderLine(models.Model):
                 line.order_id.message_post(body=msg)
         return lines
 
-    def write(self, values):
+    def write(self, vals):
+        values = vals
         if 'display_type' in values and self.filtered(lambda line: line.display_type != values.get('display_type')):
             raise UserError(_("You cannot change the type of a purchase order line. Instead you should delete the current line and create a new line of the proper type."))
 
@@ -218,12 +241,12 @@ class PurchaseOrderLine(models.Model):
         if 'qty_received' in values:
             for line in self:
                 line._track_qty_received(values['qty_received'])
-        return super(PurchaseOrderLine, self).write(values)
+        return super().write(values)
 
     @api.ondelete(at_uninstall=False)
     def _unlink_except_purchase(self):
         for line in self:
-            if line.order_id.state == 'purchase' and line.display_type not in ['line_note', 'line_section']:
+            if line.order_id.state == 'purchase' and line.display_type not in ['line_section', 'line_subsection', 'line_note']:
                 state_description = {state_desc[0]: state_desc[1] for state_desc in self._fields['state']._description_selection(self.env)}
                 raise UserError(_('Cannot delete a purchase order line which is in state “%s”.', state_description.get(line.state)))
 
@@ -297,25 +320,19 @@ class PurchaseOrderLine(models.Model):
             if not line.product_id or line.invoice_lines or not line.company_id or self.env.context.get('skip_uom_conversion'):
                 continue
             params = line._get_select_sellers_params()
-            seller = line.product_id._select_seller(
-                partner_id=line.partner_id,
-                quantity=line.product_qty,
-                date=line.order_id.date_order and line.order_id.date_order.date() or fields.Date.context_today(line),
-                uom_id=line.product_uom_id,
-                params=params)
 
-            if seller or not line.date_planned:
-                line.date_planned = line._get_date_planned(seller).strftime(DEFAULT_SERVER_DATETIME_FORMAT)
+            if line.selected_seller_id or not line.date_planned:
+                line.date_planned = line._get_date_planned(line.selected_seller_id).strftime(DEFAULT_SERVER_DATETIME_FORMAT)
 
             # If not seller, use the standard price. It needs a proper currency conversion.
-            if not seller:
-                line.discount = 0
+            if not line.selected_seller_id:
                 unavailable_seller = line.product_id.seller_ids.filtered(
                     lambda s: s.partner_id == line.order_id.partner_id)
                 if not unavailable_seller and line.price_unit and line.product_uom_id == line._origin.product_uom_id:
                     # Avoid to modify the price unit if there is no price list for this partner and
                     # the line has already one to avoid to override unit price set manually.
                     continue
+                line.discount = 0
                 po_line_uom = line.product_uom_id or line.product_id.uom_id
                 price_unit = line.env['account.tax']._fix_tax_included_price_company(
                     line.product_id.uom_id._compute_price(line.product_id.standard_price, po_line_uom),
@@ -332,12 +349,12 @@ class PurchaseOrderLine(models.Model):
                 )
                 line.price_unit = float_round(price_unit, precision_digits=max(line.currency_id.decimal_places, self.env['decimal.precision'].precision_get('Product Price')))
 
-            elif seller:
-                price_unit = line.env['account.tax']._fix_tax_included_price_company(seller.price, line.product_id.supplier_taxes_id, line.tax_ids, line.company_id) if seller else 0.0
-                price_unit = seller.currency_id._convert(price_unit, line.currency_id, line.company_id, line.date_order or fields.Date.context_today(line), False)
+            elif line.selected_seller_id:
+                price_unit = line.env['account.tax']._fix_tax_included_price_company(line.selected_seller_id.price, line.product_id.supplier_taxes_id, line.tax_ids, line.company_id) if line.selected_seller_id else 0.0
+                price_unit = line.selected_seller_id.currency_id._convert(price_unit, line.currency_id, line.company_id, line.date_order or fields.Date.context_today(line), False)
                 price_unit = float_round(price_unit, precision_digits=max(line.currency_id.decimal_places, self.env['decimal.precision'].precision_get('Product Price')))
-                line.price_unit = seller.product_uom_id._compute_price(price_unit, line.product_uom_id)
-                line.discount = seller.discount or 0.0
+                line.price_unit = line.selected_seller_id.product_uom_id._compute_price(price_unit, line.product_uom_id)
+                line.discount = line.selected_seller_id.discount or 0.0
 
             # record product names to avoid resetting custom descriptions
             default_names = []
@@ -348,7 +365,7 @@ class PurchaseOrderLine(models.Model):
                 product_ctx = {'seller_id': vendor.id, 'lang': get_lang(line.env, line.partner_id.lang).code}
                 default_names.append(line._get_product_purchase_description(line.product_id.with_context(product_ctx)))
             if not line.name or line.name in default_names:
-                product_ctx = {'seller_id': seller.id, 'lang': get_lang(line.env, line.partner_id.lang).code}
+                product_ctx = {'seller_id': line.selected_seller_id.id, 'lang': get_lang(line.env, line.partner_id.lang).code}
                 line.name = line._get_product_purchase_description(line.product_id.with_context(product_ctx))
 
     @api.depends('product_uom_id', 'product_qty', 'product_id.uom_id')
@@ -376,6 +393,17 @@ class PurchaseOrderLine(models.Model):
         if self.product_uom_id.id != self.product_id.uom_id.id:
             price_unit *= self.product_id.uom_id.factor / self.product_uom_id.factor
         return price_unit
+
+    @api.depends('order_id.order_line.sequence')
+    def _compute_section_line_id(self):
+        for order, lines in self.grouped('order_id').items():
+            current_section_line = False
+            for line in lines.sorted('sequence'):
+                if line.display_type == 'line_section':
+                    current_section_line = line
+                    line.section_line_id = False
+                else:
+                    line.section_line_id = current_section_line
 
     def action_add_from_catalog(self):
         order = self.env['purchase.order'].browse(self.env.context.get('order_id'))
@@ -473,8 +501,6 @@ class PurchaseOrderLine(models.Model):
             'purchase_line_id': self.id,
             'is_downpayment': self.is_downpayment,
         }
-        if self.analytic_distribution and not self.display_type:
-            res['analytic_distribution'] = self.analytic_distribution
         return res
 
     @api.model
@@ -492,6 +518,7 @@ class PurchaseOrderLine(models.Model):
 
     @api.model
     def _prepare_purchase_order_line(self, product_id, product_qty, product_uom, company_id, supplier, po):
+        values = self.env.context.get('procurement_values', {})
         partner = supplier.partner_id
         uom_po_qty = product_uom._compute_quantity(product_qty, product_id.uom_id, rounding_method='HALF-UP')
         # _select_seller is used if the supplier have different price depending
@@ -499,10 +526,12 @@ class PurchaseOrderLine(models.Model):
         today = fields.Date.today()
         seller = product_id.with_company(company_id)._select_seller(
             partner_id=partner,
-            quantity=uom_po_qty,
+            quantity=product_qty if values.get('force_uom') else uom_po_qty,
             date=po.date_order and max(po.date_order.date(), today) or today,
-            uom_id=product_id.uom_id)
-        if seller and seller.product_uom_id != product_uom:
+            uom_id=product_uom if values.get('force_uom') else product_id.uom_id,
+            params={'force_uom': values.get('force_uom')}
+        )
+        if seller and (seller.product_uom_id or seller.product_tmpl_id.uom_id) != product_uom:
             uom_po_qty = product_id.uom_id._compute_quantity(uom_po_qty, seller.product_uom_id, rounding_method='HALF-UP')
 
         product_taxes = product_id.supplier_taxes_id.filtered(lambda x: x.company_id in company_id.parent_ids)
@@ -590,4 +619,5 @@ class PurchaseOrderLine(models.Model):
         self.ensure_one()
         return {
             "order_id": self.order_id,
+            "force_uom": True,
         }

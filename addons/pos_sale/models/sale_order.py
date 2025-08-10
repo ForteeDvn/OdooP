@@ -19,13 +19,35 @@ class SaleOrder(models.Model):
     )
 
     @api.model
-    def _load_pos_data_domain(self, data):
+    def _load_pos_data_domain(self, data, config):
         return [['pos_order_line_ids.order_id.state', '=', 'draft']]
 
     @api.model
-    def _load_pos_data_fields(self, config_id):
+    def _load_pos_data_fields(self, config):
         return ['name', 'state', 'user_id', 'order_line', 'partner_id', 'pricelist_id', 'fiscal_position_id', 'amount_total', 'amount_untaxed', 'amount_unpaid',
             'picking_ids', 'partner_shipping_id', 'partner_invoice_id', 'date_order', 'write_date']
+
+    def load_sale_order_from_pos(self, config_id):
+        product_ids = self.order_line.product_id.ids
+        product_tmpls = self.env['product.template'].load_product_from_pos(
+            config_id,
+            [('product_variant_ids.id', 'in', product_ids)]
+        )
+        sale_order_fields = self._load_pos_data_fields(config_id)
+        sale_order_read = self.read(sale_order_fields, load=False)
+        sale_order_line_fields = self.order_line._load_pos_data_fields(config_id)
+        sale_order_line_read = self.order_line.read(sale_order_line_fields, load=False)
+        sale_order_fp_fields = self.env['account.fiscal.position']._load_pos_data_fields(config_id)
+        sale_order_fp_read = self.fiscal_position_id.read(sale_order_fp_fields, load=False)
+        partner_fields = self.env['res.partner']._load_pos_data_fields(config_id)
+
+        return {
+            'sale.order': sale_order_read,
+            'sale.order.line': sale_order_line_read,
+            'account.fiscal.position': sale_order_fp_read,
+            'res.partner': self.partner_id.read(partner_fields, load=False),
+            **product_tmpls,
+        }
 
     def _count_pos_order(self):
         for order in self:
@@ -94,11 +116,11 @@ class SaleOrderLine(models.Model):
     pos_order_line_ids = fields.One2many('pos.order.line', 'sale_order_line_id', string="Order lines Transfered to Point of Sale", readonly=True, groups="point_of_sale.group_pos_user")
 
     @api.model
-    def _load_pos_data_domain(self, data):
+    def _load_pos_data_domain(self, data, config):
         return [('order_id', 'in', [order['id'] for order in data['sale.order']])]
 
     @api.model
-    def _load_pos_data_fields(self, config_id):
+    def _load_pos_data_fields(self, config):
         return ['discount', 'display_name', 'price_total', 'price_unit', 'product_id', 'product_uom_qty', 'qty_delivered',
             'qty_invoiced', 'qty_to_invoice', 'display_type', 'name', 'tax_ids', 'is_downpayment', 'extra_tax_data',
             'write_date', 'product_custom_attribute_value_ids'
@@ -132,6 +154,7 @@ class SaleOrderLine(models.Model):
                 item = sale_line.read(field_names, load=False)[0]
                 if sale_line.product_id.tracking != 'none':
                     item['lot_names'] = sale_line.move_ids.move_line_ids.lot_id.mapped('name')
+                    item['lot_qty_by_name'] = {line.lot_id.name: line.quantity for line in sale_line.move_ids.move_line_ids}
                 if product_uom == sale_line_uom:
                     results.append(item)
                     continue

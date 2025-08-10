@@ -1,12 +1,15 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 from collections import defaultdict
+from datetime import datetime, time
 from statistics import mode
 import re
 
+import pytz
+
 from odoo import api, fields, models
 from odoo.exceptions import UserError, AccessError, ValidationError
-from odoo.osv import expression
+from odoo.fields import Domain
 from odoo.tools.translate import _
 
 
@@ -33,11 +36,11 @@ class AccountAnalyticLine(models.Model):
         return mode([t.project_id.id for t in last_timesheets])
 
     @api.model
-    def default_get(self, field_list):
-        result = super().default_get(field_list)
-        if not self.env.context.get('default_employee_id') and 'employee_id' in field_list and result.get('user_id'):
+    def default_get(self, fields):
+        result = super().default_get(fields)
+        if not self.env.context.get('default_employee_id') and 'employee_id' in fields and result.get('user_id'):
             result['employee_id'] = self.env['hr.employee'].search([('user_id', '=', result['user_id']), ('company_id', '=', result.get('company_id', self.env.company.id))], limit=1).id
-        if not self._context.get('default_project_id') and self._context.get('is_timesheet'):
+        if not self.env.context.get('default_project_id') and self.env.context.get('is_timesheet'):
             employee_id = result.get('employee_id', self.env.context.get('default_employee_id', False))
             favorite_project_id = self._get_favorite_project_id(employee_id)
             if favorite_project_id:
@@ -45,17 +48,15 @@ class AccountAnalyticLine(models.Model):
         return result
 
     def _domain_project_id(self):
-        domain = [('allow_timesheets', '=', True)]
+        domain = Domain([('allow_timesheets', '=', True), ('is_template', '=', False)])
         if not self.env.user.has_group('hr_timesheet.group_timesheet_manager'):
-            return expression.AND([domain,
-                ['|', ('privacy_visibility', '!=', 'followers'), ('message_partner_ids', 'in', [self.env.user.partner_id.id])]
-            ])
+            domain &= Domain('privacy_visibility', '!=', 'followers') | Domain('message_partner_ids', 'in', [self.env.user.partner_id.id])
         return domain
 
     def _domain_employee_id(self):
-        domain = [('company_id', 'in', self._context.get('allowed_company_ids'))]
+        domain = Domain('company_id', 'in', self.env.context.get('allowed_company_ids'))
         if not self.env.user.has_group('hr_timesheet.group_hr_timesheet_approver'):
-            domain = expression.AND([domain, [('user_id', '=', self.env.user.id)]])
+            domain &= Domain('user_id', '=', self.env.user.id)
         return domain
 
     task_id = fields.Many2one(
@@ -77,6 +78,7 @@ class AccountAnalyticLine(models.Model):
     readonly_timesheet = fields.Boolean(compute="_compute_readonly_timesheet", compute_sudo=True, export_string_translation=False)
     milestone_id = fields.Many2one('project.milestone', related='task_id.milestone_id')
     message_partner_ids = fields.Many2many('res.partner', compute='_compute_message_partner_ids', search='_search_message_partner_ids')
+    calendar_display_name = fields.Char(compute="_compute_calendar_display_name", export_string_translation=False)
 
     def _search_message_partner_ids(self, operator, value):
         followed_ids_by_model = dict(self.env['mail.followers']._read_group([
@@ -84,13 +86,12 @@ class AccountAnalyticLine(models.Model):
             ('res_model', 'in', ('project.project', 'project.task')),
         ], ['res_model'], ['res_id:array_agg']))
         if not followed_ids_by_model:
-            return expression.FALSE_DOMAIN
-        domains = []
+            return Domain.FALSE
+        domain = Domain.FALSE
         if project_ids := followed_ids_by_model.get('project.project'):
-            domains.append([('project_id', 'in', project_ids)])
+            domain |= Domain('project_id', 'in', project_ids)
         if task_ids := followed_ids_by_model.get('project.task'):
-            domains.append([('task_id', 'in', task_ids)])
-        domain = expression.OR(domains)
+            domain |= Domain('task_id', 'in', task_ids)
         return domain
 
     @api.depends('project_id.message_partner_ids', 'task_id.message_partner_ids')
@@ -104,7 +105,7 @@ class AccountAnalyticLine(models.Model):
         super(AccountAnalyticLine, self - analytic_line_with_project)._compute_display_name()
         for analytic_line in analytic_line_with_project:
             if analytic_line.task_id:
-                analytic_line.display_name = f"{analytic_line.project_id.display_name} - {analytic_line.task_id.display_name}"
+                analytic_line.display_name = f"{analytic_line.project_id.sudo().display_name} - {analytic_line.task_id.sudo().display_name}"
             else:
                 analytic_line.display_name = analytic_line.project_id.display_name
 
@@ -163,6 +164,39 @@ class AccountAnalyticLine(models.Model):
         for line in self:
             line.department_id = line.employee_id.department_id
 
+    def _compute_calendar_display_name(self):
+        companies = self.company_id
+        encoding_in_days_per_company = dict(zip(companies, [company.timesheet_encode_uom_id == self.env.ref('uom.product_uom_day') for company in companies]))
+        for line in self:
+            if not line.project_id:
+                line.calendar_display_name = ""
+                continue
+            if encoding_in_days_per_company[line.company_id]:
+                days = line._get_timesheet_time_day()
+                if days == int(days):
+                    days = int(days)
+                line.calendar_display_name = self.env._(
+                    "%(project_name)s (%(days)sd)",
+                    project_name=line.project_id.display_name,
+                    days=days,
+                )
+            else:
+                minutes = round(line.unit_amount * 60)
+                hours, minutes = divmod(minutes, 60)
+                if minutes:
+                    line.calendar_display_name = self.env._(
+                        "%(project_name)s (%(hours)sh%(minutes)s)",
+                        project_name=line.project_id.display_name,
+                        hours=hours,
+                        minutes=minutes,
+                    )
+                else:
+                    line.calendar_display_name = self.env._(
+                        "%(project_name)s (%(hours)sh)",
+                        project_name=line.project_id.display_name,
+                        hours=hours,
+                    )
+
     def _check_can_write(self, values):
         # If it's a basic user then check if the timesheet is his own.
         if (
@@ -177,12 +211,27 @@ class AccountAnalyticLine(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        user_timezone = pytz.timezone(self.env.user.tz or self.env.context.get('tz') or 'UTC')
         # Before creating a timesheet, we need to put a valid employee_id in the vals
         default_user_id = self._default_user()
         user_ids = []
         employee_ids = []
+        # If batch creating from the calendar view, prefetch all employees to avoid fetching them one by one in the loop
+        if self.env.context.get('timesheet_calendar'):
+            self.env['hr.employee'].browse([vals.get('employee_id') for vals in vals_list])
         # 1/ Collect the user_ids and employee_ids from each timesheet vals
-        for vals in vals_list:
+        for vals in vals_list[:]:
+            if self.env.context.get('timesheet_calendar'):
+                if not 'employee_id' in vals:
+                    vals['employee_id'] = self.env.user.employee_id.id
+                employee = self.env['hr.employee'].browse(vals['employee_id'])
+                date = fields.Date.from_string(vals.get('date', fields.Date.to_string(fields.Date.context_today(self))))
+                if not any(employee.resource_id._get_valid_work_intervals(
+                    datetime.combine(date, time.min, tzinfo=user_timezone),
+                    datetime.combine(date, time.max, tzinfo=user_timezone),
+                )[0][employee.resource_id.id]):
+                    vals_list.remove(vals)
+                    continue
             task = self.env['project.task'].sudo().browse(vals.get('task_id'))
             project = self.env['project.project'].sudo().browse(vals.get('project_id'))
             if not (task or project):
@@ -196,14 +245,18 @@ class AccountAnalyticLine(models.Model):
 
             company = task.company_id or project.company_id or self.env['res.company'].browse(vals.get('company_id'))
             vals['company_id'] = company.id
-            vals.update(self._timesheet_preprocess_get_accounts(vals))
+            vals.update({
+                fname: account_id
+                for fname, account_id in self._timesheet_preprocess_get_accounts(vals).items()
+                if fname not in vals
+            })
 
             if not vals.get('product_uom_id'):
                 vals['product_uom_id'] = company.project_time_mode_id.id
 
             if not vals.get('name'):
                 vals['name'] = '/'
-            employee_id = vals.get('employee_id', self._context.get('default_employee_id', False))
+            employee_id = vals.get('employee_id', self.env.context.get('default_employee_id', False))
             if employee_id and employee_id not in employee_ids:
                 employee_ids.append(employee_id)
             else:
@@ -236,7 +289,7 @@ class AccountAnalyticLine(models.Model):
         for vals in vals_list:
             if not vals.get('project_id'):
                 continue
-            employee_in_id = vals.get('employee_id', self._context.get('default_employee_id', False))
+            employee_in_id = vals.get('employee_id', self.env.context.get('default_employee_id', False))
             if employee_in_id:
                 company = False
                 if not vals.get('company_id'):
@@ -280,7 +333,8 @@ class AccountAnalyticLine(models.Model):
                 line._timesheet_postprocess(values)
         return lines
 
-    def write(self, values):
+    def write(self, vals):
+        values = vals
         self._check_can_write(values)
 
         task = self.env['project.task'].sudo().browse(values.get('task_id'))
@@ -289,7 +343,11 @@ class AccountAnalyticLine(models.Model):
             raise ValidationError(_('Timesheets cannot be created on a private task.'))
         if project or task:
             values['company_id'] = task.company_id.id or project.company_id.id
-        values.update(self._timesheet_preprocess_get_accounts(values))
+        values.update({
+            fname: account_id
+            for fname, account_id in self._timesheet_preprocess_get_accounts(values).items()
+            if fname not in values
+        })
 
         if values.get('employee_id'):
             employee = self.env['hr.employee'].browse(values['employee_id'])
@@ -326,12 +384,13 @@ class AccountAnalyticLine(models.Model):
         if self.env.user.has_group('hr_timesheet.group_hr_timesheet_user'):
             # Then, he is internal user, and we take the domain for this current user
             return self.env['ir.rule']._compute_domain(self._name)
-        return [
-            '|',
-            ('message_partner_ids', 'child_of', [self.env.user.partner_id.commercial_partner_id.id]),
-            ('partner_id', 'child_of', [self.env.user.partner_id.commercial_partner_id.id]),
-            ('project_id.privacy_visibility', '=', 'portal'),
-        ]
+        return (
+            (
+                Domain('message_partner_ids', 'child_of', [self.env.user.partner_id.commercial_partner_id.id])
+                | Domain('partner_id', 'child_of', [self.env.user.partner_id.commercial_partner_id.id])
+            )
+            & Domain('project_id.privacy_visibility', '=', 'portal')
+        )
 
     def _timesheet_preprocess_get_accounts(self, vals):
         project = self.env['project.project'].sudo().browse(vals.get('project_id'))
@@ -451,5 +510,18 @@ class AccountAnalyticLine(models.Model):
             'res_id': self.id,
             'res_model': 'account.analytic.line',
             'views': [(self.env.ref('hr_timesheet.timesheet_view_form_portal_user').id, 'form')],
-            'context': self._context,
+            'context': self.env.context,
         }
+
+    @api.model
+    def get_unusual_days(self, date_from, date_to=None):
+        return self.env.user.employee_id._get_unusual_days(date_from, date_to)
+
+    @api.model
+    def get_import_templates(self):
+        if self.env.context.get('is_timesheet'):
+            return [{
+                'label': _('Import Template for Timesheets'),
+                'template': '/hr_timesheet/static/xls/timesheets_import_template.xlsx',
+            }]
+        return []

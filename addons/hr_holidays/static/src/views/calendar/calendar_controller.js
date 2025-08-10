@@ -5,6 +5,7 @@ import { CalendarController } from "@web/views/calendar/calendar_controller";
 import { serializeDate } from "@web/core/l10n/dates";
 
 import { TimeOffCalendarSidePanel } from "./calendar_side_panel/calendar_side_panel";
+import { TimeOffCalendarMobileFilterPanel } from "./calendar_filter_panel/calendar_mobile_filter_panel";
 import { TimeOffFormViewDialog } from "../view_dialog/form_view_dialog";
 import { useLeaveCancelWizard } from "../hooks";
 import { EventBus, useSubEnv } from "@odoo/owl";
@@ -13,6 +14,7 @@ export class TimeOffCalendarController extends CalendarController {
     static components = {
         ...CalendarController.components,
         CalendarSidePanel: TimeOffCalendarSidePanel,
+        MobileFilterPanel: TimeOffCalendarMobileFilterPanel,
     };
     static template = "hr_holidays.CalendarController";
     setup() {
@@ -29,10 +31,9 @@ export class TimeOffCalendarController extends CalendarController {
 
     newTimeOffRequest() {
         const context = {};
-        if (this.props.context.active_id) {
+        if (this.props.context.active_id && this.props.context.active_model === "hr.employee") {
             context["default_employee_id"] = this.props.context.active_id;
-        }
-        else if (this.employeeId) {
+        } else if (this.employeeId) {
             context["default_employee_id"] = this.employeeId;
         }
         if (this.model.meta.scale == "day") {
@@ -84,7 +85,7 @@ export class TimeOffCalendarController extends CalendarController {
         this._deleteRecord(record.id, record.rawRecord.can_cancel);
     }
 
-    async editRecord(record, context = {}, shouldFetchFormViewId = true) {
+    _editRecord(record, context, props = {}) {
         const onDialogClosed = () => {
             this.model.load();
             this.env.timeOffBus.trigger("update_dashboard");
@@ -94,18 +95,30 @@ export class TimeOffCalendarController extends CalendarController {
             this.displayDialog(
                 TimeOffFormViewDialog,
                 {
+                    ...props,
                     resModel: this.model.resModel,
                     resId: record.id || false,
                     context,
                     title: _t("Time Off Request"),
                     viewId: this.model.formViewId,
                     onRecordSaved: onDialogClosed,
-                    onRecordDeleted: (record) => this._deleteRecord(record.resId, record.data.can_cancel),
+                    onRecordDeleted: (record) =>
+                        this._deleteRecord(record.resId, record.data.can_cancel),
                     onLeaveCancelled: onDialogClosed,
                     size: "md",
                 },
                 { onClose: () => resolve() }
             );
         });
+    }
+
+    async editRecord(record, context = {}) {
+        return this._editRecord(record, context);
+    }
+}
+
+export class TimeOffReportCalendarController extends TimeOffCalendarController {
+    async editRecord(record, context = {}) {
+        return this._editRecord(record, context, { canExpand: false });
     }
 }

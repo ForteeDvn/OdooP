@@ -9,10 +9,13 @@ import os
 import re
 import threading
 import unicodedata
+
 import werkzeug
 import werkzeug.exceptions
 import werkzeug.routing
 import werkzeug.utils
+from werkzeug.datastructures import WWWAuthenticate
+from werkzeug.exceptions import Unauthorized
 
 try:
     from werkzeug.routing import NumberConverter
@@ -68,7 +71,7 @@ class ModelConverter(werkzeug.routing.BaseConverter):
 
     def to_python(self, value: str) -> models.BaseModel:
         _uid = RequestUID(value=value, converter=self)
-        env = api.Environment(request.cr, _uid, request.context)
+        env = api.Environment(request.env.cr, _uid, request.env.context)
         return env[self.model].browse(self.unslug(value)[1])
 
     def to_url(self, value: models.BaseModel) -> str:
@@ -84,7 +87,7 @@ class ModelsConverter(werkzeug.routing.BaseConverter):
 
     def to_python(self, value: str) -> models.BaseModel:
         _uid = RequestUID(value=value, converter=self)
-        env = api.Environment(request.cr, _uid, request.context)
+        env = api.Environment(request.env.cr, _uid, request.env.context)
         return env[self.model].browse(int(v) for v in value.split(','))
 
     def to_url(self, value: models.BaseModel) -> str:
@@ -237,19 +240,19 @@ class IrHttp(models.AbstractModel):
             # 'rpc' scope does not really exist, we basically require a global key (scope NULL)
             uid = request.env['res.users.apikeys']._check_credentials(scope='rpc', key=token)
             if not uid:
-                raise werkzeug.exceptions.Unauthorized(
-                    "Invalid apikey",
-                    www_authenticate=werkzeug.datastructures.WWWAuthenticate('bearer'))
+                e = "Invalid apikey"
+                raise Unauthorized(e, www_authenticate=WWWAuthenticate('bearer'))
             if request.env.uid and request.env.uid != uid:
-                raise AccessDenied("Session user does not match the used apikey")  # pylint: disable=missing-gettext
+                e = "Session user does not match the used apikey."
+                raise AccessDenied(e)
             request.update_env(user=uid)
             request.session.can_save = False  # stateless
         elif not request.env.uid:
-            raise werkzeug.exceptions.Unauthorized(
-                'User not authenticated, use the "Authorization" header',
-                www_authenticate=werkzeug.datastructures.WWWAuthenticate('bearer'))
+            e = "User not authenticated, use an API Key with a Bearer Authorization header."
+            raise Unauthorized(e, www_authenticate=WWWAuthenticate('bearer'))
         elif not check_sec_headers():
-            raise AccessDenied("Missing \"Authorization\" or Sec-headers for interactive usage")  # pylint: disable=missing-gettext
+            e = 'Missing "Authorization" or Sec-headers for interactive usage.'
+            raise werkzeug.exceptions.Unauthorized(e, www_authenticate=WWWAuthenticate('bearer'))
         cls._auth_method_user()
 
     @classmethod
@@ -409,20 +412,16 @@ class IrHttp(models.AbstractModel):
         http.root.session_store.vacuum(max_lifetime=http.get_session_max_inactivity(self.env))
 
     @api.model
-    def get_translations_for_webclient(self, modules, lang):
-        if not modules:
-            modules = self.pool._init_modules
+    def _get_translations_for_webclient(self, modules, lang):
         if not lang:
-            lang = self._context.get("lang")
+            lang = self.env.context.get("lang")
         lang_data = self.env['res.lang']._get_data(code=lang)
         lang_params = {
             "name": lang_data.name,
             "code": lang_data.code,
             "direction": lang_data.direction,
             "date_format": lang_data.date_format,
-            "short_date_format": lang_data.short_date_format,
             "time_format": lang_data.time_format,
-            "short_time_format": lang_data.short_time_format,
             "grouping": lang_data.grouping,
             "decimal_point": lang_data.decimal_point,
             "thousands_sep": lang_data.thousands_sep,
@@ -439,8 +438,8 @@ class IrHttp(models.AbstractModel):
 
     @api.model
     @tools.ormcache('frozenset(modules)', 'lang')
-    def get_web_translations_hash(self, modules, lang):
-        translations, lang_params = self.get_translations_for_webclient(modules, lang)
+    def _get_web_translations_hash(self, modules, lang):
+        translations, lang_params = self._get_translations_for_webclient(modules, lang)
         translation_cache = {
             'lang_parameters': lang_params,
             'modules': translations,

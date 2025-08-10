@@ -1,4 +1,9 @@
-import { formatDate as _formatDate, formatDateTime as _formatDateTime } from "@web/core/l10n/dates";
+import {
+    formatDate as _formatDate,
+    formatDateTime as _formatDateTime,
+    toLocaleDateString,
+    toLocaleDateTimeString,
+} from "@web/core/l10n/dates";
 import { localization as l10n } from "@web/core/l10n/localization";
 import { _t } from "@web/core/l10n/translation";
 import { registry } from "@web/core/registry";
@@ -8,7 +13,7 @@ import {
     humanNumber,
     insertThousandsSep,
 } from "@web/core/utils/numbers";
-import { escape, exprToBoolean } from "@web/core/utils/strings";
+import { exprToBoolean } from "@web/core/utils/strings";
 
 import { markup } from "@odoo/owl";
 import { formatCurrency } from "@web/core/currency";
@@ -52,19 +57,18 @@ export function formatBinary(value) {
  * @returns {string}
  */
 export function formatBoolean(value) {
-    return markup(`
+    return markup`
         <div class="o-checkbox d-inline-block me-2">
             <input id="boolean_checkbox" type="checkbox" class="form-check-input" disabled ${
                 value ? "checked" : ""
             }/>
             <label for="boolean_checkbox" class="form-check-label"/>
-        </div>`);
+        </div>`;
 }
 
 /**
  * @param {string} value
  * @param {Object} [options] additional options
- * @param {boolean} [options.escape=false] if true, escapes the formatted value
  * @param {boolean} [options.isPassword=false] if true, returns '********'
  *   instead of the formatted value
  * @returns {string}
@@ -73,30 +77,38 @@ export function formatChar(value, options) {
     if (options && options.isPassword) {
         return "*".repeat(value ? value.length : 0);
     }
-    if (options && options.escape) {
-        value = escape(value);
-    }
-    return value;
+    return value || "";
 }
 formatChar.extractOptions = ({ attrs }) => ({
     isPassword: exprToBoolean(attrs.password),
 });
 
-export function formatDate(value, options) {
-    return _formatDate(value, options);
+export function formatDate(value, options = {}) {
+    if (options.numeric) {
+        return _formatDate(value, options);
+    } else {
+        return toLocaleDateString(value);
+    }
 }
-formatDate.extractOptions = ({ options }) => ({ condensed: options.condensed });
+formatDate.extractOptions = ({ options }) => ({
+    numeric: exprToBoolean(options.numeric ?? false),
+});
 
 export function formatDateTime(value, options = {}) {
-    if (options.showTime === false) {
-        return _formatDate(value, options);
+    if (options.numeric) {
+        if (options.showTime === false) {
+            return _formatDate(value, options);
+        }
+        return _formatDateTime(value, options);
+    } else {
+        return toLocaleDateTimeString(value, options);
     }
-    return _formatDateTime(value, options);
 }
 formatDateTime.extractOptions = ({ attrs, options }) => ({
     ...formatDate.extractOptions({ attrs, options }),
     showSeconds: exprToBoolean(options.show_seconds ?? false),
     showTime: exprToBoolean(options.show_time ?? true),
+    showDate: exprToBoolean(options.show_date ?? true),
 });
 
 /**
@@ -429,7 +441,7 @@ export function formatText(value) {
  * @returns {html}
  */
 export function formatHtml(value) {
-    return value;
+    return value || "";
 }
 
 export function formatJson(value) {

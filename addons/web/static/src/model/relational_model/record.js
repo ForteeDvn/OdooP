@@ -1,11 +1,11 @@
 import { markRaw, markup, toRaw } from "@odoo/owl";
-import { AlertDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { serializeDate, serializeDateTime } from "@web/core/l10n/dates";
 import { _t } from "@web/core/l10n/translation";
 import { x2ManyCommands } from "@web/core/orm_service";
 import { evaluateBooleanExpr } from "@web/core/py_js/py";
-import { escape } from "@web/core/utils/strings";
+import { htmlJoin } from "@web/core/utils/html";
 import { DataPoint } from "./datapoint";
+import { Operation } from "./operation";
 import { FetchRecordError } from "./errors";
 import {
     createPropertyActiveField,
@@ -354,7 +354,10 @@ export class Record extends DataPoint {
 
         // Apply changes
         for (const fieldName in changes) {
-            const change = changes[fieldName];
+            let change = changes[fieldName];
+            if (change instanceof Operation) {
+                change = change.compute(this.data[fieldName]);
+            }
             this._changes[fieldName] = change;
             this.data[fieldName] = change;
             if (this.fields[fieldName].type === "html") {
@@ -494,17 +497,7 @@ export class Record extends DataPoint {
         }
         const isValid = !this._invalidFields.size;
         if (!isValid && displayNotification) {
-            const items = [...this._invalidFields].map(
-                (fieldName) => `<li>${escape(this.fields[fieldName].string || fieldName)}</li>`,
-                this
-            );
-            this._closeInvalidFieldsNotification = this.model.notification.add(
-                markup(`<ul>${items.join("")}</ul>`),
-                {
-                    title: _t("Invalid fields: "),
-                    type: "danger",
-                }
-            );
+            this._closeInvalidFieldsNotification = this._displayInvalidFieldNotification();
         }
         return isValid;
     }
@@ -607,15 +600,16 @@ export class Record extends DataPoint {
      */
     _createStaticListDatapoint(data, fieldName, { orderBys } = {}) {
         const { related, limit, defaultOrderBy } = this.activeFields[fieldName];
+        const relatedActiveFields = (related && related.activeFields) || {};
         const config = {
             resModel: this.fields[fieldName].relation,
-            activeFields: (related && related.activeFields) || {},
+            activeFields: relatedActiveFields,
             fields: (related && related.fields) || {},
             relationField: this.fields[fieldName].relation_field || false,
             offset: 0,
             resIds: data.map((r) => r.id),
             orderBy: orderBys?.[fieldName] || defaultOrderBy || [],
-            limit: limit || Number.MAX_SAFE_INTEGER,
+            limit: limit || (Object.keys(relatedActiveFields).length ? Number.MAX_SAFE_INTEGER : 1),
             context: {}, // will be set afterwards, see "_updateContext" in "_setEvalContext"
         };
         const options = {
@@ -653,6 +647,17 @@ export class Record extends DataPoint {
         this._restoreActiveFields();
     }
 
+    _displayInvalidFieldNotification() {
+        const items = [...this._invalidFields].map(
+            (fieldName) => markup`<li>${this.fields[fieldName].string || fieldName}</li>`,
+            this
+        );
+        return this.model.notification.add(markup`<ul>${htmlJoin(items)}</ul>`, {
+            title: _t("Invalid fields: "),
+            type: "danger",
+        });
+    }
+
     _formatServerValue(fieldType, value) {
         if (fieldType === "date") {
             return value ? serializeDate(value) : false;
@@ -672,22 +677,23 @@ export class Record extends DataPoint {
                 : false;
         } else if (fieldType === "properties") {
             return value.map((property) => {
-                let value;
-                if (property.type === "many2one") {
-                    value = property.value && [property.value.id, property.value.display_name];
-                } else if (
-                    (property.type === "date" || property.type === "datetime") &&
-                    typeof property.value === "string"
-                ) {
-                    // TO REMOVE: need refactoring PropertyField to use the same format as the server
-                    value = property.value;
-                } else if (property.value !== undefined) {
-                    value = this._formatServerValue(property.type, property.value);
+                property = { ...property };
+                for (const key of ["value", "default"]) {
+                    let value;
+                    if (property.type === "many2one") {
+                        value = property[key] && [property[key].id, property[key].display_name];
+                    } else if (
+                        (property.type === "date" || property.type === "datetime") &&
+                        typeof property[key] === "string"
+                    ) {
+                        // TO REMOVE: need refactoring PropertyField to use the same format as the server
+                        value = property[key];
+                    } else if (property[key] !== undefined) {
+                        value = this._formatServerValue(property.type, property[key]);
+                    }
+                    property[key] = value;
                 }
-                return {
-                    ...property,
-                    value,
-                };
+                return property;
             });
         }
         return value;
@@ -1125,10 +1131,9 @@ export class Record extends DataPoint {
                 this.dirty = false;
             } else {
                 this.model._closeUrgentSaveNotification = this.model.notification.add(
-                    markup(
-                        _t(
-                            `Heads up! Your recent changes are too large to save automatically. Please click the <i class="fa fa-cloud-upload fa-fw"></i> button now to ensure your work is saved before you exit this tab.`
-                        )
+                    _t(
+                        `Heads up! Your recent changes are too large to save automatically. Please click the %(upload_icon)s button now to ensure your work is saved before you exit this tab.`,
+                        { upload_icon: markup`<i class="fa fa-cloud-upload fa-fw"></i>` }
                     ),
                     { sticky: true }
                 );
@@ -1250,21 +1255,15 @@ export class Record extends DataPoint {
         if (canProceed === false) {
             return;
         }
-        if (
-            this.selected &&
-            this.model.multiEdit &&
-            this.model.root._recordToDiscard !== this &&
-            !this._invalidFields.has(fieldName)
-        ) {
-            await this.model.dialog.add(AlertDialog, {
-                body: _t("No valid record to save"),
-                confirm: async () => {
-                    await this.discard();
-                    this.switchMode("readonly");
-                },
-            });
+        if (toRaw(this._invalidFields).has(fieldName)) {
+            return;
         }
         this._invalidFields.add(fieldName);
+        if (this.selected && this.model.multiEdit && this.model.root._recordToDiscard !== this) {
+            this._displayInvalidFieldNotification();
+            await this.discard();
+            this.switchMode("readonly");
+        }
     }
 
     _resetFieldValidity(fieldName) {
@@ -1309,6 +1308,11 @@ export class Record extends DataPoint {
     }
 
     async _getOnchangeValues(changes) {
+        for (const fieldName in changes) {
+            if (changes[fieldName] instanceof Operation) {
+                changes[fieldName] = changes[fieldName].compute(this.data[fieldName]);
+            }
+        }
         const onChangeFields = Object.keys(changes).filter(
             (fieldName) => this.activeFields[fieldName] && this.activeFields[fieldName].onChange
         );
@@ -1357,10 +1361,8 @@ export class Record extends DataPoint {
             await prom;
         }
         if (this.selected && this.model.multiEdit) {
-            this._applyChanges(changes);
-            return this.model.root._multiSave(this);
+            return this.model.root._multiSave(this, changes);
         }
-
         let onchangeServerValues = {};
         if (!this.model._urgentSave && !withoutOnchange) {
             onchangeServerValues = await this._getOnchangeValues(changes);

@@ -1,5 +1,4 @@
 import { isObject } from "./objects";
-import { markup } from "@odoo/owl";
 
 export const nbsp = "\u00a0";
 
@@ -119,63 +118,13 @@ export function capitalize(s) {
 }
 
 /**
- * Format the text as follow:
- *      \*\*text\*\* => Put the text in bold.
- *      --text-- => Put the text in muted.
- *      \`text\` => Put the text in a rounded badge (bg-primary).
- *      \n => Insert a breakline.
- *      \t => Insert 4 spaces.
- *
- * @param {string} text **will be escaped**
- * @returns {ReturnType<markup>} the formatted text
- */
-export function odoomark(text) {
-    const boldEx = /\*\*(.+?)\*\*/g;
-    const textMutedEx = /--(.+?)--/g;
-    const tagEx = /&#x60;(.+?)&#x60;/g;
-    const brEx = /\n/g;
-    const tabEx = /\t/g;
-
-    return markup(
-        escape(text)
-            .replaceAll(boldEx, `<b>$1</b>`)
-            .replaceAll(textMutedEx, `<span class='text-muted'>$1</span>`)
-            .replaceAll(
-                tagEx,
-                `<span class="o_tag position-relative d-inline-flex align-items-center mw-100 o_badge badge rounded-pill lh-1 o_tag_color_0">$1</span>`
-            )
-            .replaceAll(brEx, `<br/>`)
-            .replaceAll(tabEx, `<span style="margin-left: 2em"></span>`)
-    );
-}
-
-/**
- * Returns a markuped version of the input text where
- * the query is highlighted using the input classes and
- * a b tag if it is part of the text
- *
- * @param {string} query
- * @param {string} text
- * @param {string} classes
- * @returns {string}
- */
-export function highlightText(query, text, classes) {
-    if (!query) {
-        return odoomark(text);
-    }
-    const regex = new RegExp(`(${escapeRegExp(escape(query))})+(?=(?:[^>]*<[^<]*>)*[^<>]*$)`, "ig");
-    return markup(
-        odoomark(text).toString().replaceAll(regex, `<span class="${classes}">$1</span>`)
-    );
-}
-
-/**
  * @param {string} value
  * @returns boolean
  */
 export function isEmail(value) {
     // http://stackoverflow.com/questions/46155/validate-email-address-in-javascript
     const re =
+        // eslint-disable-next-line no-useless-escape
         /^(([^<>()\[\]\.,;:\s@\"]+(\.[^<>()\[\]\.,;:\s@\"]+)*)|(\".+\"))@(([^<>()[\]\.,;:\s@\"]+\.)+[^<>()[\]\.,;:\s@\"]{2,})$/i;
     return re.test(value);
 }
@@ -214,4 +163,31 @@ export function uuid() {
     window.crypto.getRandomValues(array);
     // Uint8Array to hex
     return [...array].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Generate a hash, also known as a 'digest', for the given string.
+ * This algorithm is based on the Java hashString method
+ * (see: https://docs.oracle.com/javase/7/docs/api/java/lang/String.html#hashCode()).
+ * Please note that this hash function is non-cryptographic and does not exhibit collision resistance.
+ *
+ * If a cryptographic hash function is required, the digest() function of the SubtleCrypto
+ * interface makes various hash functions available:
+ * https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto/digest
+ *
+ * @param {string} str
+ * @returns {string}
+ */
+export function hashCode(...strings) {
+    const str = strings.join("\x1C");
+
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+        hash = (hash << 5) - hash + str.charCodeAt(i);
+        hash |= 0;
+    }
+
+    // Convert the possibly negative number hash code into an 8 character
+    // hexadecimal string
+    return (hash + 16 ** 8).toString(16).slice(-8);
 }

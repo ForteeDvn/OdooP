@@ -63,9 +63,9 @@ class GamificationChallenge(models.Model):
     _order = 'end_date, start_date, name, id'
 
     @api.model
-    def default_get(self, fields_list):
-        res = super().default_get(fields_list)
-        if 'user_domain' in fields_list and 'user_domain' not in res:
+    def default_get(self, fields):
+        res = super().default_get(fields)
+        if 'user_domain' in fields and 'user_domain' not in res:
             user_group_id = self.env.ref('base.group_user')
             res['user_domain'] = f'["&", ("all_group_ids", "in", [{user_group_id.id}]), ("active", "=", True)]'
         return res
@@ -614,7 +614,9 @@ class GamificationChallenge(models.Model):
                 lines = challenge._get_serialized_challenge_lines(user, restrict_goals=subset_goals)
                 if not lines:
                     continue
-
+                # Avoid error if 'full_suffix' is missing in the line
+                for line in lines:
+                    line.setdefault('full_suffix', '')
                 body_html = challenge.report_template_id.with_user(user).with_context(challenge_lines=lines)._render_field('body_html', challenge.ids)[challenge.id]
 
                 # notify message only to users, do not post on the challenge

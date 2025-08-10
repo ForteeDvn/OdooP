@@ -3,36 +3,18 @@ import { getSelectorParams } from "@html_builder/utils/utils";
 import { Plugin } from "@html_editor/plugin";
 import { registry } from "@web/core/registry";
 import { WebsiteBackgroundOption } from "./background_option";
+import { BuilderAction } from "@html_builder/core/builder_action";
 class WebsiteParallaxPlugin extends Plugin {
     static id = "websiteParallaxPlugin";
     static dependencies = ["builderActions", "backgroundImageOption"];
+    static shared = ["applyParallaxType"];
     resources = {
-        builder_actions: this.getActions(),
+        builder_actions: {
+            SetParallaxTypeAction,
+        },
         on_bg_image_hide_handlers: this.onBgImageHide.bind(this),
+        force_not_editable_selector: ".s_parallax_bg, section.s_parallax > .oe_structure",
     };
-    getActions() {
-        return {
-            setParallaxType: {
-                apply: this.applyParallaxType.bind(this),
-                isApplied: ({ editingElement, value }) => {
-                    const attributeValue = parseFloat(
-                        editingElement.dataset.scrollBackgroundRatio?.trim() || 0
-                    );
-                    if (attributeValue === 0) {
-                        return value === "none";
-                    }
-                    if (attributeValue === 1) {
-                        return value === "fixed";
-                    }
-                    const parallaxType = editingElement.dataset.parallaxType;
-                    if (parallaxType) {
-                        return value === parallaxType;
-                    }
-                    return attributeValue > 0 ? value === "top" : value === "bottom";
-                },
-            },
-        };
-    }
     setup() {
         this.backgroundOptionSelectorParams = getSelectorParams(
             this.getResource("builder_options"),
@@ -52,19 +34,19 @@ class WebsiteParallaxPlugin extends Plugin {
             fixed: 1,
             top: 1.5,
             bottom: -1.5,
-            zoom_in: 1.2,
-            zoom_out: 0.2,
+            zoomIn: 0.2,
+            zoomOut: 1.2,
         };
         editingElement.dataset.scrollBackgroundRatio = typeValues[value];
         // Set a parallax type only if there is a zoom option selected.
         // This is to avoid useless element in the DOM since in the animation
         // we need the type only for zoom options.
-        if (value === "zoom_in" || value === "zoom_out") {
+        if (value === "zoomIn" || value === "zoomOut") {
             editingElement.dataset.parallaxType = value;
         } else {
             delete editingElement.dataset.parallaxType;
         }
-        let parallaxEl = editingElement.querySelector(".s_parallax_bg");
+        let parallaxEl = editingElement.querySelector(":scope > .s_parallax_bg");
         if (isParallax) {
             if (!parallaxEl) {
                 parallaxEl = document.createElement("span");
@@ -87,7 +69,7 @@ class WebsiteParallaxPlugin extends Plugin {
         }
     }
     removeParallax(editingEl) {
-        const parallaxEl = editingEl.querySelector(".s_parallax_bg");
+        const parallaxEl = editingEl.querySelector(":scope > .s_parallax_bg");
         const bgImage = parallaxEl?.style.backgroundImage;
         if (
             !parallaxEl ||
@@ -105,4 +87,37 @@ class WebsiteParallaxPlugin extends Plugin {
         }
     }
 }
+export class SetParallaxTypeAction extends BuilderAction {
+    static id = "setParallaxType";
+    static dependencies = ["websiteParallaxPlugin"];
+    apply(context) {
+        this.dependencies.websiteParallaxPlugin.applyParallaxType(context);
+    }
+    isApplied({ editingElement, value }) {
+        const attributeValue = parseFloat(
+            editingElement.dataset.scrollBackgroundRatio?.trim() || 0
+        );
+        if (attributeValue === 0) {
+            return value === "none";
+        }
+        if (attributeValue === 1) {
+            return value === "fixed";
+        }
+        const parallaxType = editingElement.dataset.parallaxType;
+        if (parallaxType) {
+            // Compatibility: Previously, "zoom_out" and "zoom_in" had their
+            // behavior reversed. The previous "zoom_out" correspond to the
+            // current "zoomIn" type.
+            if (parallaxType === "zoom_out") {
+                return value === "zoomIn";
+            }
+            if (parallaxType === "zoom_in") {
+                return value === "zoomOut";
+            }
+            return value === parallaxType;
+        }
+        return attributeValue > 0 ? value === "top" : value === "bottom";
+    }
+}
+
 registry.category("website-plugins").add(WebsiteParallaxPlugin.id, WebsiteParallaxPlugin);

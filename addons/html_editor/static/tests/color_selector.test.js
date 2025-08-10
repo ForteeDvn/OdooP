@@ -19,6 +19,7 @@ import { setupEditor } from "./_helpers/editor";
 import { getContent, setSelection } from "./_helpers/selection";
 import { expandToolbar } from "./_helpers/toolbar";
 import { execCommand } from "./_helpers/userCommands";
+import { expectElementCount } from "./_helpers/ui_expectations";
 
 test("can set foreground color", async () => {
     const { el } = await setupEditor("<p>[test]</p>");
@@ -32,8 +33,7 @@ test("can set foreground color", async () => {
 
     await click(".o_color_button[data-color='#6BADDE']");
     await animationFrame();
-    await waitFor(".o-we-toolbar");
-    expect(".o-we-toolbar").toHaveCount(1); // toolbar still open
+    await expectElementCount(".o-we-toolbar", 1);
     expect(".o_font_color_selector").toHaveCount(0); // selector closed
     expect(getContent(el)).toBe(`<p><font style="color: rgb(107, 173, 222);">[test]</font></p>`);
 });
@@ -50,8 +50,7 @@ test("can set background color", async () => {
 
     await click(".o_color_button[data-color='#6BADDE']");
     await animationFrame();
-    await waitFor(".o-we-toolbar");
-    expect(".o-we-toolbar").toHaveCount(1); // toolbar still open
+    await expectElementCount(".o-we-toolbar", 1);
     expect(".o_font_color_selector").toHaveCount(0); // selector closed
     expect(getContent(el)).toBe(
         `<p><font style="background-color: rgba(107, 173, 222, 0.6);">[test]</font></p>`
@@ -68,8 +67,7 @@ test("should add opacity to custom background colors but not to theme colors", a
     expect(".o_font_color_selector").toHaveCount(1);
 
     await contains(".o_color_button[data-color='#FF0000']").click(); // Select a custom color.
-    await waitFor(".o-we-toolbar");
-    expect(".o-we-toolbar").toHaveCount(1);
+    await expectElementCount(".o-we-toolbar", 1);
     expect(".o_font_color_selector").toHaveCount(0);
     // Verify custom color applies RGBA with 0.6 opacity.
     expect(getContent(el)).toBe(
@@ -430,14 +428,6 @@ test("selected text color is not shown in the toolbar after removeFormat", async
     expect("i.fa-font").toHaveStyle({ borderBottomColor: defaultTextColor });
 });
 
-test("collapsed selection color is shown in the permanent toolbar", async () => {
-    await setupEditor(`<font style="color: rgb(255, 0, 0);">t[]est</font>`, {
-        props: { toolbar: true },
-    });
-    await expandToolbar();
-    expect("i.fa-font").toHaveStyle({ borderBottomColor: "rgb(255, 0, 0)" });
-});
-
 test("selected color is shown and updates when selection change", async () => {
     const { el } = await setupEditor(
         `<p><font style="color: rgb(255, 156, 0);">test1</font> <font style="color: rgb(150, 255, 0);">[test2]</font></p>`
@@ -670,6 +660,175 @@ test("custom tab color navigation using keys", async () => {
 });
 
 describe.tags("desktop");
+describe("keyboard navigation", () => {
+    test("update saturation and brightness picker with keys", async () => {
+        await setupEditor(
+            `<p>
+                <font style="color: rgb(255, 0, 0);">[test]</font>
+            </p>`
+        );
+        await expandToolbar();
+        await click(".o-we-toolbar .o-select-color-foreground");
+        await animationFrame();
+        await press("Tab");
+        expect(getActiveElement()).toBe(
+            queryFirst('.o_font_color_selector button:contains("Custom")')
+        );
+        await press("Enter");
+        await animationFrame();
+        await press("Tab", { shiftKey: true });
+        await press("Tab", { shiftKey: true });
+        await press("Tab", { shiftKey: true });
+        await press("Tab", { shiftKey: true });
+        await press("Tab", { shiftKey: true });
+        expect(getActiveElement()).toBe(queryFirst(".o_font_color_selector .o_picker_pointer"));
+        expect(".o_hex_input").toHaveValue("#FF0000");
+        await press("ArrowUp");
+        expect(".o_hex_input").toHaveValue("#FF3333");
+        await press("ArrowLeft");
+        expect(".o_hex_input").toHaveValue("#F53D3D");
+        await press("ArrowDown");
+        expect(".o_hex_input").toHaveValue("#F20D0D");
+        await press("ArrowRight");
+        expect(".o_hex_input").toHaveValue("#FF0000");
+    });
+
+    test("update hue slider with keys", async () => {
+        await setupEditor(
+            `<p>
+                <font style="color: rgb(0, 255, 0);">[test]</font>
+            </p>`
+        );
+        await expandToolbar();
+        await click(".o-we-toolbar .o-select-color-foreground");
+        await animationFrame();
+        await press("Tab");
+        expect(getActiveElement()).toBe(
+            queryFirst('.o_font_color_selector button:contains("Custom")')
+        );
+        await press("Enter");
+        await animationFrame();
+        await press("Tab", { shiftKey: true });
+        await press("Tab", { shiftKey: true });
+        await press("Tab", { shiftKey: true });
+        await press("Tab", { shiftKey: true });
+        expect(getActiveElement()).toBe(queryFirst(".o_font_color_selector .o_slider_pointer"));
+        expect(".o_hex_input").toHaveValue("#00FF00");
+        await press("ArrowUp");
+        expect(".o_hex_input").toHaveValue("#00FF2A");
+        await press("ArrowDown");
+        expect(".o_hex_input").toHaveValue("#00FF00");
+        await press("ArrowRight");
+        expect(".o_hex_input").toHaveValue("#00FF2A");
+        await press("ArrowLeft");
+        expect(".o_hex_input").toHaveValue("#00FF00");
+        await press("PageUp");
+        expect(".o_hex_input").toHaveValue("#00FF80");
+        await press("PageDown");
+        expect(".o_hex_input").toHaveValue("#00FF00");
+        await press("Home");
+        expect(".o_hex_input").toHaveValue("#FF0000");
+        await press("ArrowUp");
+        expect(".o_hex_input").not.toHaveValue("#FF0000");
+        await press("End");
+        expect(".o_hex_input").toHaveValue("#FF0000");
+    });
+
+    test("update opacity slider with keys", async () => {
+        await setupEditor(
+            `<p>
+                <font style="color: rgb(255, 0, 0);">[test]</font>
+            </p>`
+        );
+        await expandToolbar();
+        await click(".o-we-toolbar .o-select-color-foreground");
+        await animationFrame();
+        await press("Tab");
+        expect(getActiveElement()).toBe(
+            queryFirst('.o_font_color_selector button:contains("Custom")')
+        );
+        await press("Enter");
+        await animationFrame();
+        await press("Tab", { shiftKey: true });
+        await press("Tab", { shiftKey: true });
+        await press("Tab", { shiftKey: true });
+        expect(getActiveElement()).toBe(queryFirst(".o_font_color_selector .o_opacity_pointer"));
+        expect(".o_hex_input").toHaveValue("#FF0000");
+        await press("ArrowDown");
+        expect(".o_hex_input").toHaveValue("#FF0000E6");
+        await press("ArrowLeft");
+        expect(".o_hex_input").toHaveValue("#FF0000CC");
+        await press("Home");
+        expect(".o_hex_input").toHaveValue("#FF000000");
+        await press("ArrowUp");
+        expect(".o_hex_input").toHaveValue("#FF00001A");
+        await press("ArrowRight");
+        expect(".o_hex_input").toHaveValue("#FF000033");
+        await press("End");
+        expect(".o_hex_input").toHaveValue("#FF0000");
+    });
+
+    test("click on saturation and brightness picker sets implicit focus on it", async () => {
+        await setupEditor("<p>[test]</p>");
+        await expandToolbar();
+        await click(".o-we-toolbar .o-select-color-foreground");
+        await animationFrame();
+        await contains('.o_font_color_selector button:contains("Custom")').click();
+        await contains(".o_font_color_selector .o_color_pick_area").click();
+        await press("Tab");
+        expect(getActiveElement()).toBe(queryFirst(".o_font_color_selector .o_slider_pointer"));
+        await contains(".o_font_color_selector .o_color_pick_area").click({
+            position: { top: 0, left: 0 }, // other positions don't guarantee a fixed color
+            relative: true,
+        });
+        expect(".o_hex_input").toHaveValue("#FFFFFF");
+        await press("ArrowDown");
+        expect(".o_hex_input").toHaveValue("#E6E6E6");
+    });
+
+    test("click on hue slider sets implicit focus on it", async () => {
+        await setupEditor(
+            `<p>
+                <font style="color: rgb(0, 255, 0);">[test]</font>
+            </p>`
+        );
+        await expandToolbar();
+        await click(".o-we-toolbar .o-select-color-foreground");
+        await animationFrame();
+        await contains('.o_font_color_selector button:contains("Custom")').click();
+        await contains(".o_font_color_selector .o_color_slider").click();
+        await press("Tab");
+        expect(getActiveElement()).toBe(queryFirst(".o_font_color_selector .o_opacity_pointer"));
+        await contains(".o_font_color_selector .o_color_slider").click();
+        expect(".o_hex_input").not.toHaveValue("#00FF00");
+        await press("Home");
+        expect(".o_hex_input").toHaveValue("#FF0000");
+    });
+
+    test("click on opacity slider sets implicit focus on it", async () => {
+        await setupEditor(
+            `<p>
+                <font style="color: rgb(255, 0, 0);">[test]</font>
+            </p>`
+        );
+        await expandToolbar();
+        await click(".o-we-toolbar .o-select-color-foreground");
+        await animationFrame();
+        await contains('.o_font_color_selector button:contains("Custom")').click();
+        const opacityPointer = queryOne(".o_opacity_pointer");
+        expect(opacityPointer.ariaValueNow).toBe("100.00");
+        await contains(".o_font_color_selector .o_opacity_slider").click();
+        await press("Tab");
+        expect(getActiveElement()).toBe(queryFirst(".o_font_color_selector .o_hex_input"));
+        await contains(".o_font_color_selector .o_opacity_slider").click();
+        expect(opacityPointer.ariaValueNow).not.toBe("100.00");
+        const opacityValue = opacityPointer.ariaValueNow;
+        await press("ArrowDown");
+        expect(opacityPointer.ariaValueNow).not.toBe(opacityValue);
+    });
+});
+
+describe.tags("desktop");
 describe("color preview", () => {
     test("preview color should work and be reverted", async () => {
         await setupEditor("<p>[test]</p>");
@@ -815,7 +974,7 @@ describe("color preview", () => {
                 </tbody>
             </table>
         `);
-        expect(".o-we-toolbar").toHaveCount(1); // toolbar still open
+        await expectElementCount(".o-we-toolbar", 1);
     });
 
     test("should preview color in table on hover in custom tab", async () => {
@@ -883,6 +1042,30 @@ describe("color preview", () => {
                 </tbody>
             </table>
         `);
-        expect(".o-we-toolbar").toHaveCount(1); // toolbar still open
+        await expectElementCount(".o-we-toolbar", 1);
+    });
+
+    test("should preview selected text color when tabbing", async () => {
+        await setupEditor(
+            `<p>
+                This is a <font style="color: rgb(255, 0, 0);">[test]</font>.
+            </p>`
+        );
+
+        await expandToolbar();
+        await animationFrame();
+        expect("i.fa-font").toHaveStyle({ borderBottomColor: "rgb(255, 0, 0)" });
+        await click(".o-select-color-foreground");
+        await animationFrame();
+        await press("Tab"); // Tab to Custom
+        await animationFrame();
+        await press("Tab"); // Tab to Gradient
+        await animationFrame();
+        await press("Tab"); // Tab to Trash
+        await animationFrame();
+        expect(queryAll("font")).toHaveLength(0); // The color was deleted
+        await press("Tab"); // Tab to 1st color
+        await animationFrame();
+        expect("font").toHaveStyle({ color: "rgb(113, 75, 103)" });
     });
 });

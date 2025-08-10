@@ -1,12 +1,10 @@
-import qrcode
-import qrcode.image.svg
 import zipfile
 from io import BytesIO
 
 from odoo import models, fields, api, _
 from odoo.exceptions import ValidationError
+from odoo.fields import Domain
 from odoo.tools.misc import split_every
-from odoo.osv.expression import AND
 from werkzeug.urls import url_unquote
 
 
@@ -81,20 +79,6 @@ class ResConfigSettings(models.TransientModel):
             "domain": ['|', ['pos_config_ids', 'in', self.pos_config_id.id], ["pos_config_ids", "=", False]],
         }
 
-    def _generate_single_qr_code(self, url):
-        qr = qrcode.QRCode(
-            version=1,
-            error_correction=qrcode.constants.ERROR_CORRECT_L,
-            box_size=10,
-            border=4,
-        )
-        qr.add_data(url)
-        qr.make(fit=True)
-        return {
-            'png': qr.make_image(fill_color="black", back_color="transparent"),
-            'svg': qr.make_image(fill_color="black", back_color="transparent", image_factory=qrcode.image.svg.SvgImage)
-        }
-
     def _generate_excel(self, rows, headers):
         import xlsxwriter  # noqa: PLC0415
         with BytesIO() as buffer:
@@ -126,7 +110,7 @@ class ResConfigSettings(models.TransientModel):
                 floor_name = table.floor_id.name
                 url = url_unquote(self.pos_config_id._get_self_order_url(table.id))
                 qr_images.append({
-                    'images': self._generate_single_qr_code(url),
+                    'images': self.pos_config_id._generate_single_qr_code__(url),
                     'name': f"{floor_name} - {table_number}",
                 })
                 excel_rows.append([self.pos_config_id.name, floor_name, table_number, url])
@@ -134,7 +118,7 @@ class ResConfigSettings(models.TransientModel):
         else:
             url = url_unquote(self.pos_config_id._get_self_order_url())
             qr_images.append({
-                'images': self._generate_single_qr_code(url),
+                'images': self.pos_config_id._generate_single_qr_code__(url),
                 'name': "generic",
             })
             excel_rows.append([self.pos_config_id.name, url])
@@ -150,7 +134,7 @@ class ResConfigSettings(models.TransientModel):
                 with zip_file.open(f"{qr_image['name']} ({index + 1}).png", "w") as buf:
                     qr_image['images']['png'].save(buf, format="PNG")
                 with zip_file.open(f"{qr_image['name']} ({index + 1}).svg", "w") as buf:
-                    qr_image['images']['svg'].save(buf)
+                    buf.write(qr_image['images']['svg'].to_string())
         zip_buffer.seek(0)
 
         # Delete previous attachments
@@ -223,5 +207,5 @@ class ResConfigSettings(models.TransientModel):
         for res_config in self:
             if res_config.pos_self_ordering_mode == 'kiosk':
                 currency_id = res_config.pos_journal_id.currency_id.id if res_config.pos_journal_id.currency_id else res_config.pos_config_id.company_id.currency_id.id
-                domain = AND([self.env['product.pricelist']._check_company_domain(res_config.pos_config_id.company_id), [('currency_id', '=', currency_id)]])
+                domain = Domain.AND([self.env['product.pricelist']._check_company_domain(res_config.pos_config_id.company_id), [('currency_id', '=', currency_id)]])
                 res_config.pos_available_pricelist_ids = self.env['product.pricelist'].search(domain)

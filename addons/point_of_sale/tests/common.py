@@ -382,6 +382,7 @@ class TestPoSCommon(ValuationReconciliationTestCommon):
         })
 
         # Set basic defaults
+        cls.account_tax_return_journal = cls.company_data['default_tax_return_journal']
         cls.sales_account = cls.company_data['default_account_revenue']
         cls.invoice_journal = cls.company_data['default_journal_sale']
         cls.receivable_account = cls.company_data['default_account_receivable']
@@ -577,8 +578,7 @@ class TestPoSCommon(ValuationReconciliationTestCommon):
             'parent_id': False,
             'property_cost_method': 'fifo',
             'property_valuation': 'real_time',
-            'property_stock_account_input_categ_id': cls.company_data['default_account_stock_in'].id,
-            'property_stock_account_output_categ_id': cls.company_data['default_account_stock_out'].id,
+            'property_stock_valuation_account_id': cls.company_data['default_account_stock_valuation'].copy().id
         })
 
     @classmethod

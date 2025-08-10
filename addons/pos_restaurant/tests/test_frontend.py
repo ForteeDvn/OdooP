@@ -217,12 +217,12 @@ class TestFrontend(TestFrontendCommon):
         })
 
         self.pos_config.with_user(self.pos_user).open_ui()
-        self.start_pos_tour('pos_restaurant_sync', step_delay=300)
+        self.start_pos_tour('pos_restaurant_sync')
 
         self.assertEqual(1, self.env['pos.order'].search_count([('amount_total', '=', 4.4), ('state', '=', 'draft')]))
         self.assertEqual(1, self.env['pos.order'].search_count([('amount_total', '=', 4.4), ('state', '=', 'paid')]))
 
-        self.start_pos_tour('pos_restaurant_sync_second_login', step_delay=300)
+        self.start_pos_tour('pos_restaurant_sync_second_login')
 
         self.assertEqual(0, self.env['pos.order'].search_count([('amount_total', '=', 4.4), ('state', '=', 'draft')]))
         self.assertEqual(1, self.env['pos.order'].search_count([('amount_total', '=', 2.2), ('state', '=', 'draft')]))
@@ -238,7 +238,7 @@ class TestFrontend(TestFrontendCommon):
         # disable kitchen printer to avoid printing errors
         self.pos_config.is_order_printer = False
         self.pos_config.with_user(self.pos_admin).open_ui()
-        self.start_pos_tour('ControlButtonsTour', login="pos_admin", step_delay=100)
+        self.start_pos_tour('ControlButtonsTour', login="pos_admin")
 
     def test_04_ticket_screen(self):
         self.pos_config.is_order_printer = False
@@ -263,6 +263,8 @@ class TestFrontend(TestFrontendCommon):
     def test_06_split_bill_screen(self):
         self.pos_config.with_user(self.pos_user).open_ui()
         self.start_pos_tour('SplitBillScreenTour2')
+        orders = self.env['pos.order'].search([('pos_reference', '!=', '')], limit=2, order='id desc')
+        self.assertEqual(len(orders), 2)
 
     def test_07_split_bill_screen(self):
         # disable kitchen printer to avoid printing errors
@@ -333,6 +335,11 @@ class TestFrontend(TestFrontendCommon):
         self.pos_config.with_user(self.pos_user).open_ui()
         self.start_pos_tour('SplitBillScreenTour5Actions')
 
+    def test_pos_restaurant_course(self):
+        self.pos_config.write({'printer_ids': False})
+        self.pos_config.with_user(self.pos_user).open_ui()
+        self.start_pos_tour('test_pos_restaurant_course')
+
     def test_preparation_printer_content(self):
             self.env['pos.printer'].create({
                 'name': 'Printer',
@@ -391,6 +398,21 @@ class TestFrontend(TestFrontendCommon):
             })
             self.main_pos_config.with_user(self.pos_user).open_ui()
             self.start_tour(f"/pos/ui/{self.main_pos_config.id}", 'PreparationPrinterContent', login="pos_user")
+
+    def test_course_restaurant_preparation_tour(self):
+        self.env['pos.printer'].create({
+            'name': 'Printer',
+            'printer_type': 'epson_epos',
+            'epson_printer_ip': '0.0.0.0',
+            'product_categories_ids': [Command.set(self.env['pos.category'].search([]).ids)],
+        })
+
+        self.main_pos_config.write({
+            'is_order_printer': True,
+            'printer_ids': [Command.set(self.env['pos.printer'].search([]).ids)],
+        })
+        self.pos_config.with_user(self.pos_user).open_ui()
+        self.start_pos_tour('test_course_restaurant_preparation_tour', login="pos_user")
 
     def test_create_floor_tour(self):
         self.pos_config.with_user(self.pos_user).open_ui()
@@ -589,3 +611,29 @@ class TestFrontend(TestFrontendCommon):
         Tests that when a customer is set, it will be saved and not be reset even if this is the only thing that changed in the order
         """
         self.start_tour(f"/pos/ui?config_id={self.main_pos_config.id}", 'test_customer_alone_saved', login="pos_user")
+
+    def test_open_default_register_screen_config(self):
+        """
+        Tests that the default register screen is opened when the config is set to do so
+        """
+        self.pos_config.write({'default_screen': 'register'})
+        self.pos_config.with_user(self.pos_user).open_ui()
+        self.start_pos_tour('test_open_default_register_screen_config')
+
+    def test_transfering_orders(self):
+        """
+        We can now transfer order from one table to another and from floating order to another etc.
+        """
+        self.start_pos_tour('test_transfering_orders', login="pos_user")
+
+    def test_direct_sales(self):
+        """
+        Direct sales should not be synced without table_id or floating_order_name, if an order is
+        sync without one of them, we assign pos_reference in floating_order_name.
+        """
+        self.start_pos_tour('test_direct_sales', login="pos_user")
+        orders = self.env['pos.order'].search([], limit=3, order='id desc')
+        self.assertEqual(orders[2].floating_order_name, orders[2].pos_reference)
+        self.assertEqual(orders[1].floating_order_name, "Test")
+        self.assertEqual(orders[0].floating_order_name, False)
+        self.assertIsNotNone(orders[0].table_id)

@@ -13,7 +13,7 @@ test("Message model properties", async () => {
     await start();
     const store = getService("mail.store");
     store.Store.insert({
-        self_partner: { id: serverState.partnerId, type: "partner" },
+        self_partner: { id: serverState.partnerId },
     });
     store.Thread.insert({
         id: serverState.partnerId,
@@ -28,7 +28,7 @@ test("Message model properties", async () => {
     const message = store["mail.message"].insert({
         attachment_ids: 750,
         author_id: { id: 5, name: "Demo" },
-        body: markup("<p>Test</p>"),
+        body: markup`<p>Test</p>`,
         date: deserializeDateTime("2019-05-05 10:00:00"),
         id: 4000,
         starred: true,
@@ -42,6 +42,6 @@ test("Message model properties", async () => {
     expect(message.attachment_ids[0].name).toBe("test.txt");
     expect(message.thread.id).toBe(serverState.partnerId);
     expect(message.thread.name).toBe("general");
-    expect(message.author.id).toBe(5);
-    expect(message.author.name).toBe("Demo");
+    expect(message.author_id.id).toBe(5);
+    expect(message.author_id.name).toBe("Demo");
 });

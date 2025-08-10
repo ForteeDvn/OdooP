@@ -123,7 +123,6 @@ class TestCreatePicking(ProductVariantsCommon):
         })
 
         customer_move = self.env['stock.move'].create({
-            'name': 'move out',
             'location_id': stock_location.id,
             'location_dest_id': customer_location.id,
             'product_id': product.id,
@@ -187,6 +186,8 @@ class TestCreatePicking(ProductVariantsCommon):
         uom_dozen = self.env.ref('uom.product_uom_dozen')
 
         self.assertEqual(self.product_id_1.uom_id.id, uom_unit.id)
+
+        self.env.user.group_ids += self.env.ref('uom.group_uom')
 
         # buy a dozen
         po_form = Form(self.env['purchase.order'])
@@ -341,7 +342,6 @@ class TestCreatePicking(ProductVariantsCommon):
         })
 
         customer_move = self.env['stock.move'].create({
-            'name': 'move out',
             'location_id': stock_location.id,
             'location_dest_id': customer_location.id,
             'product_id': product.id,
@@ -364,7 +364,6 @@ class TestCreatePicking(ProductVariantsCommon):
         purchase_order.button_confirm()
 
         customer_move_2 = self.env['stock.move'].create({
-            'name': 'move out',
             'location_id': stock_location.id,
             'location_dest_id': customer_location.id,
             'product_id': product.id,
@@ -490,7 +489,6 @@ class TestCreatePicking(ProductVariantsCommon):
         })
 
         customer_move = self.env['stock.move'].create({
-            'name': 'move out',
             'location_id': stock_location.id,
             'location_dest_id': customer_location.id,
             'product_id': product.id,
@@ -800,7 +798,6 @@ class TestCreatePicking(ProductVariantsCommon):
             'location_dest_id': self.env.ref('stock.stock_location_stock').id,
             'picking_type_id': self.env.ref('stock.picking_type_out').id,
             'move_ids': [(0, 0, {
-                'name': 'outgoing_shipment_avg_move',
                 'product_id': self.product_id_2.id,
                 'product_uom_qty': 10,
                 'product_uom': self.product_id_2.uom_id.id,
@@ -851,3 +848,47 @@ class TestCreatePicking(ProductVariantsCommon):
         # Exchange: receipt for 1 item
         self.assertEqual(po.picking_ids[2].picking_type_id, picking_type_in)
         self.assertEqual(po.picking_ids[2].move_ids.quantity, 1)
+
+    def test_move_description(self):
+        """
+        Test that the pol description is correctly propagated to the move description
+        """
+        product_matrix_installed = 'purchase_product_matrix' in self.env['ir.module.module']._installed()
+        # product with all description items: vendor product name, vendor product code, receipt description, purchase description, attribute variant value, attribute no variant value
+        attribute_vals = [{
+            'attribute_id': self.color_attribute.id,
+            'value_ids': [Command.set(self.color_attribute.value_ids.ids)],
+        }]
+        if product_matrix_installed:
+            attribute_vals.append({
+                'attribute_id': self.no_variant_attribute.id,
+                'value_ids': [Command.set(self.no_variant_attribute.value_ids.ids)],
+            })
+        product_with_description = self.env['product.template'].create({
+            'name': 'Product with description',
+            'description_pickingin': 'Receive with care',
+            'description_purchase': 'Purchase description',
+            'seller_ids': [Command.create({
+                'partner_id': self.partner_id.id,
+                'product_name': 'ABC',
+                'product_code': '123',
+                'min_qty': 1,
+                'price': 1,
+            })],
+            'attribute_line_ids': [
+                Command.create(val) for val in attribute_vals
+            ]
+        })
+        po = self.env['purchase.order'].create({
+            'partner_id': self.partner_id.id,
+            'order_line': [Command.create({
+                    'product_id': product_with_description.product_variant_ids.filtered(lambda p: p.product_template_attribute_value_ids.name == 'red').id,
+                    'product_no_variant_attribute_value_ids': product_matrix_installed and [Command.set(product_with_description.attribute_line_ids[1].product_template_value_ids[0].ids)],
+                    'product_qty': 1,
+                }),
+            ]
+        })
+        self.assertEqual(po.order_line.name, '[123] ABC (red)\nPurchase description' + ('\nNo variant: extra' if product_matrix_installed else ''))
+        po.order_line.name += '\nRandom purchase notes'
+        po.button_confirm()
+        self.assertEqual(po.picking_ids.move_ids.description_picking, ('No variant: extra\n' if product_matrix_installed else '') + '[123] ABC\nReceive with care')

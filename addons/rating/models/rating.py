@@ -131,12 +131,12 @@ class RatingRating(models.Model):
                 values['rated_on'] = fields.Datetime.now()
         return super().create(vals_list)
 
-    def write(self, values):
-        if values.get('res_model_id') and values.get('res_id'):
-            values.update(self._find_parent_data(values))
-        if 'rating' in values or 'feedback' in values:
-            values['rated_on'] = fields.Datetime.now()
-        return super().write(values)
+    def write(self, vals):
+        if vals.get('res_model_id') and vals.get('res_id'):
+            vals.update(self._find_parent_data(vals))
+        if 'rating' in vals or 'feedback' in vals:
+            vals['rated_on'] = fields.Datetime.now()
+        return super().write(vals)
 
     def unlink(self):
         # OPW-2181568: Delete the chatter message too
@@ -208,5 +208,5 @@ class RatingRating(models.Model):
             data_by_model[rating.res_model]['record_ids'].append(rating.res_id)
         return data_by_model
 
-    def _to_store_defaults(self):
+    def _to_store_defaults(self, target):
         return ["rating", "rating_image_url", "rating_text"]

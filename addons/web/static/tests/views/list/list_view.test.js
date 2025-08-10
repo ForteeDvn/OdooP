@@ -39,6 +39,7 @@ import {
     defineModels,
     defineParams,
     editFavoriteName,
+    editSelectMenu,
     fields,
     getFacetTexts,
     getMenuItemTexts,
@@ -47,6 +48,7 @@ import {
     getPagerValue,
     getService,
     installLanguages,
+    makeKwArgs,
     makeServerError,
     MockServer,
     mockService,
@@ -73,6 +75,7 @@ import {
     webModels,
 } from "@web/../tests/web_test_helpers";
 
+import { localization } from "@web/core/l10n/localization";
 import { buildSelector } from "@web/../tests/_framework/view_test_helpers";
 import { currencies } from "@web/core/currency";
 import { Domain } from "@web/core/domain";
@@ -264,8 +267,8 @@ test(`simple readonly list`, async () => {
         { message: "integer cells should be right aligned" }
     );
     expect(`.o_list_button_add`).toBeVisible();
-    expect(`.o_list_button_save`).not.toBeVisible();
-    expect(`.o_list_button_discard`).not.toBeVisible();
+    expect(`.o_list_button_save`).not.toHaveCount();
+    expect(`.o_list_button_discard`).not.toHaveCount();
 });
 
 test.tags("desktop");
@@ -1029,10 +1032,10 @@ test(`list view: action button in controlPanel basic rendering on mobile`, async
     });
     expect(`.o_control_panel_actions > *`).toHaveCount(0);
     await contains(".o_control_panel_breadcrumbs .o_cp_action_menus .fa-cog").click();
-    expect(queryAllTexts(`.o_popover .o-dropdown-item`)).toEqual(["Export All"]);
+    expect(queryAllTexts(`.o-dropdown--menu .o-dropdown-item`)).toEqual(["Export All"]);
     await clickRecordSelector();
     await contains(".o_control_panel_breadcrumbs .o_cp_action_menus .fa-cog").click();
-    expect(queryAllTexts(`.o_popover .o-dropdown-item`)).toEqual([
+    expect(queryAllTexts(`.o-dropdown--menu .o-dropdown-item`)).toEqual([
         "plaf",
         "Export",
         "Duplicate",
@@ -1040,7 +1043,7 @@ test(`list view: action button in controlPanel basic rendering on mobile`, async
     ]);
     await clickRecordSelector();
     await contains(".o_control_panel_breadcrumbs .o_cp_action_menus .fa-cog").click();
-    expect(queryAllTexts(`.o_popover .o-dropdown-item`)).toEqual(["Export All"]);
+    expect(queryAllTexts(`.o-dropdown--menu .o-dropdown-item`)).toEqual(["Export All"]);
 });
 
 test.tags("desktop");
@@ -1114,14 +1117,14 @@ test(`list view: action button in controlPanel with display='always' on mobile`,
         queryAllTexts(`div.o_control_panel_breadcrumbs button, div.o_control_panel_actions button`)
     ).toEqual([
         "New",
-        "Toggle Dropdown", // mobile dropdown
         "display",
+        "", // mobile dropdown
         "", // default selection
     ]);
 
     await clickRecordSelector();
     await contains(".o_control_panel_breadcrumbs .o_cp_action_menus .fa-cog").click();
-    expect(queryAllTexts(`.o_popover .o-dropdown-item`)).toEqual([
+    expect(queryAllTexts(`.o-dropdown--menu .o-dropdown-item`)).toEqual([
         "",
         "default-selection",
         "Export",
@@ -1134,8 +1137,8 @@ test(`list view: action button in controlPanel with display='always' on mobile`,
         queryAllTexts(`div.o_control_panel_breadcrumbs button, div.o_control_panel_actions button`)
     ).toEqual([
         "New",
-        "Toggle Dropdown", // mobile dropdown
         "display",
+        "", // mobile dropdown
         "",
     ]);
 });
@@ -1611,7 +1614,7 @@ test(`save a record with an invisible required field`, async () => {
 });
 
 test.tags("desktop");
-test("multi_edit: edit a required field with invalid value and click 'Ok' of alert dialog", async () => {
+test("multi_edit: edit a required field with invalid value", async () => {
     Foo._fields.foo.required = true;
 
     stepAllNetworkCalls();
@@ -1640,49 +1643,11 @@ test("multi_edit: edit a required field with invalid value and click 'Ok' of ale
     await contains(`.o_data_row:eq(0) .o_data_cell[name='foo']`).click();
     await contains(`.o_field_widget[name=foo] input`).clear();
 
-    await contains(`.modal .btn:contains(Ok)`).click();
-
-    expect(".modal").not.toHaveCount();
+    expect(`.o_notification`).toHaveCount(1);
+    expect(`.o_notification`).toHaveText("Invalid fields:\nFoo");
     expect(`.o_data_row:eq(0) .o_data_cell[name='foo']`).toHaveText("yop");
     expect(`.o_data_row:eq(0)`).toHaveClass("o_data_row_selected");
-    expect.verifySteps([]);
-});
-
-test.tags("desktop");
-test(`multi_edit: edit a required field with invalid value and dismiss alert dialog`, async () => {
-    Foo._fields.foo = fields.Char({ required: true });
-
-    stepAllNetworkCalls();
-
-    await mountView({
-        resModel: "foo",
-        type: "list",
-        arch: `
-            <list multi_edit="1">
-                <field name="foo"/>
-                <field name="int_field"/>
-            </list>
-        `,
-    });
-    expect(`.o_data_row`).toHaveCount(4);
-    expect.verifySteps([
-        "/web/webclient/translations",
-        "/web/webclient/load_menus",
-        "get_views",
-        "web_search_read",
-        "has_group",
-    ]);
-
-    await contains(`.o_data_row:first .o_list_record_selector input`).click();
-    await contains(`.o_data_row:first .o_data_cell[name='foo']`).click();
-    await contains(`.o_field_widget[name=foo] input`).clear();
-
-    expect(".modal").toHaveCount(1);
-
-    await contains(`.modal .btn-close`).click();
-
-    expect(`.o_data_row:first .o_data_cell[name='foo']`).toHaveText("yop");
-    expect(`.o_data_row:first`).toHaveClass("o_data_row_selected");
+    expect(`.o_data_row:eq(0)`).not.toHaveClass("o_selected_row");
     expect.verifySteps([]);
 });
 
@@ -1887,7 +1852,11 @@ test(`discard a new record in editable="top" list with less than 4 records`, asy
     expect(`.o_data_row`).toHaveCount(4);
     expect(`tbody tr:eq(0)`).toHaveClass("o_selected_row");
 
-    await contains(`.o_list_button_discard:not(.dropdown-item)`).click();
+    if (getMockEnv().isSmall) {
+        await contains(".o_control_panel_main_buttons button > .oi-ellipsis-v").click();
+    }
+
+    await contains(`.o_list_button_discard`).click();
     expect(`.o_data_row`).toHaveCount(3);
     expect(`tbody tr`).toHaveCount(4);
     expect(`tbody tr:eq(0)`).toHaveClass("o_data_row");
@@ -2340,6 +2309,9 @@ test(`grouped list rendering with groupby m2o and m2m field`, async () => {
         `,
         groupBy: ["m2o", "m2m"],
     });
+    expect(`.o_list_footer td > button`).toHaveCount(0, {
+        message: "no quick create since no default groupby",
+    });
     expect(queryAllTexts(`tbody > tr`)).toEqual(["Value 1 (3)", "Value 2 (1)"]);
 
     await contains(`th.o_group_name`).click();
@@ -2362,6 +2334,121 @@ test(`grouped list rendering with groupby m2o and m2m field`, async () => {
         "Value 2 (1)",
         "Value 3 (1)",
     ]);
+});
+
+test(`grouped list rendering with default_group_by m2o field: add group`, async () => {
+    onRpc("name_create", ({ args }) => {
+        expect(args[0]).toBe("New group");
+        expect.step("name_create");
+    });
+    await mountView({
+        resModel: "foo",
+        type: "list",
+        arch: `<list default_group_by="m2o"><field name="foo"/></list>`,
+    });
+    expect(`.o_group_header:eq(0) th`).toHaveCount(1);
+    expect(queryAllTexts(".o_group_name")).toEqual(["Value 1 (3)", "Value 2 (1)"]);
+    expect(`.o_list_footer td > button`).toHaveText("Add a M2o");
+    await contains(`.o_list_footer td > button`).click();
+    expect(`.o_list_footer td > button`).toHaveCount(0);
+    expect(`.o_list_footer td input`).toHaveCount(1);
+    await contains(`.o_list_footer td input`).edit("New group", { confirm: false });
+    await contains(`.o_list_footer .o_list_group_confirm`).click();
+    expect.verifySteps(["name_create"]);
+    expect(queryAllTexts(".o_group_name")).toEqual(["Value 1 (3)", "Value 2 (1)", "New group (0)"]);
+});
+
+test(`grouped list rendering with groupby m2o field: group_create = false`, async () => {
+    await mountView({
+        resModel: "foo",
+        type: "list",
+        arch: `<list group_create="false"><field name="foo"/></list>`,
+        groupBy: ["m2o"],
+    });
+    expect(`.o_list_footer td > button`).toHaveCount(0);
+});
+
+test(`grouped list rendering with groupby m2o field: edit group`, async () => {
+    Bar._views = {
+        form: `<form><field name="name"/></form>`,
+    };
+    Foo._views = {
+        "list,1": `<list default_group_by="m2o"><field name="foo"/></list>`,
+        "search,1": `<search/>`,
+    };
+    onRpc("bar", "web_save", ({ args }) => {
+        expect(args).toEqual([[1], { name: "Value edit" }]);
+        expect.step("web_save");
+    });
+    defineActions([
+        {
+            id: 1,
+            name: "Action 1",
+            res_model: "foo",
+            views: [[1, "list"]],
+            search_view_id: [1, "search"],
+        },
+    ]);
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+
+    expect(queryAllTexts(`.o_group_name`)).toEqual(["Value 1 (3)", "Value 2 (1)"]);
+    expect(`.o_group_header:first .o_group_config`).toHaveCount(1);
+    await contains(`.o_group_header:first .o_group_config button`, { visible: false }).click();
+    expect(`.o-dropdown--group-config-menu`).toHaveCount(1);
+    await contains(`.o-dropdown--group-config-menu .o_group_edit`).click();
+    expect(`.o_dialog`).toHaveCount(1);
+    expect(`.o_dialog .o_form_renderer .o_field_char[name="name"]`).toHaveCount(1);
+    await contains(`.o_dialog .o_form_renderer .o_field_char[name="name"] input`).edit(
+        "Value edit"
+    );
+    await contains(`.o_dialog .o_form_button_save`).click();
+    expect(`.o_dialog`).toHaveCount(0);
+    expect.verifySteps(["web_save"]);
+    expect(queryAllTexts(`.o_group_name`)).toEqual(["Value edit (3)", "Value 2 (1)"]);
+    await contains(`.o_group_header:first .o_group_config button`, { visible: false }).click();
+    if (getMockEnv().isSmall) {
+        await contains(".o_bottom_sheet_backdrop").click();
+    } else {
+        await contains(getFixture()).click();
+    }
+    expect(`.o-dropdown--group-config-menu`).toHaveCount(0, {
+        message: "Close on click away should occur properly",
+    });
+});
+
+test(`grouped list rendering with groupby m2o field: delete group`, async () => {
+    onRpc("bar", "unlink", ({ args }) => {
+        expect.step("unlink");
+        expect(args[0][0]).toBe(1);
+    });
+    await mountView({
+        resModel: "foo",
+        type: "list",
+        arch: `<list><field name="foo"/></list>`,
+        groupBy: ["m2o"],
+    });
+
+    expect(queryAllTexts(`.o_group_name`)).toEqual(["Value 1 (3)", "Value 2 (1)"]);
+    expect(`.o_group_header:first .o_group_config`).toHaveCount(1);
+    await contains(`.o_group_header:first .o_group_config button`, { visible: false }).click();
+    expect(`.o-dropdown--group-config-menu`).toHaveCount(1);
+    await contains(`.o-dropdown--group-config-menu .o_group_delete`).click();
+    expect(`.o_dialog`).toHaveCount(1);
+    expect(`.o_dialog .modal-body`).toHaveText("Are you sure you want to delete this column?");
+    await contains(`.o_dialog footer button:contains(Delete)`).click();
+    expect.verifySteps(["unlink"]);
+    expect(queryAllTexts(`.o_group_name`)).toEqual(["Value 2 (1)", "None (3)"]);
+});
+
+test(`grouped list rendering with groupby non m2o field`, async () => {
+    await mountView({
+        resModel: "foo",
+        type: "list",
+        arch: `<list group_create="false"><field name="foo"/></list>`,
+        groupBy: ["bar"],
+    });
+    expect(`.o_list_footer td > button`).toHaveCount(0);
 });
 
 test.tags("desktop");
@@ -2435,7 +2522,6 @@ test(`enabling archive in list when groupby m2m field`, async () => {
     await contains(`.o_group_name:eq(1)`).click(); // open group "Value 2"
     // Check for the initial number of records
     expect(`.o_data_row`).toHaveCount(5, { message: "Checking initial number of records" });
-
     await clickRecordSelector(); // select first task
     await contains(`div.o_control_panel .o_cp_action_menus .dropdown-toggle`).click(); // click on actions
     // check that all the options are available
@@ -2826,10 +2912,10 @@ test(`editing a record should change same record in other groups when grouped by
 
 test.tags("desktop");
 test(`selecting the same record on different groups and editing it when grouping by m2m field`, async () => {
-    onRpc("write", ({ args }) => {
-        expect.step("write");
+    onRpc("web_save", ({ args }) => {
+        expect.step("web_save");
         expect(args[0]).toEqual([1], {
-            message: "the write rpc should only contain unique ids in arguments",
+            message: "the web_save rpc should only contain unique ids in arguments",
         });
     });
 
@@ -2859,7 +2945,7 @@ test(`selecting the same record on different groups and editing it when grouping
     await contains(`.modal .modal-footer .btn-primary`).click();
     expect(`.modal`).toHaveCount(0);
     expect(queryAllTexts(`.o_list_char`)).toEqual(["xyz", "blip", "blip", "xyz", "blip"]);
-    expect.verifySteps(["write"]);
+    expect.verifySteps(["web_save"]);
 });
 
 test(`change a record field in readonly should change same record in other groups when grouped by m2m field`, async () => {
@@ -3472,6 +3558,48 @@ test(`editable list view: basic char field edition`, async () => {
 });
 
 test.tags("desktop");
+test(`editable list view: edit an invalid row`, async () => {
+    Foo._records[0].foo = "";
+    await mountView({
+        resModel: "foo",
+        type: "list",
+        arch: `
+            <list editable="bottom">
+                <field name="foo" required="1"/>
+                <field name="int_field"/>
+            </list>`,
+    });
+
+    expect(queryAllTexts(`.o_data_cell`)).toEqual([
+        "",
+        "10",
+        "blip",
+        "9",
+        "gnap",
+        "17",
+        "blip",
+        "-4",
+    ]);
+
+    // switch first row on edition, then click out
+    await contains(`.o_field_cell`).click();
+    expect(`.o_data_row:eq(0)`).toHaveClass("o_selected_row");
+    expect(`.o_selected_row .o_invalid_cell`).toHaveCount(1);
+
+    await contains(`.o_control_panel`).click();
+    expect(`.o_selected_row`).toHaveCount(0);
+
+    // switch again first row on edition, edit, and click out
+    await contains(`.o_field_cell`).click();
+    expect(`.o_data_row:eq(0)`).toHaveClass("o_selected_row");
+    expect(`.o_selected_row .o_invalid_cell`).toHaveCount(1);
+
+    await contains(`.o_field_widget[name=int_field] input`).edit("14");
+    await contains(`.o_control_panel`).click();
+    expect(`.o_selected_row`).toHaveCount(1);
+});
+
+test.tags("desktop");
 test(`editable list view: save data when list sorting in edit mode`, async () => {
     onRpc("web_save", ({ args }) => {
         expect.step("web_save");
@@ -3603,15 +3731,11 @@ test(`list view not groupable`, async () => {
 
 test("group order by count", async () => {
     let readGroupCount = 0;
-    onRpc("foo", "web_read_group", async ({ kwargs, parent }) => {
+    onRpc("foo", "web_read_group", ({ kwargs, method }) => {
         if (readGroupCount < 2) {
             readGroupCount++;
         } else {
-            expect(kwargs.groupby).toHaveLength(1);
-            expect.step(`web_read_group ${kwargs.groupby[0]} order by ${kwargs.order}`);
-            // TODO: The mock server cannot handle order count
-            kwargs.order = "";
-            return parent();
+            expect.step(`${method} ${kwargs.groupby} order by ${kwargs.order}`);
         }
     });
     await mountView({
@@ -3627,32 +3751,22 @@ test("group order by count", async () => {
     await selectGroup("currency_id");
     expect("tr.o_group_header").toHaveCount(3, { message: "list should be grouped" });
     await contains(".o_searchview_facet_label").click();
-    expect.verifySteps(["web_read_group foo order by __count DESC, foo ASC"]);
+    expect.verifySteps(["web_read_group foo,currency_id order by __count DESC"]);
     await contains("tr.o_group_header:eq(0)").click();
-    expect.verifySteps(["web_read_group currency_id order by __count DESC, currency_id ASC"]);
+    expect.verifySteps(["web_read_group currency_id order by __count DESC"]);
     await contains(".o_searchview_facet_label").click();
-    expect.verifySteps([
-        "web_read_group foo order by __count ASC, foo ASC",
-        "web_read_group currency_id order by __count ASC, currency_id ASC",
-    ]);
+    expect.verifySteps(["web_read_group foo,currency_id order by __count ASC"]);
     await contains(".o_searchview_facet_label").click();
-    expect.verifySteps([
-        "web_read_group foo order by __count DESC, foo ASC",
-        "web_read_group currency_id order by __count DESC, currency_id ASC",
-    ]);
+    expect.verifySteps(["web_read_group foo,currency_id order by __count DESC"]);
 });
 
 test("order by count reset", async () => {
     let readGroupCount = 0;
-    onRpc("foo", "web_read_group", async ({ kwargs, parent }) => {
+    onRpc("foo", "web_read_group", ({ kwargs, method }) => {
         if (readGroupCount < 2) {
             readGroupCount++;
         } else {
-            expect(kwargs.groupby).toHaveLength(1);
-            expect.step(`web_read_group ${kwargs.groupby[0]} order by ${kwargs.order}`);
-            // TODO: The mock server cannot handle order count
-            kwargs.order = "";
-            return parent();
+            expect.step(`${method} ${kwargs.groupby} order by ${kwargs.order}`);
         }
     });
     await mountView({
@@ -3674,16 +3788,16 @@ test("order by count reset", async () => {
     await toggleMenuItem("My Filter");
     await contains(".o_searchview_facet_label").click();
     expect.verifySteps([
-        "web_read_group foo order by ",
-        "web_read_group foo order by __count DESC, foo ASC",
+        "web_read_group foo,currency_id order by ",
+        "web_read_group foo,currency_id order by __count DESC",
     ]);
     await toggleSearchBarMenu();
     await toggleMenuItem("My Filter");
-    expect.verifySteps(["web_read_group foo order by __count DESC, foo ASC"]);
+    expect.verifySteps(["web_read_group foo,currency_id order by __count DESC"]);
     await toggleMenuItem("My Filter");
-    expect.verifySteps(["web_read_group foo order by __count DESC, foo ASC"]);
+    expect.verifySteps(["web_read_group foo,currency_id order by __count DESC"]);
     await toggleMenuItem("Currency");
-    expect.verifySteps(["web_read_group foo order by __count DESC, foo ASC"]);
+    expect.verifySteps(["web_read_group foo order by __count DESC"]);
     await toggleMenuItem("Foo");
     await toggleMenuItem("Foo");
     expect.verifySteps(["web_read_group foo order by "]);
@@ -4402,20 +4516,20 @@ test(`aggregates are computed correctly on desktop`, async () => {
             </search>
         `,
     });
-    expect(queryAllTexts(`tfoot td`)).toEqual(["", "", "32", "1.50"]);
+    expect(queryAllTexts(`tfoot td`)).toEqual(["", "32", "1.50"]);
 
     await contains(`tbody .o_list_record_selector input:eq(0)`).click();
     await contains(`tbody .o_list_record_selector input:eq(3)`).click();
-    expect(queryAllTexts(`tfoot td`)).toEqual(["", "", "6", "0.50"]);
+    expect(queryAllTexts(`tfoot td`)).toEqual(["", "6", "0.50"]);
 
     await contains(`thead .o_list_record_selector input`).click();
-    expect(queryAllTexts(`tfoot td`)).toEqual(["", "", "32", "1.50"]);
+    expect(queryAllTexts(`tfoot td`)).toEqual(["", "32", "1.50"]);
 
     // Let's update the view to dislay NO records
     await contains(`.o_unselect_all`).click();
     await toggleSearchBarMenu();
     await toggleMenuItem("My Filter");
-    expect(queryAllTexts(`tfoot td`)).toEqual(["", "", "", ""]);
+    expect(queryAllTexts(`tfoot td`)).toEqual([""]);
 });
 
 test.tags("mobile");
@@ -4456,7 +4570,7 @@ test(`aggregates are computed correctly on mobile`, async () => {
     // Let's update the view to dislay NO records
     await toggleSearchBarMenu();
     await toggleMenuItem("My Filter");
-    expect(queryAllTexts(`tfoot td`)).toEqual(["", "", ""]);
+    expect(queryAllTexts(`tfoot td`)).toEqual([""]);
 });
 
 test(`aggregates are computed correctly in grouped lists`, async () => {
@@ -4512,7 +4626,8 @@ test(`monetary aggregates in grouped list`, async () => {
         arch: `
             <list>
                 <field name="foo"/>
-                <field name="amount" widget="monetary" sum="Sum"/>
+                <field name="amount" sum="Sum"/>
+                <field name="qux" widget="monetary" sum="Sum"/>
                 <field name="currency_id"/>
             </list>
         `,
@@ -4521,10 +4636,12 @@ test(`monetary aggregates in grouped list`, async () => {
     expect(`.o_group_header`).toHaveCount(2);
     await contains(`.o_group_header:first`).click();
     await contains(`.o_group_header:last`).click();
-    expect(`.o_group_header:first`).toHaveText("USD (3)\n $ 800.00");
-    expect(`.o_group_header:last`).toHaveText("EUR (1)\n 1,200.00 €");
-    expect(`.o_list_footer .o_list_number span`).toHaveText("—");
-    expect(`.o_list_footer .o_list_number span`).toHaveAttribute(
+    // Don't handle currencies in aggregates for non monetary fields even with the widget:
+    // it is bad practice and the server won't send the information anyway
+    expect(`.o_group_header:first`).toHaveText("USD (3)\n $ 800.00 19.00");
+    expect(`.o_group_header:last`).toHaveText("EUR (1)\n 1,200.00 € 0.40");
+    expect(`.o_list_footer .o_list_number span:first`).toHaveText("2,000.00?");
+    expect(`.o_list_footer .o_list_number span:first`).toHaveAttribute(
         "data-tooltip",
         "Different currencies cannot be aggregated"
     );
@@ -4547,16 +4664,46 @@ test(`monetary aggregates in grouped list (different currencies in same group)`,
     await contains(`.o_group_header:first`).click();
     await contains(`.o_group_header:last`).click();
     expect(`.o_group_header:first`).toHaveText("No (1)\n $ 0.00");
-    expect(`.o_group_header:last`).toHaveText("Yes (3)\n —");
+    expect(`.o_group_header:last`).toHaveText("Yes (3)\n 2,000.00?");
     expect(`.o_group_header:last .o_list_number span`).toHaveAttribute(
         "data-tooltip",
         "Different currencies cannot be aggregated"
     );
-    expect(`.o_list_footer .o_list_number span`).toHaveText("—");
+    expect(`.o_list_footer .o_list_number span`).toHaveText("2,000.00?");
     expect(`.o_list_footer .o_list_number span`).toHaveAttribute(
         "data-tooltip",
         "Different currencies cannot be aggregated"
     );
+});
+
+test(`handle false values in aggregates`, async () => {
+    Foo._fields.false_amount = fields.Monetary({ currency_field: "currency_test" });
+    Foo._fields.currency_test = fields.Many2one({ relation: "res.currency", default: 1 });
+    onRpc("web_read_group", ({ parent }) => {
+        expect.step("web_read_group");
+        const res = parent();
+        res.groups[1]["qux:sum"] = false;
+        res.groups[1]["false_amount:sum"] = false;
+        return res;
+    });
+    await mountView({
+        resModel: "foo",
+        type: "list",
+        arch: `
+            <list>
+                <field name="foo"/>
+                <field name="qux" sum="Sum"/>
+                <field name="amount"/>
+                <field name="false_amount"/>
+            </list>
+        `,
+        groupBy: ["bar"],
+    });
+    expect.verifySteps(["web_read_group"]);
+    expect(`.o_group_header:first`).toHaveText("No (1)\n 9.00 $ 0.00 $ 0.00");
+    expect(`.o_group_header:last`).toHaveText("Yes (3)\n 2,000.00?", {
+        message: "false values are just hidden except for monetary field with multiple currencies",
+    });
 });
 
 test(`aggregates in grouped lists with buttons`, async () => {
@@ -4580,8 +4727,8 @@ test(`date field aggregates in grouped lists`, async () => {
     // this test simulates a scenario where a date field has a aggregator
     // and the web_read_group thus return a value for that field for each group
 
-    onRpc("web_read_group", async ({ parent }) => {
-        const res = await parent();
+    onRpc("web_read_group", ({ parent }) => {
+        const res = parent();
         res.groups[0].date = "2021-03-15";
         res.groups[1].date = "2021-02-11";
         return res;
@@ -4602,11 +4749,11 @@ test(`date field aggregates in grouped lists`, async () => {
 });
 
 test(`hide aggregated value in grouped lists when no data provided by RPC call`, async () => {
-    onRpc("web_read_group", async ({ parent }) => {
-        const res = await parent();
-        res.groups.forEach((group) => {
+    onRpc("web_read_group", ({ parent }) => {
+        const res = parent();
+        for (const group of res.groups) {
             delete group["qux:sum"];
-        });
+        }
         return res;
     });
     await mountView({
@@ -4661,8 +4808,8 @@ test(`aggregates of monetary field with no currency field`, async () => {
     expect(`.o_data_row td:not(.o_list_record_selector):eq(0)`).toHaveText("1,200.00", {
         message: "field should still be formatted based on currency",
     });
-    expect(`tfoot`).toHaveText("—", {
-        message: "aggregates monetary should never work if no currency field is present",
+    expect(`tfoot`).toHaveText("2,000.00", {
+        message: "aggregates monetary should still be displayed without currency",
     });
 });
 
@@ -4705,7 +4852,7 @@ test(`aggregates monetary (different currencies)`, async () => {
         "$ 300.00",
         "$ 0.00",
     ]);
-    expect(`tfoot`).toHaveText("—");
+    expect(`tfoot`).toHaveText("2,000.00?");
 });
 
 test(`aggregates monetary (currency field not in view)`, async () => {
@@ -4727,7 +4874,7 @@ test(`aggregates monetary (currency field not in view)`, async () => {
         "300.00",
         "0.00",
     ]);
-    expect(`tfoot`).toHaveText("—");
+    expect(`tfoot`).toHaveText("2,000.00");
 });
 
 test(`aggregates monetary (currency field in view)`, async () => {
@@ -4831,33 +4978,19 @@ test(`currency_field is taken into account when formatting monetary values`, asy
     expect(`.o_data_row:eq(0) td[name=amount_currency]`).toHaveText("$ 1,100.00", {
         message: "field should be formatted based on company_currency_id",
     });
-    expect(`tfoot td.o_list_number`).toHaveText("—", {
-        message: "aggregates monetary should never work if different currencies are used",
+    expect(`tfoot td.o_list_number`).toHaveText("2,000.00?", {
+        message: "aggregates monetary should indicate when different currencies are used",
     });
-    expect(`tfoot td.o_list_number ~ td`).toHaveText("", {
+    expect(`tfoot td.o_list_number ~ td`).toHaveCount(0, {
         message:
             "monetary aggregation should only be attempted with an active aggregation function when using different currencies",
     });
 });
 
-test(`groups can not be sorted on a different field than the first field of the groupBy - 1`, async () => {
-    onRpc("web_read_group", ({ kwargs }) => {
-        expect.step("web_read_group");
-        expect(kwargs.order).toBe("", { message: "order should not contains foo" });
-    });
-    await mountView({
-        resModel: "foo",
-        type: "list",
-        arch: `<list default_order="foo"><field name="foo"/><field name="bar"/></list>`,
-        groupBy: ["bar"],
-    });
-    expect.verifySteps(["web_read_group"]);
-});
-
 test(`groups can be sorted on the first field of the groupBy`, async () => {
     onRpc("web_read_group", ({ kwargs }) => {
         expect.step("web_read_group");
-        expect(kwargs.order).toBe("bar DESC", { message: "should have an order" });
+        expect(kwargs.order).toEqual("bar DESC");
     });
 
     await mountView({
@@ -4873,7 +5006,7 @@ test(`groups can be sorted on the first field of the groupBy`, async () => {
 
 test(`groups can be sorted on aggregates`, async () => {
     onRpc("web_read_group", ({ kwargs }) => {
-        expect.step(kwargs.order || "default order");
+        expect.step(kwargs.order);
     });
 
     await mountView({
@@ -4903,11 +5036,7 @@ test(`groups can be sorted on aggregates`, async () => {
         message: "initial order should be 17, 10, 5",
     });
     expect(`tfoot td:eq(-1)`).toHaveText("32", { message: "total should still be 32" });
-    expect.verifySteps([
-        "default order",
-        "int_field:sum ASC, foo ASC",
-        "int_field:sum DESC, foo ASC",
-    ]);
+    expect.verifySteps(["", "int_field ASC", "int_field DESC"]);
 });
 
 test(`groups cannot be sorted on non-aggregable fields if every group is folded`, async () => {
@@ -4917,7 +5046,7 @@ test(`groups cannot be sorted on non-aggregable fields if every group is folded`
     });
 
     onRpc("web_read_group", ({ kwargs }) => {
-        expect.step(kwargs.order || "default order");
+        expect.step(kwargs.order);
     });
 
     await mountView({
@@ -4932,7 +5061,7 @@ test(`groups cannot be sorted on non-aggregable fields if every group is folded`
             </list>
         `,
     });
-    expect.verifySteps(["default order"]);
+    expect.verifySteps([""]);
 
     // we cannot sort by sort_field since it doesn't have a aggregator
     await contains(`.o_column_sortable[data-name='sort_field']`).click();
@@ -4940,7 +5069,7 @@ test(`groups cannot be sorted on non-aggregable fields if every group is folded`
 
     // we can sort by int_field since it has a aggregator
     await contains(`.o_column_sortable[data-name='int_field']`).click();
-    expect.verifySteps(["int_field:sum ASC, foo ASC"]);
+    expect.verifySteps(["int_field ASC"]);
 
     // we keep previous order
     await contains(`.o_column_sortable[data-name='sort_field']`).click();
@@ -4948,15 +5077,16 @@ test(`groups cannot be sorted on non-aggregable fields if every group is folded`
 
     // we can sort on foo since we are groupped by foo + previous order
     await contains(`.o_column_sortable[data-name='foo']`).click();
-    expect.verifySteps(["foo ASC, int_field:sum ASC"]);
+    expect.verifySteps(["foo ASC, int_field ASC"]);
 });
 
 test(`groups can be sorted on non-aggregable fields if a group isn't folded`, async () => {
     onRpc("web_read_group", ({ kwargs }) => {
-        expect.step(`web_read_group.order: ${kwargs.order || "default order"}`);
+        const order = kwargs.order || "default order";
+        expect.step(`web_read_group: ${order}`);
     });
     onRpc("web_search_read", ({ kwargs }) => {
-        expect.step(`web_search_read.order: ${kwargs.order || "default order"}`);
+        expect.step(`web_search_read: ${kwargs.order || "default order"}`);
     });
 
     await mountView({
@@ -4967,22 +5097,17 @@ test(`groups can be sorted on non-aggregable fields if a group isn't folded`, as
     });
     await contains(`.o_group_header:eq(1)`).click();
     expect(queryAllTexts(`.o_data_cell[name='foo']`)).toEqual(["yop", "blip", "gnap"]);
-    expect.verifySteps([
-        "web_read_group.order: default order",
-        "web_search_read.order: default order",
-    ]);
+    expect.verifySteps(["web_read_group: default order", "web_search_read: default order"]);
 
     await contains(`.o_column_sortable[data-name='foo']`).click();
     expect(queryAllTexts(`.o_data_cell[name='foo']`)).toEqual(["blip", "gnap", "yop"]);
-    expect.verifySteps(["web_read_group.order: default order", "web_search_read.order: foo ASC"]);
+    expect.verifySteps(["web_read_group: foo ASC"]);
 });
 
 test(`groups can be sorted on non-aggregable fields if a group isn't folded with expand='1'`, async () => {
     onRpc("web_read_group", ({ kwargs }) => {
-        expect.step(`web_read_group.order: ${kwargs.order || "default order"}`);
-    });
-    onRpc("web_search_read", ({ kwargs }) => {
-        expect.step(`web_search_read.order: ${kwargs.order || "default order"}`);
+        const order = kwargs.order || "default order";
+        expect.step(`web_read_group: ${order}`);
     });
 
     await mountView({
@@ -4992,19 +5117,11 @@ test(`groups can be sorted on non-aggregable fields if a group isn't folded with
         groupBy: ["bar"],
     });
     expect(queryAllTexts(`.o_data_cell[name='foo']`)).toEqual(["blip", "yop", "blip", "gnap"]);
-    expect.verifySteps([
-        "web_read_group.order: default order",
-        "web_search_read.order: default order",
-        "web_search_read.order: default order",
-    ]);
+    expect.verifySteps(["web_read_group: default order"]);
 
     await contains(`.o_column_sortable[data-name='foo']`).click();
     expect(queryAllTexts(`.o_data_cell[name='foo']`)).toEqual(["blip", "blip", "gnap", "yop"]);
-    expect.verifySteps([
-        "web_read_group.order: default order",
-        "web_search_read.order: foo ASC",
-        "web_search_read.order: foo ASC",
-    ]);
+    expect.verifySteps(["web_read_group: foo ASC"]);
 });
 
 test(`properly apply onchange in simple case`, async () => {
@@ -5191,7 +5308,7 @@ test(`fields are translatable in list view`, async () => {
         fr_BE: "Frenglish",
     });
 
-    onRpc("/web/dataset/call_kw/foo/get_field_translations", () => [
+    onRpc("foo", "get_field_translations", () => [
         [
             { lang: "en_US", source: "yop", value: "yop" },
             { lang: "fr_BE", source: "yop", value: "valeur français" },
@@ -5277,7 +5394,7 @@ test(`custom delete confirmation dialog`, async () => {
     class CautiousController extends listView.Controller {
         get deleteConfirmationDialogProps() {
             const props = super.deleteConfirmationDialogProps;
-            props.body = markup(`<span class="text-danger">These are the consequences</span>`);
+            props.body = markup`<span class="text-danger">These are the consequences</span>`;
             return props;
         }
     }
@@ -7018,8 +7135,8 @@ test(`empty list with sample data`, async () => {
                 <field name="int_field"/>
                 <field name="m2o"/>
                 <field name="m2m" widget="many2many_tags"/>
-                <field name="date"/>
-                <field name="datetime"/>
+                <field name="date" options="{'numeric': true}"/>
+                <field name="datetime" options="{'numeric': true}"/>
             </list>
         `,
         context: { search_default_empty: true },
@@ -7036,6 +7153,8 @@ test(`empty list with sample data`, async () => {
     expect(`.o_list_table`).toHaveCount(1);
     expect(`.o_data_row`).toHaveCount(10);
     expect(`.o_nocontent_help`).toHaveCount(1);
+    expect(".ribbon").toHaveCount(1);
+    expect(".ribbon").toHaveText("SAMPLE DATA");
 
     // Check list sample data
     expect(`.o_data_row .o_data_cell:eq(0)`).toHaveText("", {
@@ -7064,6 +7183,7 @@ test(`empty list with sample data`, async () => {
     expect(`.o_list_view .o_content`).not.toHaveClass("o_view_sample_data");
     expect(`.o_list_table`).toHaveCount(1);
     expect(`.o_nocontent_help`).toHaveCount(1);
+    expect(".ribbon").toHaveCount(0);
 
     await toggleMenuItem("False Domain");
     await toggleMenuItem("True Domain");
@@ -7071,6 +7191,7 @@ test(`empty list with sample data`, async () => {
     expect(`.o_list_table`).toHaveCount(1);
     expect(`.o_data_row`).toHaveCount(4);
     expect(`.o_nocontent_help`).toHaveCount(0);
+    expect(".ribbon").toHaveCount(0);
 });
 
 test(`refresh empty list with sample data`, async () => {
@@ -7221,6 +7342,7 @@ test(`non empty list with sample data`, async () => {
     expect(`.o_list_table`).toHaveCount(1);
     expect(`.o_data_row`).toHaveCount(4);
     expect(`.o_list_view .o_content`).not.toHaveClass("o_view_sample_data");
+    expect(".ribbon").toHaveCount(0);
 
     await toggleSearchBarMenu();
     await toggleMenuItem("true_domain");
@@ -7228,6 +7350,7 @@ test(`non empty list with sample data`, async () => {
     expect(`.o_list_table`).toHaveCount(1);
     expect(`.o_data_row`).toHaveCount(0);
     expect(`.o_list_view .o_content`).not.toHaveClass("o_view_sample_data");
+    expect(".ribbon").toHaveCount(0);
 });
 
 test(`click on header in empty list with sample data`, async () => {
@@ -7461,13 +7584,13 @@ test(`groupby node with a button`, async () => {
     await selectGroup("currency_id");
     expect.verifySteps(["web_read_group"]);
     expect(`.o_group_header`).toHaveCount(2, { message: "there should be 2 group headers" });
-    expect(`.o_group_header button`).toHaveCount(0, {
-        message: "there should be no button in the header",
+    expect(`.o_group_header:eq(0) .o_group_buttons`).toHaveCount(0, {
+        message: "there should be no group button in the header",
     });
 
     await contains(`.o_group_header:eq(0)`).click();
     expect.verifySteps(["web_search_read"]);
-    expect(`.o_group_header button`).toHaveCount(1);
+    expect(`.o_group_header:eq(0) .o_group_buttons button`).toHaveCount(1);
 
     await contains(`.o_group_header:eq(0) button`).click();
     expect.verifySteps(["button_method"]);
@@ -7496,7 +7619,7 @@ test(`groupby node with a button when many2one is None`, async () => {
 
     await contains(`.o_group_header:first-child`).click();
     expect(`.o_group_header.o_group_open`).toHaveCount(1);
-    expect(`.o_group_header button`).toHaveCount(0);
+    expect(`.o_group_header .o_group_buttons button`).toHaveCount(0);
 });
 
 test(`groupby node with a button in inner groupbys`, async () => {
@@ -7514,23 +7637,18 @@ test(`groupby node with a button in inner groupbys`, async () => {
         groupBy: ["bar", "currency_id"],
     });
     expect(`.o_group_header`).toHaveCount(2, { message: "there should be 2 group headers" });
-    expect(`.o_group_header button`).toHaveCount(0);
+    expect(`.o_group_header .o_group_buttons button`).toHaveCount(0);
 
     await contains(`.o_group_header:eq(0)`).click();
     expect(`.o_list_view .o_group_header`).toHaveCount(3);
-    expect(`.o_group_header button`).toHaveCount(0);
+    expect(`.o_group_header .o_group_buttons button`).toHaveCount(0);
 
     await contains(`.o_group_header:eq(1)`).click();
-    expect(`.o_group_header button`).toHaveCount(1);
+    expect(`.o_group_header .o_group_buttons button`).toHaveCount(1);
 });
 
 test(`groupby node with a button with modifiers`, async () => {
     stepAllNetworkCalls();
-    onRpc("res.currency", "web_read", ({ args, kwargs }) => {
-        expect.step("res.currency:web_read");
-        expect(args).toEqual([[1, 2]]);
-        expect(kwargs.specification).toEqual({ position: {} });
-    });
 
     await mountView({
         type: "list",
@@ -7552,20 +7670,18 @@ test(`groupby node with a button with modifiers`, async () => {
         "get_views",
         "web_read_group",
         "has_group",
-        "web_read",
-        "res.currency:web_read",
     ]);
-    expect(`.o_group_header button`).toHaveCount(0);
+    expect(`.o_group_header .o_group_buttons button`).toHaveCount(0);
     expect(`.o_data_row`).toHaveCount(0);
 
     await contains(`.o_group_header:eq(1)`).click();
     expect.verifySteps(["web_search_read"]);
-    expect(`.o_group_header button`).toHaveCount(0);
+    expect(`.o_group_header .o_group_buttons button`).toHaveCount(0);
     expect(`.o_data_row`).toHaveCount(1);
 
     await contains(`.o_group_header:eq(0)`).click();
     expect.verifySteps(["web_search_read"]);
-    expect(`.o_group_header button`).toHaveCount(1);
+    expect(`.o_group_header .o_group_buttons button`).toHaveCount(1);
     expect(`.o_data_row`).toHaveCount(4);
 });
 
@@ -7589,17 +7705,14 @@ test(`groupby node with a button with modifiers using a many2one`, async () => {
         `,
         groupBy: ["currency_id"],
     });
-    expect(`.o_group_header:eq(0) button`).toHaveCount(1);
-    expect(`.o_group_header:eq(1) button`).toHaveCount(0);
+    expect(`.o_group_header:eq(0) .o_group_buttons button`).toHaveCount(1);
+    expect(`.o_group_header:eq(1) .o_group_buttons button`).toHaveCount(0);
     expect.verifySteps([
         "/web/webclient/translations",
         "/web/webclient/load_menus",
         "get_views",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
-        "web_read",
     ]);
 });
 
@@ -7618,10 +7731,10 @@ test(`reload list view with groupby node`, async () => {
         `,
         groupBy: ["currency_id"],
     });
-    expect(`.o_group_header button`).toHaveCount(1);
+    expect(`.o_group_header .o_group_buttons button`).toHaveCount(1);
 
     await validateSearch();
-    expect(`.o_group_header button`).toHaveCount(1);
+    expect(`.o_group_header .o_group_buttons button`).toHaveCount(1);
 });
 
 test.tags("desktop");
@@ -7682,8 +7795,7 @@ test(`groupby node with edit button`, async () => {
         `,
         groupBy: ["currency_id"],
     });
-
-    await contains(`.o_group_header button:eq(1)`).click();
+    await contains(`.o_group_header .o_group_buttons button:eq(1)`).click();
     expect.verifySteps(["doAction"]);
 });
 
@@ -7764,8 +7876,8 @@ test(`list view, editable, without data`, async () => {
     expect(`tbody tr:eq(0)`).toHaveClass("o_selected_row", {
         message: "the date field td should be in edit mode",
     });
-    expect(`tbody tr:eq(0) td:eq(1)`).toHaveText("", {
-        message: "the date field td should not have any content",
+    expect(`tbody tr:eq(0) td:eq(1)`).toHaveText("Feb 10, 2017", {
+        message: "the date field td should have the default value",
     });
     expect(`tr.o_selected_row .o_list_record_selector input`).toHaveProperty("disabled", true, {
         message: "record selector checkbox should be disabled while the record is not yet created",
@@ -7916,8 +8028,8 @@ test(`editable list view, should refocus date field`, async () => {
 
     await contains(getPickerCell("15")).click();
     expect(`.o_datetime_picker`).toHaveCount(0);
-    expect(`.o_field_widget[name=date] input`).toHaveValue("02/15/2017");
-    expect(`.o_field_widget[name=date] input`).toBeFocused();
+    expect(`.o_field_widget[name=date] button`).toHaveValue("02/15/2017");
+    expect(`.o_field_widget[name=date] button`).toBeFocused();
 });
 
 test(`text field should keep it's selection when clicking on it`, async () => {
@@ -8145,10 +8257,10 @@ test(`simple list with date and datetime`, async () => {
         type: "list",
         arch: `<list><field name="date"/><field name="datetime"/></list>`,
     });
-    expect(`.o_data_row .o_data_cell:eq(0)`).toHaveText("01/25/2017", {
+    expect(`.o_data_row .o_data_cell:eq(0)`).toHaveText("Jan 25, 2017", {
         message: "should have formatted the date",
     });
-    expect(`.o_data_row .o_data_cell:eq(1)`).toHaveText("12/12/2016 12:55", {
+    expect(`.o_data_row .o_data_cell:eq(1)`).toHaveText("Dec 12, 2016, 12:55 PM", {
         message: "should have formatted the datetime",
     });
 });
@@ -8257,7 +8369,7 @@ test(`list view with nested groups`, async () => {
 
     // sort by int_field (ASC) and check that open groups are still open
     await contains(`.o_list_view thead [data-name='int_field']`).click();
-    expect.verifySteps(["web_read_group", "web_read_group", "web_search_read"]);
+    expect.verifySteps(["web_read_group"]);
     expect(`.o_group_header`).toHaveCount(5);
     expect(`.o_data_row`).toHaveCount(2);
     expect(queryAllTexts(`.o_data_row .o_data_cell`)).toEqual(["5", "-7", "4", "-4"]);
@@ -8582,7 +8694,9 @@ test(`modifiers of other x2many rows a re-evaluated when a subrecord is updated`
 
     // Make a change in the list to trigger the onchange
     await contains(`.o_field_widget[name=o2m] .o_data_row .o_data_cell:eq(1)`).click();
-    await contains(`.o_field_widget[name=o2m] .o_data_row [name=stage] select`).select(`"open"`);
+    await editSelectMenu(".o_field_widget[name=o2m] .o_data_row [name=stage] input", {
+        value: "Open",
+    });
     expect(queryAllTexts(`.o_field_widget[name=o2m] .o_data_row .o_data_cell:first-child`)).toEqual(
         ["", "Value 2"]
     );
@@ -9744,13 +9858,13 @@ test(`numbers in list are right-aligned`, async () => {
         `,
     });
 
-    const nbCellRight = [...queryAll(`.o_data_row:eq(0) > .o_data_cell`)].filter(
+    const nbCellRight = queryAll(`.o_data_row:eq(0) > .o_data_cell`).filter(
         (el) => window.getComputedStyle(el).textAlign === "right"
     ).length;
     expect(nbCellRight).toBe(2, { message: "there should be two right-aligned cells" });
 
     await contains(`.o_data_cell`).click();
-    const nbInputRight = [...queryAll(`.o_data_row:eq(0) > .o_data_cell input`)].filter(
+    const nbInputRight = queryAll(`.o_data_row:eq(0) > .o_data_cell input`).filter(
         (el) => window.getComputedStyle(el).textAlign === "right"
     ).length;
     expect(nbInputRight).toBe(2, { message: "there should be two right-aligned input" });
@@ -9867,7 +9981,7 @@ test(`list with handle widget`, async () => {
     onRpc("web_search_read", ({ kwargs }) => {
         expect.step(`web_search_read: order: ${kwargs.order}`);
     });
-    onRpc("web_resequence", async ({ args, kwargs }) => {
+    onRpc("web_resequence", ({ args, kwargs }) => {
         expect.step(["web_resequence", args[0], kwargs.field_name, kwargs.offset]);
     });
 
@@ -9926,7 +10040,7 @@ test(`result of consecutive resequences is correctly sorted`, async () => {
     }
     defineModels([MyFoo]);
 
-    const kwargs = {
+    const kwargs = makeKwArgs({
         context: {
             lang: "en",
             tz: "taht",
@@ -9935,9 +10049,9 @@ test(`result of consecutive resequences is correctly sorted`, async () => {
         },
         specification: { int_field: {} },
         field_name: "int_field",
-    };
+    });
 
-    onRpc("my.foo", "web_resequence", async ({ args, kwargs }) => {
+    onRpc("my.foo", "web_resequence", ({ args, kwargs }) => {
         expect.step({ args, kwargs });
     });
 
@@ -10024,7 +10138,7 @@ test("resequence with NULL values", async () => {
         return res;
     });
 
-    onRpc("web_resequence", async ({ args }) => {
+    onRpc("web_resequence", ({ args }) => {
         for (let i = 0; i < args[0].length; i++) {
             serverValues[args[0][i]] = i;
         }
@@ -10079,7 +10193,7 @@ test("resequence with only NULL values", async () => {
         return res;
     });
 
-    onRpc("web_resequence", async ({ args }) => {
+    onRpc("web_resequence", ({ args }) => {
         for (let i = 0; i < args[0].length; i++) {
             serverValues[args[0][i]] = i;
         }
@@ -10112,7 +10226,7 @@ test(`editable list with handle widget`, async () => {
     Foo._records[2].int_field = 2;
     Foo._records[3].int_field = 3;
 
-    onRpc("web_resequence", async ({ args, kwargs }) => {
+    onRpc("web_resequence", ({ args, kwargs }) => {
         expect.step(["web_resequence", args[0], kwargs.field_name, kwargs.offset]);
     });
 
@@ -10170,10 +10284,10 @@ test(`editable grouped list with handle widget`, async () => {
     Foo._records[2].int_field = 2;
     Foo._records[3].int_field = 3;
 
-    onRpc("web_resequence", async ({ args, kwargs }) => {
+    onRpc("web_resequence", ({ args, kwargs }) => {
         expect.step(["web_resequence", args[0], kwargs.field_name, kwargs.offset]);
     });
-    onRpc("web_save", async ({ args }) => {
+    onRpc("web_save", ({ args }) => {
         expect.step(["web_save", args[0]]);
     });
 
@@ -10477,8 +10591,6 @@ test(`reference field batched in grouped list`, async () => {
         "get_views",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
     ]);
     expect(`.o_group_header`).toHaveCount(2);
     expect(queryAllTexts(`.o_data_cell`)).toEqual([
@@ -10535,7 +10647,7 @@ test(`multi edit reference field batched in grouped list`, async () => {
     ];
 
     stepAllNetworkCalls();
-    onRpc("write", ({ args }) => {
+    onRpc("web_save", ({ args }) => {
         expect(args).toEqual([[1, 2, 3], { bar: true }]);
     });
 
@@ -10558,8 +10670,6 @@ test(`multi edit reference field batched in grouped list`, async () => {
         "get_views",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
     ]);
     await contains(`.o_data_row .o_list_record_selector input:eq(0)`).click();
     await contains(`.o_data_row .o_list_record_selector input:eq(1)`).click();
@@ -10569,7 +10679,7 @@ test(`multi edit reference field batched in grouped list`, async () => {
 
     await contains(`.modal .modal-footer .btn-primary`).click();
     expect(`.modal`).toHaveCount(0);
-    expect.verifySteps(["write", "web_read"]);
+    expect.verifySteps(["web_save"]);
     expect(`.o_group_header`).toHaveCount(2);
     expect(queryAllTexts(`.o_data_cell[name=reference]`)).toEqual([
         "Value 1",
@@ -10603,8 +10713,8 @@ test(`multi edit field with daterange widget`, async () => {
     }
     defineModels([Daterange]);
 
-    onRpc("write", ({ args }) => {
-        expect.step("write");
+    onRpc("web_save", ({ args }) => {
+        expect.step("web_save");
         expect(args).toEqual([[1, 2], { date_start: "2017-01-16", date_end: "2017-02-12" }]);
     });
 
@@ -10622,8 +10732,9 @@ test(`multi edit field with daterange widget`, async () => {
     await contains(`.o_data_row .o_data_cell .o_field_daterange input`).click();
 
     // change dates range
-    await contains(getPickerCell("16").at(0)).click();
-    await contains(getPickerCell("12").at(1)).click();
+    await contains(getPickerCell("16")).click();
+    await contains("button.o_next").click();
+    await contains(getPickerCell("12")).click();
 
     // Apply the changes
     await contains(`.o_list_view`).click();
@@ -10635,17 +10746,17 @@ test(`multi edit field with daterange widget`, async () => {
         "Field:",
         "Date start",
         "Update to:",
-        "01/16/2017\n02/12/2017",
+        "Jan 16, 2017\nFeb 12, 2017",
         "Field:",
         "Date end",
         "Update to:",
-        "02/12/2017",
+        "Feb 12, 2017",
     ]);
 
     // Valid the confirm dialog
     await contains(`.modal .btn-primary`).click();
     expect(`.modal`).toHaveCount(0);
-    expect.verifySteps(["write"]);
+    expect.verifySteps(["web_save"]);
 });
 
 test.tags("desktop");
@@ -10671,8 +10782,8 @@ test(`multi edit field with daterange widget (edition without using the picker)`
     }
     defineModels([Daterange]);
 
-    onRpc("write", ({ args }) => {
-        expect.step("write");
+    onRpc("web_save", ({ args }) => {
+        expect.step("web_save");
         expect(args).toEqual([[1, 2], { date_start: "2016-04-01" }]);
     });
 
@@ -10701,13 +10812,13 @@ test(`multi edit field with daterange widget (edition without using the picker)`
         "Field:",
         "Date start",
         "Update to:",
-        "04/01/2016\n01/26/2017",
+        "Apr 1, 2016\nJan 26, 2017",
     ]);
 
     // Valid the confirm dialog
     await contains(`.modal .btn-primary`).click();
     expect(`.modal`).toHaveCount(0);
-    expect.verifySteps(["write"]);
+    expect.verifySteps(["web_save"]);
 });
 
 test(`list daterange with start date and empty end date`, async () => {
@@ -10723,7 +10834,7 @@ test(`list daterange with start date and empty end date`, async () => {
         `,
     });
     expect(queryAllTexts(`.o_data_row:eq(0) .o_field_widget[name=date] span`)).toEqual([
-        "01/25/2017",
+        "Jan 25, 2017",
         "",
     ]);
 });
@@ -10743,8 +10854,7 @@ test(`list daterange with empty start date and end date`, async () => {
         `,
     });
     expect(queryAllTexts(`.o_data_row:eq(0) .o_field_widget[name=date] span`)).toEqual([
-        "",
-        "01/25/2017",
+        "Jan 25, 2017",
     ]);
 });
 
@@ -10781,15 +10891,13 @@ test.tags("desktop");
 test(`editable list view: contexts with multiple edit`, async () => {
     serverState.userContext = { someKey: "some value" };
 
-    onRpc(({ method, kwargs }) => {
-        if (method === "web_read" || method === "write") {
-            expect.step(method);
-            const context = kwargs.context;
-            expect(context.active_field).toBe(2, { message: "context should be correct" });
-            expect(context.someKey).toBe("some value", {
-                message: "context should be correct",
-            });
-        }
+    onRpc("web_save", ({ args, kwargs }) => {
+        expect.step("web_save");
+        const context = kwargs.context;
+        expect(context.active_field).toBe(2, { message: "context should be correct" });
+        expect(context.someKey).toBe("some value", {
+            message: "context should be correct",
+        });
     });
 
     await mountView({
@@ -10805,7 +10913,7 @@ test(`editable list view: contexts with multiple edit`, async () => {
     // Edits first record then confirms changes.
     await contains(`.o_data_row [name=foo] input`).edit("legion");
     await contains(`.modal-dialog button.btn-primary`).click();
-    expect.verifySteps(["write", "web_read"]);
+    expect.verifySteps(["web_save"]);
 });
 
 test.tags("desktop");
@@ -10888,15 +10996,12 @@ test(`editable list view: non dirty record with required fields`, async () => {
 test.tags("desktop");
 test(`editable list view: multi edition`, async () => {
     stepAllNetworkCalls();
-    onRpc("write", ({ args }) => {
-        expect(args).toEqual([[1, 2], { int_field: 666 }], {
-            message: "should write on multi records",
-        });
-    });
-    onRpc("web_read", ({ args, kwargs }) => {
-        if (args[0].length !== 1) {
+    onRpc("web_save", ({ args, kwargs }) => {
+        if (args[0].length) {
+            expect(args).toEqual([[1, 2], { int_field: 666 }], {
+                message: "should write on multi records",
+            });
             expect.step("conditional web_read");
-            expect(args).toEqual([[1, 2]], { message: "should batch the read" });
             expect(kwargs.specification).toEqual({ foo: {}, int_field: {} });
         }
     });
@@ -10952,7 +11057,7 @@ test(`editable list view: multi edition`, async () => {
 
     await contains(`.o_data_row:eq(0) .o_data_cell:eq(1)`).click();
     await contains(`.o_data_row [name=int_field] input`).edit("666");
-    expect(queryOne(".modal-body").innerText.includes("update 2 records")).toBe(true, {
+    expect(".modal-body").toHaveText(/update 2 records/, {
         message: "the number of records should be correctly displayed",
     });
 
@@ -10965,7 +11070,7 @@ test(`editable list view: multi edition`, async () => {
     expect(`.o_list_record_selector input:checked`).toHaveCount(0, {
         message: "no record should be selected anymore",
     });
-    expect.verifySteps(["write", "web_read", "conditional web_read"]);
+    expect.verifySteps(["web_save", "conditional web_read"]);
     expect(queryAllTexts(`.o_data_row:eq(0) .o_data_cell`)).toEqual(["yop", "666"], {
         message: "the first row should be updated",
     });
@@ -11035,7 +11140,7 @@ test(`editable list view: multi edition cannot call onchanges`, async () => {
     };
 
     stepAllNetworkCalls();
-    onRpc("write", function ({ args }) {
+    onRpc("web_save", function ({ args }) {
         for (const record of this.env["foo"].browse(args[0])) {
             record.int_field = args[1].foo.length;
         }
@@ -11066,7 +11171,7 @@ test(`editable list view: multi edition cannot call onchanges`, async () => {
     expect(`.modal`).toHaveCount(0);
     expect(queryAllTexts(`.o_data_row:eq(0) .o_data_cell`)).toEqual(["hi", "2"]);
     expect(queryAllTexts(`.o_data_row:eq(1) .o_data_cell`)).toEqual(["blip", "9"]);
-    expect.verifySteps(["write", "web_read"]);
+    expect.verifySteps(["web_save"]);
     // select the second record (the first one is still selected)
     expect(`.o_list_record_selector input:checked`).toHaveCount(1, {
         message: "Record should be still selected",
@@ -11082,7 +11187,7 @@ test(`editable list view: multi edition cannot call onchanges`, async () => {
     expect(queryAllTexts(`.o_data_row:eq(0) .o_data_cell`)).toEqual(["hello", "5"]);
     expect(queryAllTexts(`.o_data_row:eq(1) .o_data_cell`)).toEqual(["hello", "5"]);
     // should not perform the onchange in multi edition
-    expect.verifySteps(["write", "web_read"]);
+    expect.verifySteps(["web_save"]);
 });
 
 test.tags("desktop");
@@ -11118,9 +11223,8 @@ test(`editable list view: multi edition error and cancellation handling`, async 
     expect(`.o_list_record_selector input:enabled`).toHaveCount(0);
 
     await contains(`.o_selected_row [name=int_field] input`).edit("hahaha", { confirm: "blur" });
-    expect(`.modal`).toHaveCount(1);
-
-    await contains(`.modal .btn-primary`).click();
+    expect(`.o_notification`).toHaveCount(1);
+    await contains(`.o_notification_close`).click();
     expect(queryAllTexts(`.o_data_row:eq(0) .o_data_cell`)).toEqual(["yop", "10"], {
         message: "changes should be discarded",
     });
@@ -11132,9 +11236,7 @@ test(`editable list view: multi edition error and cancellation handling`, async 
 
     await contains(`.o_selected_row [name=foo] input`).edit("", { confirm: false });
     await contains(`.o_control_panel`).click();
-    expect(`.modal`).toHaveCount(1);
-
-    await contains(`.modal .btn-primary`).click();
+    expect(`.o_notification`).toHaveCount(1);
     expect(queryAllTexts(`.o_data_row:eq(0) .o_data_cell`)).toEqual(["yop", "10"], {
         message: "changes should be discarded",
     });
@@ -11177,6 +11279,220 @@ test(`multi edition: many2many_tags in many2many field`, async () => {
 });
 
 test.tags("desktop");
+test(`multi edition: set a numeric field to 0`, async () => {
+    await mountView({
+        resModel: "foo",
+        type: "list",
+        arch: `
+            <list multi_edit="1">
+                <field name="foo"/>
+                <field name="int_field"/>
+            </list>
+        `,
+    });
+
+    expect(queryAllTexts(`.o_data_cell`)).toEqual([
+        "yop",
+        "10",
+        "blip",
+        "9",
+        "gnap",
+        "17",
+        "blip",
+        "-4",
+    ]);
+    await contains(`.o_list_record_selector`).click();
+    expect(".o_data_row_selected").toHaveCount(4);
+
+    await contains(`.o_data_row:eq(0) .o_data_cell:eq(1)`).click();
+    await contains(`.o_field_widget[name=int_field] input`).edit("0");
+    expect(`.o_dialog`).toHaveCount(1);
+    expect(`.modal-body`).toHaveText(`Are you sure you want to update 4 records?
+
+Field: Int field
+Update to: 0
+Use the operators "+=", "-=", "*=" and "/=" to update the current value.
+For example, if the value is "1" and you enter "+=2", it will be updated to "3".`);
+    await contains(`.o_dialog footer .btn-primary`).click();
+    expect(queryAllTexts(`.o_data_cell`)).toEqual([
+        "yop",
+        "0",
+        "blip",
+        "0",
+        "gnap",
+        "0",
+        "blip",
+        "0",
+    ]);
+});
+
+test.tags("desktop");
+test(`multi edition: many2many_tags field: link a record`, async () => {
+    stepAllNetworkCalls();
+    await mountView({
+        resModel: "foo",
+        type: "list",
+        arch: `
+            <list multi_edit="1">
+                <field name="foo"/>
+                <field name="m2m" widget="many2many_tags"/>
+            </list>
+        `,
+    });
+
+    expect(queryAllTexts(`.o_data_cell`)).toEqual([
+        "yop",
+        "Value 1\nValue 2",
+        "blip",
+        "Value 1\nValue 2\nValue 3",
+        "gnap",
+        "",
+        "blip",
+        "Value 1",
+    ]);
+    await contains(`.o_list_record_selector`).click();
+    expect(".o_data_row_selected").toHaveCount(4);
+
+    await contains(`.o_data_row:eq(0) .o_data_cell:eq(1)`).click();
+    await contains(`.o_field_widget[name=m2m] input`).click();
+    await contains(`.o-autocomplete--dropdown-item:contains(Value 3)`).click();
+    expect(`.o_dialog`).toHaveCount(1);
+    expect(`.modal-body`).toHaveText(`Are you sure you want to update 4 records?
+
+Field: M2m
+Update to: \nValue 1\nValue 2\nValue 3`); // TODO: improve this by displaying the diff (the command)
+
+    await contains(`.o_dialog footer .btn-primary`).click();
+    expect.verifySteps([
+        "/web/webclient/translations",
+        "/web/webclient/load_menus",
+        "get_views",
+        "web_search_read",
+        "has_group",
+        "web_name_search",
+        "web_read", // we want only one web_read, not one by selected record
+        "web_save",
+    ]);
+    expect(queryAllTexts(`.o_data_cell`)).toEqual([
+        "yop",
+        "Value 1\nValue 2\nValue 3",
+        "blip",
+        "Value 1\nValue 2\nValue 3",
+        "gnap",
+        "Value 3",
+        "blip",
+        "Value 1\nValue 3",
+    ]);
+});
+
+test.tags("desktop");
+test(`multi edition: many2many field required field`, async () => {
+    onRpc("web_save", ({ args }) => {
+        expect.step("web_save");
+        // can't write on record 4 as it would make it invalid
+        expect(args[0]).toEqual([1, 2, 3]);
+        expect(args[1]).toEqual({ m2m: [[3, 1]] });
+    });
+    await mountView({
+        resModel: "foo",
+        type: "list",
+        arch: `
+            <list multi_edit="1">
+                <field name="foo"/>
+                <field name="m2m" widget="many2many_tags" required="foo == 'blip'"/>
+            </list>
+        `,
+    });
+
+    await contains(`.o_list_record_selector`).click();
+    expect(".o_data_row_selected").toHaveCount(4);
+
+    await contains(`.o_data_row:eq(0) .o_data_cell:eq(1)`).click();
+    await contains(`.o_field_widget[name=m2m] .o_tag:contains(Value 1) .o_delete`).click();
+    expect(`.o_dialog`).toHaveCount(1);
+    expect(`.modal-body`).toHaveText(`Among the 4 selected records, 3 are valid for this update.
+Are you sure you want to update 3 records?
+
+Field: M2m
+Update to: \nValue 2`); // TODO: improve this by displaying the diff (the command)
+
+    await contains(`.o_dialog footer .btn-primary`).click();
+    expect.verifySteps(["web_save"]);
+});
+
+test.tags("desktop");
+test(`multi edition: many2many field required field (edit another field)`, async () => {
+    onRpc("web_save", ({ args }) => {
+        expect.step("web_save");
+        // can't write on record 3 as it would make it invalid
+        expect(args[0]).toEqual([1, 2, 4]);
+        expect(args[1]).toEqual({ foo: "force required" });
+    });
+    await mountView({
+        resModel: "foo",
+        type: "list",
+        arch: `
+            <list multi_edit="1">
+                <field name="foo"/>
+                <field name="m2m" widget="many2many_tags" required="foo == 'force required'"/>
+            </list>
+        `,
+    });
+
+    await contains(`.o_list_record_selector`).click();
+    expect(".o_data_row_selected").toHaveCount(4);
+
+    await contains(`.o_data_row:eq(0) .o_data_cell:eq(0)`).click();
+    await contains(`.o_data_row:eq(0) .o_field_widget[name=foo] input`).edit("force required");
+    expect(`.o_dialog`).toHaveCount(1);
+    expect(`.modal-body`).toHaveText(`Among the 4 selected records, 3 are valid for this update.
+Are you sure you want to update 3 records?
+
+Field: Foo
+Update to: force required`);
+
+    await contains(`.o_dialog footer .btn-primary`).click();
+    expect.verifySteps(["web_save"]);
+});
+
+test.tags("desktop");
+test(`multi edition: many2many field required field (edited field is invalid)`, async () => {
+    onRpc("web_save", ({ args }) => {
+        expect.step("web_save");
+        // can't write on record 4 as it would make it invalid
+        expect(args[0]).toEqual([1, 2, 3]);
+        expect(args[1]).toEqual({ m2m: [[3, 1]] });
+    });
+    await mountView({
+        resModel: "foo",
+        type: "list",
+        arch: `
+            <list multi_edit="1">
+                <field name="foo"/>
+                <field name="m2m" widget="many2many_tags" required="foo == 'blip'"/>
+            </list>
+        `,
+    });
+
+    await contains(`.o_list_record_selector`).click();
+    expect(".o_data_row_selected").toHaveCount(4);
+    expect(`.o_data_row:eq(3) .o_data_cell:eq(1) .o_tag`).toHaveCount(1);
+
+    await contains(`.o_data_row:eq(3) .o_data_cell:eq(1)`).click(); // edit last row
+    await contains(`.o_field_widget[name=m2m] .o_tag:contains(Value 1) .o_delete`).click();
+    expect(`.o_data_row:eq(3) .o_data_cell:eq(1) .o_tag`).toHaveCount(1); // still there
+    expect(`.o_dialog`).toHaveCount(1);
+    expect(`.modal-body`).toHaveText(`Among the 4 selected records, 3 are valid for this update.
+Are you sure you want to update 3 records?
+
+Field: M2m
+Update to: \nValue 2`); // TODO: improve this by displaying the diff (the command)
+
+    await contains(`.o_dialog footer .btn-primary`).click();
+    expect.verifySteps(["web_save"]);
+});
+
+test.tags("desktop");
 test(`multi edition: many2many field in grouped list`, async () => {
     await mountView({
         resModel: "foo",
@@ -11205,8 +11521,8 @@ test(`multi edition: many2many field in grouped list`, async () => {
 
 test.tags("desktop");
 test(`editable list view: multi edition of many2one: set same value`, async () => {
-    onRpc("write", ({ args }) => {
-        expect.step("write");
+    onRpc("web_save", ({ args }) => {
+        expect.step("web_save");
         expect(args).toEqual([[1, 2, 3, 4], { m2o: 2 }], {
             message: "should force write value on all selected records",
         });
@@ -11235,7 +11551,7 @@ test(`editable list view: multi edition of many2one: set same value`, async () =
 
     await contains(`.modal .modal-footer .btn-primary`).click();
     expect(queryAllTexts(`.o_list_many2one`)).toEqual(["Value 2", "Value 2", "Value 2", "Value 2"]);
-    expect.verifySteps(["write"]);
+    expect.verifySteps(["web_save"]);
 });
 
 test.tags("desktop");
@@ -11382,7 +11698,7 @@ test(`multi edit list view: mousedown on "Discard" with invalid field`, async ()
 
     // mousedown on Discard and then mouseup also on Discard
     await contains(`.o_list_button_discard`).click();
-    expect(`.o_dialog`).toHaveCount(0);
+    expect(`.o_notification`).toHaveCount(0);
     expect(`.o_data_row:eq(0) .o_data_cell`).toHaveText("10");
 
     // edit again with an invalid value
@@ -11392,60 +11708,15 @@ test(`multi edit list view: mousedown on "Discard" with invalid field`, async ()
     // mousedown on Discard (simulate a mousemove) and mouseup somewhere else
     await pointerDown(".o_list_button_discard");
     await animationFrame();
-    expect(`.o_dialog`).toHaveCount(0);
+    expect(`.o_notification`).toHaveCount(0);
 
-    // FIXME: Hoot incorrectly triggers"change" events *after* the blur instead of
-    // *before*, causing the internals of the list controller/renderer to dispatch
-    // 2 dialogs. We have to catch and stop that "change" event to prevent this.
-    getFixture().addEventListener("change", (ev) => ev.stopPropagation(), {
-        capture: true,
-        once: true,
-    });
     await pointerUp(".o_control_panel");
     await animationFrame();
-    expect(`.o_dialog`).toHaveCount(1);
-
-    await contains(`.o_dialog .modal-footer .btn-primary`).click(); // click OK
+    // FIXME: Hoot incorrectly triggers"change" events *after* the blur instead of
+    // *before*, causing the internals of the list controller/renderer to dispatch
+    // 2 notifications.
+    expect(`.o_notification`).toHaveCount(2);
     expect(`.o_data_row:eq(0) .o_data_cell`).toHaveText("10");
-});
-
-test.tags("desktop");
-test(`multi edit: invalid field and urgent save`, async () => {
-    onRpc("web_save", () => {
-        throw new Error("should not save");
-    });
-    await mountView({
-        resModel: "foo",
-        type: "list",
-        arch: `
-            <list multi_edit="1">
-                <field name="foo" required="1"/>
-                <field name="int_field"/>
-            </list>
-        `,
-    });
-    expect(queryAllTexts(".o_data_cell")).toEqual([
-        "yop",
-        "10",
-        "blip",
-        "9",
-        "gnap",
-        "17",
-        "blip",
-        "-4",
-    ]);
-
-    // select two records
-    await contains(`.o_data_row:eq(0) .o_list_record_selector input`).click();
-    await contains(`.o_data_row:eq(1) .o_list_record_selector input`).click();
-
-    // edit first record and unset foo
-    await contains(`.o_data_row:eq(0) .o_data_cell`).click();
-    await contains(`.o_data_row:eq(0) .o_data_cell input`).edit("");
-    expect(`.o_dialog`).toHaveCount(1);
-
-    // provoke an urgent save
-    await unload();
 });
 
 test.tags("desktop");
@@ -11473,7 +11744,7 @@ test(`editable list view (multi edition): mousedown on 'Discard', but mouseup so
 test.tags("desktop");
 test(`editable list view (multi edition): writable fields in readonly (force save)`, async () => {
     stepAllNetworkCalls();
-    onRpc("write", ({ args }) => {
+    onRpc("web_save", ({ args }) => {
         expect(args).toEqual([[1, 3], { bar: false }]);
     });
 
@@ -11501,13 +11772,13 @@ test(`editable list view (multi edition): writable fields in readonly (force sav
     expect(`.modal-header`).toHaveText("Confirmation");
 
     await contains(`.modal .btn-primary`).click();
-    expect.verifySteps(["write", "web_read"]);
+    expect.verifySteps(["web_save"]);
 });
 
 test.tags("desktop");
 test(`editable list view: multi edition with readonly modifiers`, async () => {
-    onRpc("write", ({ args }) => {
-        expect.step("write");
+    onRpc("web_save", ({ args }) => {
+        expect.step("web_save");
         expect(args).toEqual([[1, 2], { int_field: 666 }], {
             message: "should only write on the valid records",
         });
@@ -11529,10 +11800,10 @@ test(`editable list view: multi edition with readonly modifiers`, async () => {
     await contains(`.o_data_row .o_data_cell:eq(1)`).click();
     await contains(`.o_data_row [name=int_field] input`).edit("666");
 
-    expect(`.modal-body`).toHaveText(`Among the 4 selected records, 2 are valid for this update.
-Are you sure you want to update 2 records?
-
-Field: Int field
+    expect(`.modal-body main p`)
+        .toHaveText(`Among the 4 selected records, 2 are valid for this update.
+Are you sure you want to update 2 records?`);
+    expect(`.modal-body main .o_modal_changes`).toHaveText(`Field: Int field
 Update to: 666`);
     expect(queryOne(".modal .o_modal_changes .o_field_widget").parentNode.style.pointerEvents).toBe(
         "none",
@@ -11540,7 +11811,7 @@ Update to: 666`);
     );
 
     await contains(`.modal .btn-primary`).click();
-    expect.verifySteps(["write"]);
+    expect.verifySteps(["web_save"]);
     expect(queryAllTexts(`.o_data_row:eq(0) .o_data_cell`)).toEqual(["1", "yop", "666"], {
         message: "the first row should be updated",
     });
@@ -11597,7 +11868,7 @@ test(`editable list view: many2one with readonly modifier`, async () => {
 
 test.tags("desktop");
 test(`editable list view: multi edition server error handling`, async () => {
-    onRpc("write", () => {
+    onRpc("web_save", () => {
         throw makeServerError();
     });
 
@@ -11830,13 +12101,13 @@ test(`editable readonly list view: single edition does not behave like a multi-e
     await contains(`.o_data_row:eq(0) .o_data_cell:eq(0)`).click();
     await clear({ confirm: "blur" });
     await animationFrame();
-    expect(`.modal`).toHaveCount(1, { message: "should have a modal (invalid fields)" });
+    expect(`.o_notification`).toHaveCount(1);
+    await contains(`.o_notification_close`).click();
 
-    await contains(`.modal button.btn`).click();
     // edit a field
     await contains(`.o_data_row:eq(0) .o_data_cell:eq(0)`).click();
     await contains(`.o_data_row [name=foo] input`).edit("bar");
-    expect(`.modal`).toHaveCount(0, { message: "should not have a modal" });
+    expect(`.o_notification`).toHaveCount(0);
     expect(`.o_data_row:eq(0) .o_data_cell`).toHaveText("bar", {
         message: "the first row should be updated",
     });
@@ -11845,15 +12116,12 @@ test(`editable readonly list view: single edition does not behave like a multi-e
 test.tags("desktop");
 test(`non editable list view: multi edition`, async () => {
     stepAllNetworkCalls();
-    onRpc("write", ({ args }) => {
-        expect(args).toEqual([[1, 2], { int_field: 666 }], {
-            message: "should write on multi records",
-        });
-    });
-    onRpc("web_read", ({ args, kwargs }) => {
-        if (args[0].length !== 1) {
+    onRpc("web_save", ({ args, kwargs }) => {
+        if (args[0].length) {
+            expect(args).toEqual([[1, 2], { int_field: 666 }], {
+                message: "should write on multi records",
+            });
             expect.step("conditional web_read");
-            expect(args).toEqual([[1, 2]], { message: "should batch the read" });
             expect(kwargs.specification).toEqual({ foo: {}, int_field: {} });
         }
     });
@@ -11894,12 +12162,12 @@ test(`non editable list view: multi edition`, async () => {
     await contains(`.o_data_row:eq(0) .o_data_cell:eq(1)`).click();
     await contains(`.o_data_row [name=int_field] input`).edit("666");
     expect(`.modal`).toHaveCount(1);
-    expect(queryOne(".modal").innerText.includes("update 2 records")).toBe(true, {
+    expect(".modal").toHaveText(/update 2 records/, {
         message: "the number of records should be correctly displayed",
     });
 
     await contains(`.modal .btn-primary`).click();
-    expect.verifySteps(["write", "web_read", "conditional web_read"]);
+    expect.verifySteps(["web_save", "conditional web_read"]);
     expect(queryAllTexts(`.o_data_row:eq(0) .o_data_cell`)).toEqual(["yop", "666"], {
         message: "the first row should be updated",
     });
@@ -12138,10 +12406,10 @@ test(`grouped list view, indentation for empty group`, async () => {
 
     // open the first group
     await contains(`.o_group_header`).click();
-    expect(`tr:nth-child(1) th.o_group_name .fa`).toHaveCount(1, {
+    expect(`tr:nth-child(1) th.o_group_name span.o_group_caret`).toHaveCount(1, {
         message: "There should be an element creating the indentation for the subgroup.",
     });
-    expect(`tr:nth-child(1) th.o_group_name span`).toHaveStyle(
+    expect(`tr:nth-child(1) th.o_group_name span.o_group_caret`).toHaveStyle(
         { "--o-list-group-level": "0" },
         {
             message:
@@ -12256,13 +12524,9 @@ test(`list view move to previous page when all records from last page deleted`, 
 
 test.tags("desktop");
 test(`grouped list view move to previous page of group when all records from last page deleted`, async () => {
-    let checkSearchRead = false;
     onRpc("web_search_read", ({ kwargs }) => {
-        if (checkSearchRead) {
-            expect.step(`web_search_read (limit: ${kwargs.limit}, offset: ${kwargs.offset})`);
-        }
+        expect.step(`web_search_read ${kwargs.limit} - ${kwargs.offset}`);
     });
-
     await mountView({
         resModel: "foo",
         type: "list",
@@ -12280,24 +12544,21 @@ test(`grouped list view move to previous page of group when all records from las
     await contains(`.o_group_header:eq(0)`).click();
     expect(getPagerValue(queryFirst(`.o_group_header`))).toEqual([1, 2]);
     expect(getPagerLimit(queryFirst(`.o_group_header`))).toBe(3);
+    expect.verifySteps(["web_search_read 2 - 0"]);
 
     // move to next page
     await pagerNext(queryFirst(`.o_group_header`));
     expect(getPagerValue(queryFirst(`.o_group_header`))).toEqual([3, 3]);
     expect(getPagerLimit(queryFirst(`.o_group_header`))).toBe(3);
+    expect.verifySteps(["web_search_read 2 - 2"]);
 
     // delete a record
     await contains(`.o_data_row .o_list_record_selector input`).click();
-    checkSearchRead = true;
     await contains(`.o_cp_action_menus .dropdown-toggle`).click();
     await contains(`.dropdown-item:contains(Delete)`).click();
     await contains(`.modal .btn-primary`).click();
     expect(`th.o_group_name:eq(0) .o_pager_counter`).toHaveCount(0);
     expect(`.o_data_row`).toHaveCount(2);
-    expect.verifySteps([
-        "web_search_read (limit: 2, offset: 2)",
-        "web_search_read (limit: 2, offset: 0)",
-    ]);
 });
 
 test.tags("desktop");
@@ -12651,8 +12912,6 @@ test(`grouped list with expand attribute`, async () => {
         "get_views",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
     ]);
 });
 
@@ -12701,8 +12960,6 @@ test(`grouped list (two levels) with expand attribute`, async () => {
         "get_views",
         "web_read_group", // global
         "has_group",
-        "web_read_group", // first group
-        "web_read_group", // second group
     ]);
 });
 
@@ -13050,7 +13307,7 @@ test(`pressing ESC in editable grouped list should discard the current line chan
     expect(`tbody tr td:contains(yop)`).toHaveCount(1);
     expect(`tr.o_data_row`).toHaveCount(3);
     expect(`tr.o_data_row.o_selected_row`).toHaveCount(0);
-    expect(`.o_list_button_save`).not.toBeVisible();
+    expect(`.o_list_button_save`).not.toHaveCount();
 });
 
 test.tags("desktop");
@@ -13876,12 +14133,11 @@ test(`keyboard navigation with date range`, async () => {
 
     await press("Tab");
     await animationFrame();
-    const [startDateInput, endDateInput] = queryAll(`.o_data_row:eq(0) [name=date] input`);
-    expect(startDateInput).toBeFocused();
+    expect(".o_data_row:eq(0) [name=date] input").toBeFocused();
 
     await press("Tab");
     await animationFrame();
-    expect(endDateInput).toBeFocused();
+    expect(".o_data_row:eq(0) [name=date] input").toBeFocused();
 
     await press("Tab");
     await animationFrame();
@@ -14973,7 +15229,6 @@ test(`list view with optional fields from local storage being the empty array`, 
     });
 
     const verifyHeaders = (namedHeaders) => {
-        // const headers = [...queryAll(`.o_list_table thead th`)];
         expect(`.o_list_table thead th:not(.o_list_record_selector)`).toHaveCount(
             namedHeaders.length + 1
         );
@@ -16407,7 +16662,7 @@ test(`list view with multi-fields default_group_by`, async () => {
         expect.step(`web_read_group${readGroupCount}`);
         switch (readGroupCount) {
             case 1: {
-                expect(kwargs.groupby).toEqual(["foo"]);
+                expect(kwargs.groupby).toEqual(["foo", "bar"]);
                 break;
             }
             case 2: {
@@ -16549,7 +16804,6 @@ test(`Properties: boolean`, async () => {
     expect(`.o_field_cell.o_boolean_cell`).toHaveCount(3);
 
     await contains(`.o_field_cell.o_boolean_cell`).click();
-    await contains(`.o_field_cell.o_boolean_cell input`).click();
     await contains(`.o_list_button_save`).click();
     expect(`.o_field_cell.o_boolean_cell input:first`).not.toBeChecked();
     expect.verifySteps(["web_save"]);
@@ -16687,7 +16941,7 @@ test(`Properties: date`, async () => {
     await contains(`.o_field_date input`).click();
     await contains(getPickerCell("19")).click();
     await contains(`.o_list_button_save`).click();
-    expect(`.o_field_cell.o_date_cell:eq(0)`).toHaveText("12/19/2022");
+    expect(`.o_field_cell.o_date_cell:eq(0)`).toHaveText("Dec 19, 2022");
     expect.verifySteps(["web_save"]);
 });
 
@@ -16736,7 +16990,7 @@ test(`Properties: datetime`, async () => {
     await contains(`.o_field_datetime input`).click();
     await contains(getPickerCell("19")).click();
     await contains(`.o_list_button_save`).click();
-    expect(`.o_field_cell.o_datetime_cell:eq(0)`).toHaveText("12/19/2022 12:12");
+    expect(`.o_field_cell.o_datetime_cell:eq(0)`).toHaveText("Dec 19, 2022, 12:12 PM");
     expect.verifySteps(["web_save"]);
 });
 
@@ -16782,7 +17036,7 @@ test(`Properties: selection`, async () => {
     expect(`.o_field_cell.o_selection_cell`).toHaveCount(3);
 
     await contains(`.o_field_cell.o_selection_cell`).click();
-    await contains(`.o_field_cell.o_selection_cell select`).select(`"a"`);
+    await editSelectMenu(".o_field_cell.o_selection_cell input", { value: "A" });
     await contains(`.o_list_button_save`).click();
     expect(`.o_field_cell.o_selection_cell:eq(0)`).toHaveText("A");
     expect.verifySteps(["web_save"]);
@@ -17981,7 +18235,7 @@ test("export button is properly hidden", async () => {
     });
 
     expect(".o_data_row").toHaveCount(4);
-    expect(".o_list_export_xlsx").not.toBeVisible();
+    expect(".o_list_export_xlsx").not.toHaveCount();
 });
 
 test.tags("mobile");
@@ -18094,7 +18348,7 @@ test(`hide pager in the list view with sample data`, async () => {
     });
 
     expect(".o_content").toHaveClass("o_view_sample_data");
-    expect(".o_cp_pager").not.toBeVisible();
+    expect(".o_cp_pager").not.toHaveCount();
 });
 
 test.tags("desktop");
@@ -18305,4 +18559,510 @@ test(`cell-level keyboard navigation in multiple grouped list`, async () => {
 
     await animationFrame();
     expect(`tbody tr:nth-child(3) td:nth-child(3)`).toBeFocused();
+});
+
+test(`list with custom cog action that has a confirmation target="new" action`, async () => {
+    const contextualAction = {
+        id: 80,
+        name: "Sort of confirmation dialog",
+        res_model: "foo",
+        context: "{}",
+        views: [[false, "form"]],
+        type: "ir.actions.act_window",
+        target: "new",
+    };
+    Foo._toolbar = {
+        action: [contextualAction],
+        print: [],
+    };
+    Foo._views = {
+        list: `<list><field name="foo"/></list>`,
+        search: `<search/>`,
+        form: `
+            <form>
+                Are you sure blablabla
+                <footer>
+                    <button name="my_action" type="action" string="Do it"/>
+                </footer>
+            </form>`,
+    };
+    defineActions([
+        {
+            id: 1,
+            name: "Foo",
+            res_model: "foo",
+            views: [[false, "list"]],
+        },
+        {
+            id: 2,
+            name: "Foo",
+            res_model: "foo",
+            views: [[false, "form"]],
+            res_id: 1,
+            xml_id: "my_action",
+        },
+        contextualAction,
+    ]);
+
+    stepAllNetworkCalls();
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+    expect(".o_list_view").toHaveCount(1);
+
+    await selectAllRecords();
+    await contains(`.o_cp_action_menus button:has(.fa-cog)`).click();
+    await contains(`.o-dropdown-item:contains(Sort of confirmation dialog)`).click();
+    expect(".o_dialog").toHaveCount(1);
+
+    await contains(".o_dialog footer button:contains(Do it)").click();
+    expect(".o_dialog").toHaveCount(0);
+    expect(".o_form_view").toHaveCount(1);
+
+    // should not reload the list view when confirming with Do it
+    expect.verifySteps([
+        "/web/webclient/translations",
+        "/web/webclient/load_menus",
+        "/web/action/load",
+        "get_views",
+        "web_search_read",
+        "has_group",
+        "/web/action/load",
+        "get_views",
+        "onchange",
+        "web_save",
+        "/web/action/load",
+        "get_views",
+        "web_read",
+    ]);
+});
+
+test(`cache web_search_read`, async () => {
+    let searchReadDef;
+    onRpc("web_search_read", () => searchReadDef);
+
+    Foo._views = {
+        "list,false": `<list><field name="foo"/></list>`,
+        "form,false": `<form><field name="foo"/></form>`,
+        "search,false": `<search/>`,
+    };
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partners Action",
+            res_model: "foo",
+            views: [
+                [false, "list"],
+                [false, "form"],
+            ],
+            search_view_id: [false, "search"],
+        },
+    ]);
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+
+    expect(`tbody tr`).toHaveCount(4, { message: "should have 4 rows" });
+    expect(queryAllTexts(`.o_list_char`)).toEqual(["yop", "blip", "gnap", "blip"]);
+
+    await contains(`.o_data_row .o_data_cell`).click(); // Open the first record
+
+    searchReadDef = new Deferred();
+    await contains(`.breadcrumb-item a, .o_back_button`).click();
+
+    // Cached values !
+    expect(`tbody tr`).toHaveCount(4, { message: "should have 4 rows" });
+    expect(queryAllTexts(`.o_list_char`)).toEqual(["yop", "blip", "gnap", "blip"]);
+
+    // record 1 (yop) is removed
+    // record 3 (gnap) is updated to gnap11
+    // record 5 (plop) and record 6 (plop2) are added
+    searchReadDef.resolve({
+        length: 5,
+        records: [
+            {
+                id: 2,
+                foo: "blip",
+            },
+            {
+                id: 3,
+                foo: "gnap11",
+            },
+            {
+                id: 4,
+                foo: "blip",
+            },
+            {
+                id: 5,
+                foo: "plop",
+            },
+            {
+                id: 6,
+                foo: "plop2",
+            },
+        ],
+    });
+
+    await animationFrame();
+    // Updated values !
+    expect(`tbody tr`).toHaveCount(5);
+    expect(queryAllTexts(`.o_list_char`)).toEqual(["blip", "gnap11", "blip", "plop", "plop2"]);
+});
+
+test(`cache web_search_read (onUpdate called after another load)`, async () => {
+    const searchReadDefs = [null, new Deferred(), new Deferred()];
+    let webSearchReadCount = 0;
+    onRpc("web_search_read", () => searchReadDefs[webSearchReadCount++]);
+
+    Foo._views = {
+        "list,false": `<list><field name="foo"/></list>`,
+        "form,false": `<form><field name="foo"/></form>`,
+        "search,false": `<search/>`,
+    };
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partners Action",
+            res_model: "foo",
+            views: [
+                [false, "list"],
+                [false, "form"],
+            ],
+            search_view_id: [false, "search"],
+        },
+    ]);
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+    expect(`.o_data_row`).toHaveCount(4);
+    expect(queryAllTexts(`.o_list_char`)).toEqual(["yop", "blip", "gnap", "blip"]);
+
+    // create a record and go back to the form => will display data from the cache
+    await contains(`.o_list_button_add`).click();
+    await contains(`.o_field_widget[name=foo] input`).edit("new record");
+    await contains(`.breadcrumb-item a, .o_back_button`).click();
+    // cached values
+    expect(`.o_data_row`).toHaveCount(4);
+    expect(queryAllTexts(`.o_list_char`)).toEqual(["yop", "blip", "gnap", "blip"]);
+
+    // sort data
+    await contains(".o_column_sortable").click();
+    // still cached values
+    expect(`.o_data_row`).toHaveCount(4);
+    expect(queryAllTexts(`.o_list_char`)).toEqual(["yop", "blip", "gnap", "blip"]);
+
+    // resolve third web_search_read (with the orderby)
+    searchReadDefs[2].resolve();
+    await animationFrame();
+    expect(`.o_data_row`).toHaveCount(5);
+    expect(queryAllTexts(`.o_list_char`)).toEqual(["blip", "blip", "gnap", "new record", "yop"]);
+
+    // resolve second web_search_read (without filter, when coming back to list) => must be ignored
+    searchReadDefs[1].resolve();
+    await animationFrame();
+    expect(`.o_data_row`).toHaveCount(5);
+    expect(queryAllTexts(`.o_list_char`)).toEqual(["blip", "blip", "gnap", "new record", "yop"]);
+});
+
+test(`cache web_read_group (no change)`, async () => {
+    let def;
+    onRpc("web_read_group", () => def);
+
+    Foo._views = {
+        "list,false": `<list default_group_by="bar"><field name="foo"/></list>`,
+        "kanban,false": `
+            <kanban>
+                <templates>
+                    <t t-name="card">
+                        <field name="foo"/>
+                    </t>
+                </templates>
+            </kanban>`,
+        "search,false": `<search/>`,
+    };
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partners Action",
+            res_model: "foo",
+            views: [[false, "list"]],
+            search_view_id: [false, "search"],
+        },
+        {
+            id: 2,
+            name: "Another action",
+            res_model: "foo",
+            views: [[false, "kanban"]],
+            search_view_id: [false, "search"],
+        },
+    ]);
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+    expect(`.o_list_view`).toHaveCount(1);
+    expect(`.o_group_header`).toHaveCount(2);
+    expect(queryAllTexts(`.o_group_header`)).toEqual(["No (1)", "Yes (3)"]);
+
+    // execute another action to remove the list from the DOM
+    await getService("action").doAction(2);
+    expect(`.o_kanban_view`).toHaveCount(1);
+
+    // execute again action 1, but web_read_group is delayed
+    def = new Deferred();
+    await getService("action").doAction(1);
+    expect(`.o_list_view`).toHaveCount(1);
+    expect(`.o_group_header`).toHaveCount(2);
+    expect(queryAllTexts(`.o_group_header`)).toEqual(["No (1)", "Yes (3)"]);
+
+    // simulate the return of web_read_group => nothing should have changed
+    def.resolve();
+    await animationFrame();
+    expect(`.o_list_view`).toHaveCount(1);
+    expect(`.o_group_header`).toHaveCount(2);
+    expect(queryAllTexts(`.o_group_header`)).toEqual(["No (1)", "Yes (3)"]);
+});
+
+test(`cache web_read_group (change)`, async () => {
+    let def;
+    onRpc("web_read_group", () => def);
+
+    Foo._views = {
+        "list,false": `<list default_group_by="int_field"><field name="foo"/></list>`,
+        "kanban,false": `
+            <kanban>
+                <templates>
+                    <t t-name="card">
+                        <field name="foo"/>
+                    </t>
+                </templates>
+            </kanban>`,
+        "search,false": `<search/>`,
+    };
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partners Action",
+            res_model: "foo",
+            views: [[false, "list"]],
+            search_view_id: [false, "search"],
+        },
+        {
+            id: 2,
+            name: "Another action",
+            res_model: "foo",
+            views: [[false, "kanban"]],
+            search_view_id: [false, "search"],
+        },
+    ]);
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+    expect(`.o_list_view`).toHaveCount(1);
+    expect(`.o_group_header`).toHaveCount(4);
+    expect(queryAllTexts(`.o_group_header`)).toEqual(["-4 (1)", "9 (1)", "10 (1)", "17 (1)"]);
+
+    // simulate the create of new records by someone else
+    MockServer.env.foo.create([{ int_field: 44 }, { int_field: -4 }]);
+
+    // execute another action to remove the list from the DOM
+    await getService("action").doAction(2);
+    expect(`.o_kanban_view`).toHaveCount(1);
+
+    // execute again action 1, but web_read_group is delayed
+    def = new Deferred();
+    await getService("action").doAction(1);
+    expect(`.o_list_view`).toHaveCount(1);
+    expect(`.o_group_header`).toHaveCount(4);
+    expect(queryAllTexts(`.o_group_header`)).toEqual(["-4 (1)", "9 (1)", "10 (1)", "17 (1)"]);
+
+    // simulate the return of web_read_group => the data should have been updated
+    def.resolve();
+    await animationFrame();
+    expect(`.o_list_view`).toHaveCount(1);
+    expect(`.o_group_header`).toHaveCount(5);
+    expect(queryAllTexts(`.o_group_header`)).toEqual([
+        "-4 (2)",
+        "9 (1)",
+        "10 (1)",
+        "17 (1)",
+        "44 (1)",
+    ]);
+});
+
+test(`cache web_read_group (with sample data, no change)`, async () => {
+    let def;
+    onRpc("web_read_group", () => def);
+
+    Foo._records = [];
+    Foo._views = {
+        "list,false": `<list sample="1" default_group_by="int_field"><field name="foo"/></list>`,
+        "kanban,false": `
+            <kanban>
+                <templates>
+                    <t t-name="card">
+                        <field name="foo"/>
+                    </t>
+                </templates>
+            </kanban>`,
+        "search,false": `<search/>`,
+    };
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partners Action",
+            res_model: "foo",
+            views: [[false, "list"]],
+            search_view_id: [false, "search"],
+        },
+        {
+            id: 2,
+            name: "Another action",
+            res_model: "foo",
+            views: [[false, "kanban"]],
+            search_view_id: [false, "search"],
+        },
+    ]);
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+    expect(`.o_list_view .o_view_sample_data`).toHaveCount(1);
+
+    // execute another action to remove the list from the DOM
+    await getService("action").doAction(2);
+    expect(`.o_kanban_view`).toHaveCount(1);
+
+    // execute again action 1, but web_read_group is delayed
+    def = new Deferred();
+    await getService("action").doAction(1);
+    expect(`.o_list_view .o_view_sample_data`).toHaveCount(1);
+
+    // simulate the return of web_read_group => the sample data should still be displayed
+    def.resolve();
+    await animationFrame();
+    expect(`.o_list_view .o_view_sample_data`).toHaveCount(1);
+});
+
+test(`cache web_read_group (with sample data, change)`, async () => {
+    let def;
+    onRpc("web_read_group", () => def);
+
+    Foo._records = [];
+    Foo._views = {
+        "list,false": `<list sample="1" default_group_by="int_field"><field name="foo"/></list>`,
+        "kanban,false": `
+            <kanban>
+                <templates>
+                    <t t-name="card">
+                        <field name="foo"/>
+                    </t>
+                </templates>
+            </kanban>`,
+        "search,false": `<search/>`,
+    };
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partners Action",
+            res_model: "foo",
+            views: [[false, "list"]],
+            search_view_id: [false, "search"],
+        },
+        {
+            id: 2,
+            name: "Another action",
+            res_model: "foo",
+            views: [[false, "kanban"]],
+            search_view_id: [false, "search"],
+        },
+    ]);
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+    expect(`.o_list_view .o_view_sample_data`).toHaveCount(1);
+
+    // simulate the create of new records by someone else
+    MockServer.env.foo.create([{ int_field: 44 }, { int_field: -4 }]);
+
+    // execute another action to remove the list from the DOM
+    await getService("action").doAction(2);
+    expect(`.o_kanban_view`).toHaveCount(1);
+
+    // execute again action 1, but web_read_group is delayed
+    def = new Deferred();
+    await getService("action").doAction(1);
+    expect(`.o_list_view .o_view_sample_data`).toHaveCount(1);
+
+    // simulate the return of web_read_group => the data should have been updated
+    def.resolve();
+    await animationFrame();
+    expect(`.o_list_view`).toHaveCount(1);
+    expect(`.o_group_header`).toHaveCount(2);
+    expect(queryAllTexts(`.o_group_header`)).toEqual(["-4 (1)", "44 (1)"]);
+});
+
+test.tags("desktop");
+test(`multi_edit: edit field with operator with localization`, async () => {
+    await mountView({
+        resModel: "foo",
+        type: "list",
+        arch: `
+            <list multi_edit="1">
+                <field name="int_field"/>
+                <field name="qux"/>
+                <field name="amount"/>
+                <field name="foo"/>
+            </list>
+        `,
+    });
+    await contains(`th .o-checkbox`).click();
+    async function checkFieldValue(field, value, text) {
+        await contains(`.o_data_cell[name=${field}]`).click();
+        await edit(value, { confirm: "tab" });
+        await waitFor(`.modal table [name=${field}]`);
+        expect(`.modal table [name=${field}]`).toHaveText(text);
+        expect(`.modal .alert`).toHaveCount(1);
+        await contains(".modal footer button:contains(cancel)").click();
+    }
+    await checkFieldValue("int_field", "+=100", "Int field + 100");
+    await checkFieldValue("int_field", "-=00100", "Int field - 100");
+    await checkFieldValue("int_field", "/=100", "Int field / 100");
+    await checkFieldValue("int_field", "*=100", "Int field * 100");
+    patchWithCleanup(localization, { decimalPoint: ",", thousandsSep: "." });
+    await checkFieldValue("qux", "*=1,5", "Qux * 1.5");
+    await checkFieldValue("qux", "-=1,50000", "Qux - 1.5");
+    await checkFieldValue("qux", "+=00001,50000", "Qux + 1.5");
+    patchWithCleanup(localization, { decimalPoint: ".", thousandsSep: "@" });
+    await checkFieldValue("amount", "/ = 1.4", "Amount / 1.4");
+    await checkFieldValue("amount", "*=1.4", "Amount * 1.4");
+    await checkFieldValue("amount", "- =1.4", "Amount - 1.4");
+    await checkFieldValue("amount", "+= 1.4", "Amount + 1.4");
+
+    let field = "amount";
+    await contains(`.o_data_cell[name=${field}]`).click();
+    await edit("100", { confirm: "tab" });
+    await waitFor(`.modal table [name=${field}]`);
+    expect(`.modal table [name=${field}]`).toHaveText("100.00");
+    expect(`.modal .alert`).toHaveCount(1);
+    await contains(".modal footer button:contains(update)").click();
+    expect(`table tr:eq(1) td[name=${field}]`).toHaveText("100.00");
+    expect(`table tr:eq(2) td[name=${field}]`).toHaveText("100.00");
+    expect(`table tr:eq(3) td[name=${field}]`).toHaveText("100.00");
+    expect(`table tr:eq(4) td[name=${field}]`).toHaveText("100.00");
+
+    field = "int_field";
+    await contains(`.o_data_cell[name=${field}]`).click();
+    await edit("*=2", { confirm: "tab" });
+    await waitFor(`.modal table [name=${field}]`);
+    expect(`.modal table [name=${field}]`).toHaveText("Int field * 2");
+    expect(`.modal .alert`).toHaveCount(1);
+    await contains(".modal footer button:contains(update)").click();
+    expect(`table tr:eq(1) td[name=${field}]`).toHaveText("20");
+    expect(`table tr:eq(2) td[name=${field}]`).toHaveText("18");
+    expect(`table tr:eq(3) td[name=${field}]`).toHaveText("34");
+    expect(`table tr:eq(4) td[name=${field}]`).toHaveText("-8");
 });

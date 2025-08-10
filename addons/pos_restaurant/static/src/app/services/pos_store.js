@@ -28,17 +28,23 @@ patch(PosStore.prototype, {
             ? { page: "LoginScreen", params: {} }
             : this.defaultPage;
     },
-    get defaultPage() {
-        const screen = super.defaultPage;
+    get openOrder() {
         if (this.config.module_pos_restaurant) {
-            const screens = {
-                register: "ProductScreen",
-                tables: "FloorScreen",
-            };
-            screen.page = screens[this.config.default_screen];
-            screen.params = {};
+            return (
+                this.models["pos.order"].find((o) => o.state === "draft" && o.isDirectSale) ||
+                this.addNewOrder()
+            );
         }
-        return screen;
+        return super.openOrder;
+    },
+    get defaultPage() {
+        if (this.config.module_pos_restaurant && this.config.default_screen === "tables") {
+            return {
+                page: "FloorScreen",
+                params: {},
+            };
+        }
+        return super.defaultPage;
     },
     get idleTimeout() {
         return [
@@ -89,15 +95,25 @@ patch(PosStore.prototype, {
         }
         return super.defaultScreen;
     },
-
-    createNewOrder(data) {
-        const order = super.createNewOrder(data);
+    createNewOrder() {
+        const order = super.createNewOrder(...arguments);
 
         if (order.table_id) {
             order.setCustomerCount(order.table_id.seats);
         }
 
         return order;
+    },
+    async preSyncAllOrders(orders) {
+        if (this.config.module_pos_restaurant) {
+            for (const order of orders) {
+                // Avoid to block others devices on register screen when no table and name is set.
+                if (!order.table_id && !order.floating_order_name) {
+                    order.floating_order_name = order.pos_reference;
+                }
+            }
+        }
+        return super.preSyncAllOrders(...arguments);
     },
     async setCustomerCount(o = false) {
         const currentOrder = o || this.getOrder();
@@ -235,7 +251,7 @@ patch(PosStore.prototype, {
             }
         }
 
-        this.deleteOrders([sourceOrder], [], true);
+        await this.deleteOrders([sourceOrder], [], true);
         this.syncAllOrders({ orders: [destOrder] });
         return destOrder;
     },
@@ -547,6 +563,12 @@ patch(PosStore.prototype, {
 
         return result;
     },
+    async submitOrder() {
+        const order = this.getOrder();
+        await this.sendOrderInPreparationUpdateLastChange(order);
+        this.addPendingOrder([order.id]);
+        this.showDefault();
+    },
     async getServerOrders() {
         if (this.config.module_pos_restaurant) {
             const tableIds = [].concat(
@@ -673,7 +695,7 @@ patch(PosStore.prototype, {
             const orders = this.getTableOrders(table.id);
             if (orders.length > 0) {
                 this.setOrder(orders[0]);
-                this.navigate(orders[0].getScreenData().name, {
+                this.navigate(orders[0].getScreenData().name || "ProductScreen", {
                     orderUuid: orders[0].uuid,
                 });
             } else {
@@ -710,24 +732,92 @@ patch(PosStore.prototype, {
             [...el.classList].find((c) => c.includes("tableId")).split("-")[1]
         );
     },
+    getOrderFromElement(el) {
+        const uuid = el.getAttribute("orderUuid");
+        return this.models["pos.order"].getBy("uuid", uuid);
+    },
     startTransferOrder() {
         this.isOrderTransferMode = true;
         const orderUuid = this.getOrder().uuid;
+        const orderName = this.getOrder().getName();
+        const closeNotification = this.notification.add(
+            _t("You are currently transferring the order %s", orderName),
+            {
+                type: "warning",
+                sticky: true,
+                onClose: () => {
+                    this.isOrderTransferMode = false;
+                },
+            }
+        );
+        const transferToItselfNotif = () => {
+            closeNotification?.();
+            this.notification.add(_t("You cannot transfer an order to itself"), {
+                type: "danger",
+            });
+        };
+
         this.getOrder().setBooked(true);
         this.navigate("FloorScreen");
         const onClickWhileTransfer = async (ev) => {
-            if (ev.target.closest(".button-floor")) {
+            if (!this.isOrderTransferMode) {
+                document.removeEventListener("click", onClickWhileTransfer);
                 return;
             }
-            this.isOrderTransferMode = false;
-            const tableElement = ev.target.closest(".table");
-            if (!tableElement) {
-                return;
+
+            // Transferring order to another order from FloorScreen
+            if (this.router.state.current === "FloorScreen") {
+                const tableElement = ev.target.closest(".table");
+                if (!tableElement) {
+                    return;
+                }
+
+                try {
+                    this.ui.block();
+                    this.isOrderTransferMode = false;
+                    const table = this.getTableFromElement(tableElement);
+                    if (table) {
+                        const order = table.getOrder();
+
+                        if (order?.uuid === orderUuid) {
+                            return transferToItselfNotif();
+                        }
+
+                        await this.transferOrder(orderUuid, table);
+                        await this.setTableFromUi(table);
+                        document.removeEventListener("click", onClickWhileTransfer);
+                        closeNotification?.();
+                    }
+                } finally {
+                    this.ui.unblock();
+                }
+            } else if (this.router.state.current === "TicketScreen") {
+                const orderElement = ev.target.closest(".order-row");
+                if (!orderElement) {
+                    return;
+                }
+
+                try {
+                    this.ui.block();
+                    this.isOrderTransferMode = false;
+                    const order = this.getOrderFromElement(orderElement);
+                    if (order) {
+                        if (order.uuid === orderUuid) {
+                            return transferToItselfNotif();
+                        }
+
+                        await this.transferOrder(orderUuid, null, order);
+                        this.setOrder(order);
+                        this.navigate("ProductScreen", {
+                            orderUuid: order.uuid,
+                        });
+                        document.removeEventListener("click", onClickWhileTransfer);
+                        closeNotification?.();
+                    }
+                } finally {
+                    this.ui.unblock();
+                }
             }
-            const table = this.getTableFromElement(tableElement);
-            await this.transferOrder(orderUuid, table);
-            this.setTableFromUi(table);
-            document.removeEventListener("click", onClickWhileTransfer);
         };
         document.addEventListener("click", onClickWhileTransfer);
     },
@@ -744,7 +834,6 @@ patch(PosStore.prototype, {
         if (!this.tableHasOrders(destinationTable)) {
             order.table_id = destinationTable;
             this.setOrder(order);
-            this.syncAllOrders({ orders: [order] });
             return false;
         }
         return true;
@@ -759,6 +848,7 @@ patch(PosStore.prototype, {
 
         if (destinationTable) {
             if (!this.prepareOrderTransfer(sourceOrder, destinationTable)) {
+                await this.syncAllOrders({ orders: [sourceOrder] });
                 return;
             }
             destinationOrder = this.getActiveOrdersOnTable(destinationTable.rootTable)[0];
@@ -772,6 +862,7 @@ patch(PosStore.prototype, {
         const sourceOrder = this.models["pos.order"].getBy("uuid", orderUuid);
 
         if (!this.prepareOrderTransfer(sourceOrder, destinationTable)) {
+            await this.syncAllOrders({ orders: [sourceOrder] });
             return;
         }
 
@@ -845,7 +936,10 @@ patch(PosStore.prototype, {
         const order = course.order_id;
         course.fired = true;
         order.deselectCourse();
-        await this.sendOrderInPreparation(order, { firedCourseId: course.id, byPassPrint: true });
+        await this.checkPreparationStateAndSentOrderInPreparation(order, {
+            firedCourseId: course.id,
+            byPassPrint: true,
+        });
         await this.printCourseTicket(course);
         return true;
     },
@@ -858,8 +952,8 @@ patch(PosStore.prototype, {
                 noteUpdateTitle: _t("Course %s fired", "" + course.index),
                 printNoteUpdateData: false,
             };
-            this.getOrder().uiState.lastPrint = changes;
-            await this.printChanges(this.getOrder(), changes, false);
+            this.getOrder().uiState.lastPrints.push(changes);
+            await this.printChanges(this.getOrder(), [changes], false);
         } catch (e) {
             console.error("Unable to print course", e);
         }
@@ -930,5 +1024,11 @@ patch(PosStore.prototype, {
                 console.error(err);
             }
         }
+    },
+    getOrderData(order, reprint) {
+        return {
+            ...super.getOrderData(order, reprint),
+            customer_count: order.getCustomerCount(),
+        };
     },
 });

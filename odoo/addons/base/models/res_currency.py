@@ -72,7 +72,7 @@ class ResCurrency(models.Model):
 
     def write(self, vals):
         res = super().write(vals)
-        if vals.keys() & {'active', 'digits', 'position', 'symbol'}:
+        if vals.keys() & {'active', 'digits', 'name', 'position', 'symbol'}:
             # invalidate cache for get_all_currencies
             self.env.registry.clear_cache()
         if 'active' not in vals:
@@ -107,7 +107,7 @@ class ResCurrency(models.Model):
 
     @api.constrains('active')
     def _check_company_currency_stays_active(self):
-        if self._context.get('install_mode') or self._context.get('force_deactivate'):
+        if self.env.context.get('install_mode') or self.env.context.get('force_deactivate'):
             # install_mode : At install, when this check is run, the "active" field of a currency added to a company will
             #                still be evaluated as False, despite it's automatically set at True when added to the company.
             # force_deactivate : Allows deactivation of a currency in tests to enable non multi_currency behaviors
@@ -120,20 +120,19 @@ class ResCurrency(models.Model):
     def _get_rates(self, company, date):
         if not self.ids:
             return {}
-        currency_query = self.env['res.currency']._where_calc([
-            ('id', 'in', self.ids),
-        ], active_test=False)
+        currency_query = self._as_query(ordered=False)
         currency_id = self.env['res.currency']._field_to_sql(currency_query.table, 'id')
-        rate_query = self.env['res.currency.rate']._search([
+        Rate = self.env['res.currency.rate']
+        rate_query = Rate._search([
             ('name', '<=', date),
             ('company_id', 'in', (False, company.root_id.id)),
-            ('currency_id', '=', currency_id),
         ], order='company_id.id, name DESC', limit=1)
-        rate_fallback = self.env['res.currency.rate']._search([
+        rate_query.add_where(SQL("%s = %s", Rate._field_to_sql(rate_query.table, 'currency_id'), currency_id))
+        rate_fallback = Rate._search([
             ('company_id', 'in', (False, company.root_id.id)),
-            ('currency_id', '=', currency_id),
         ], order='company_id.id, name ASC', limit=1)
-        rate = self.env['res.currency.rate']._field_to_sql(rate_query.table, 'rate')
+        rate_fallback.add_where(SQL("%s = %s", Rate._field_to_sql(rate_fallback.table, 'currency_id'), currency_id))
+        rate = Rate._field_to_sql(rate_query.table, 'rate')
         return dict(self.env.execute_query(currency_query.select(
             currency_id,
             SQL("COALESCE((%s), (%s), 1.0)", rate_query.select(rate), rate_fallback.select(rate))
@@ -147,8 +146,8 @@ class ResCurrency(models.Model):
     @api.depends('rate_ids.rate')
     @api.depends_context('to_currency', 'date', 'company', 'company_id')
     def _compute_current_rate(self):
-        date = self._context.get('date') or fields.Date.context_today(self)
-        company = self.env['res.company'].browse(self._context.get('company_id')) or self.env.company
+        date = self.env.context.get('date') or fields.Date.context_today(self)
+        company = self.env['res.company'].browse(self.env.context.get('company_id')) or self.env.company
         to_currency = self.browse(self.env.context.get('to_currency')) or company.currency_id
         # the subquery selects the last rate before 'date' for the given currency/company
         currency_rates = (self + to_currency)._get_rates(self.env.company, date)
@@ -264,9 +263,9 @@ class ResCurrency(models.Model):
     @ormcache()
     @api.model
     def get_all_currencies(self):
-        currencies = self.sudo().search_fetch([('active', '=', True)], ['symbol', 'position', 'decimal_places'])
+        currencies = self.sudo().search_fetch([('active', '=', True)], ['name', 'symbol', 'position', 'decimal_places'])
         return {
-            c.id: {'symbol': c.symbol, 'position': c.position, 'digits': [69, c.decimal_places]}
+            c.id: {'name': c.name, 'symbol': c.symbol, 'position': c.position, 'digits': [69, c.decimal_places]}
             for c in currencies
         }
 
@@ -321,13 +320,13 @@ class ResCurrency(models.Model):
         """The override of _get_view changing the rate field labels according to the company currency
         makes the view cache dependent on the company currency"""
         key = super()._get_view_cache_key(view_id, view_type, **options)
-        return key + ((self.env['res.company'].browse(self._context.get('company_id')) or self.env.company).currency_id.name,)
+        return key + ((self.env['res.company'].browse(self.env.context.get('company_id')) or self.env.company).currency_id.name,)
 
     @api.model
     def _get_view(self, view_id=None, view_type='form', **options):
         arch, view = super()._get_view(view_id, view_type, **options)
         if view_type in ('list', 'form'):
-            currency_name = (self.env['res.company'].browse(self._context.get('company_id')) or self.env.company).currency_id.name
+            currency_name = (self.env['res.company'].browse(self.env.context.get('company_id')) or self.env.company).currency_id.name
             fields_maps = [
                 [['company_rate', 'rate'], self.env._('Unit per %s', currency_name)],
                 [['inverse_company_rate', 'inverse_rate'], self.env._('%s per Unit', currency_name)],
@@ -486,15 +485,15 @@ class ResCurrencyRate(models.Model):
         """The override of _get_view changing the rate field labels according to the company currency
         makes the view cache dependent on the company currency"""
         key = super()._get_view_cache_key(view_id, view_type, **options)
-        return key + ((self.env['res.company'].browse(self._context.get('company_id')) or self.env.company).currency_id.name,)
+        return key + ((self.env['res.company'].browse(self.env.context.get('company_id')) or self.env.company).currency_id.name,)
 
     @api.model
     def _get_view(self, view_id=None, view_type='form', **options):
         arch, view = super()._get_view(view_id, view_type, **options)
         if view_type == 'list':
             names = {
-                'company_currency_name': (self.env['res.company'].browse(self._context.get('company_id')) or self.env.company).currency_id.name,
-                'rate_currency_name': self.env['res.currency'].browse(self._context.get('active_id')).name or 'Unit',
+                'company_currency_name': (self.env['res.company'].browse(self.env.context.get('company_id')) or self.env.company).currency_id.name,
+                'rate_currency_name': self.env['res.currency'].browse(self.env.context.get('active_id')).name or 'Unit',
             }
             for name, label in [['company_rate', self.env._('%(rate_currency_name)s per %(company_currency_name)s', **names)],
                                 ['inverse_company_rate', self.env._('%(company_currency_name)s per %(rate_currency_name)s', **names)]]:

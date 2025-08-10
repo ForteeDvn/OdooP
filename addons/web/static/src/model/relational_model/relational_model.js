@@ -4,9 +4,10 @@ import { EventBus, markRaw, toRaw } from "@odoo/owl";
 import { makeContext } from "@web/core/context";
 import { Domain } from "@web/core/domain";
 import { WarningDialog } from "@web/core/errors/error_dialogs";
+import { rpcBus } from "@web/core/network/rpc";
 import { shallowEqual } from "@web/core/utils/arrays";
 import { pick } from "@web/core/utils/objects";
-import { KeepLast, Mutex } from "@web/core/utils/concurrency";
+import { Deferred, KeepLast, Mutex } from "@web/core/utils/concurrency";
 import { orderByToString } from "@web/search/utils/order_by";
 import { Model } from "../model";
 import { DynamicGroupList } from "./dynamic_group_list";
@@ -19,7 +20,8 @@ import {
     getAggregateSpecifications,
     getBasicEvalContext,
     getFieldsSpec,
-    isRelational,
+    getGroupServerValue,
+    getId,
     makeActiveField,
 } from "./utils";
 import { FetchRecordError } from "./errors";
@@ -38,15 +40,18 @@ import { FetchRecordError } from "./errors";
  *  fieldNames?: string[];
  *  evalContext?: Context;
  *  onError?: (error: unknown) => unknown;
+ *  cache?: Object;
  * }} OnChangeParams
  *
  * @typedef {SearchParams & {
  *  fields: Record<string, Field>;
  *  activeFields: Record<string, FieldInfo>;
+ *  fieldsToAggregate: string[];
  *  isMonoRecord: boolean;
  *  isRoot: boolean;
  *  resIds?: number[];
  *  mode?: "edit" | "readonly";
+ *  loadId?: string;
  *  limit?: number;
  *  offset?: number;
  *  countLimit?: number;
@@ -86,7 +91,7 @@ const DEFAULT_HOOKS = {
     onWillSaveRecord: () => {},
     /** @type {(record: RelationalRecord) => any} */
     onRecordSaved: () => {},
-    /** @type {(record: RelationalRecord) => any} */
+    /** @type {(record: RelationalRecord, changes: Object) => any} */
     onWillSaveMulti: () => {},
     /** @type {(records: RelationalRecord[]) => any} */
     onSavedMulti: () => {},
@@ -94,7 +99,17 @@ const DEFAULT_HOOKS = {
     onWillSetInvalidField: () => {},
     /** @type {(record: RelationalRecord) => any} */
     onRecordChanged: () => {},
+    /** @type {(warning: Object) => any} */
+    onWillDisplayOnchangeWarning: () => {},
+    /** @type {(changes: Object, validRecords: RelationalRecord[]) => any} */
+    onAskMultiSaveConfirmation: () => true,
 };
+
+rpcBus.addEventListener("RPC:RESPONSE", (ev) => {
+    if (ev.detail.data.params?.method === "unlink") {
+        rpcBus.trigger("CLEAR-CACHES", ["web_read", "web_search_read", "web_read_group"]);
+    }
+});
 
 export class RelationalModel extends Model {
     static services = ["action", "dialog", "notification", "orm"];
@@ -106,8 +121,8 @@ export class RelationalModel extends Model {
     static DEFAULT_LIMIT = 80;
     static DEFAULT_COUNT_LIMIT = 10000;
     static DEFAULT_GROUP_LIMIT = 80;
-    static DEFAULT_OPEN_GROUP_LIMIT = 10;
-    static MAX_NUMBER_OPENED_GROUPS = 10;
+    static DEFAULT_OPEN_GROUP_LIMIT = 10; // TODO: remove ?
+    static withCache = true;
 
     /**
      * @param {RelationalModelParams} params
@@ -127,6 +142,7 @@ export class RelationalModel extends Model {
         this.config = {
             isMonoRecord: false,
             context: {},
+            fieldsToAggregate: Object.keys(params.config.activeFields), // active fields by default
             ...params.config,
             isRoot: true,
         };
@@ -143,6 +159,7 @@ export class RelationalModel extends Model {
         this.activeIdsLimit = params.activeIdsLimit || Number.MAX_SAFE_INTEGER;
         this.specialDataCaches = markRaw(params.state?.specialDataCaches || {});
         this.useSendBeaconToSaveUrgently = params.useSendBeaconToSaveUrgently || false;
+        this.withCache = this.constructor.withCache && this.env.config?.cache;
 
         this._urgentSave = false;
     }
@@ -184,8 +201,11 @@ export class RelationalModel extends Model {
             this.config = config;
         }
         this.hooks.onWillLoadRoot(config);
-        const data = await this.keepLast.add(this._loadData(config));
+        const rootLoadDef = new Deferred();
+        const cache = this._getCacheParams(config, rootLoadDef);
+        const data = await this.keepLast.add(this._loadData(config, cache));
         this.root = this._createRoot(config, data);
+        rootLoadDef.resolve({ root: this.root, loadId: config.loadId });
         this.config = config;
         await this.hooks.onRootLoaded(this.root);
     }
@@ -258,6 +278,72 @@ export class RelationalModel extends Model {
         return new this.constructor.DynamicRecordList(this, config, data);
     }
 
+    _getCacheParams(config, rootLoadDef) {
+        if (!this.withCache) {
+            return;
+        }
+        if (
+            !this.isReady || // first load of the model
+            // monorecord, loading a different id, or creating a new record (onchange)
+            (config.isMonoRecord && (this.root.config.resId !== config.resId || !config.resId))
+        ) {
+            return {
+                type: "disk",
+                update: "always",
+                callback: async (result, hasChanged) => {
+                    if (!hasChanged) {
+                        return;
+                    }
+                    const { root, loadId } = await rootLoadDef;
+                    if (root.id !== this.root.id) {
+                        // The root id might have changed, either because:
+                        //  1) the user already changed the domain and a second load has been done
+                        //  2) there was no data, so we reloaded directly with the sample orm
+                        // In the first case, there's nothing to do, we can ignore this update. We
+                        // have to deal with the second case:
+                        if (this.useSampleModel) {
+                            // We displayed sample data from the cache, but the rpc returned records
+                            // or groups => leave sample mode, forget previous groups and update
+                            this.useSampleModel = false;
+                            if (this.root.config.groupBy.length) {
+                                delete this.root.config.currentGroups;
+                                result = await this._postprocessReadGroup(this.root.config, result);
+                            }
+                            this.root._setData(result);
+                        }
+                        return;
+                    }
+                    if (loadId !== this.root.config.loadId) {
+                        // Avoid updating if another load was already done (e.g. a sort in a list)
+                        return;
+                    }
+                    if (root.config.isMonoRecord) {
+                        if (!root.config.resId) {
+                            // result is the response of the onchange rpc
+                            return root._setData(result.value);
+                        }
+                        // result is the response of a web_read rpc
+                        if (!result.length) {
+                            // we read a record that no longer exists
+                            throw new FetchRecordError([root.config.resId]);
+                        }
+                        return root._setData(result[0]);
+                    }
+
+                    // multi record case: either grouped or ungrouped
+                    if (root.config.groupBy.length) {
+                        // result is the response of a web_read_group rpc
+                        // in case there're less groups, we don't want to keep displaying groups
+                        // that are no longer there => forget previous groups
+                        delete this.root.config.currentGroups;
+                        result = await this._postprocessReadGroup(root.config, result);
+                    }
+                    root._setData(result);
+                },
+            };
+        }
+    }
+
     /**
      * @param {RelationalModelConfig} currentConfig
      * @param {Partial<SearchParams>} params
@@ -268,6 +354,7 @@ export class RelationalModel extends Model {
         const config = Object.assign({}, currentConfig);
 
         config.context = "context" in params ? params.context : config.context;
+        config.context = { ...config.context };
         if (currentConfig.isMonoRecord) {
             config.resId = "resId" in params ? params.resId : config.resId;
             config.resIds = "resIds" in params ? params.resIds : config.resIds;
@@ -335,20 +422,16 @@ export class RelationalModel extends Model {
     /**
      *
      * @param {RelationalModelConfig} config
+     * @param {Object} [cache]
      */
-    async _loadData(config) {
+    async _loadData(config, cache) {
+        config.loadId = getId("load");
         if (config.isMonoRecord) {
             const evalContext = getBasicEvalContext(config);
             if (!config.resId) {
-                return this._loadNewRecord(config, { evalContext });
+                return this._loadNewRecord(config, { evalContext, cache });
             }
-            const records = await this._loadRecords(
-                {
-                    ...config,
-                    resIds: [config.resId],
-                },
-                evalContext
-            );
+            const records = await this._loadRecords(config, evalContext, cache);
             return records[0];
         }
         if (config.resIds) {
@@ -357,7 +440,7 @@ export class RelationalModel extends Model {
             return this._loadRecords({ ...config, resIds });
         }
         if (config.groupBy.length) {
-            return this._loadGroupedList(config);
+            return this._loadGroupedList(config, cache);
         }
         Object.assign(config, {
             limit: config.limit || this.initialLimit,
@@ -367,18 +450,19 @@ export class RelationalModel extends Model {
         if (config.countLimit !== Number.MAX_SAFE_INTEGER) {
             config.countLimit = Math.max(config.countLimit, config.offset + config.limit);
         }
-        const { records, length } = await this._loadUngroupedList(config);
+        const { records, length } = await this._loadUngroupedList(config, cache);
         if (config.offset && !records.length) {
             config.offset = 0;
-            return this._loadData(config);
+            return this._loadData(config, cache);
         }
         return { records, length };
     }
 
     /**
      * @param {RelationalModelConfig} config
+     * @param {Object} [cache]
      */
-    async _loadGroupedList(config) {
+    async _loadGroupedList(config, cache) {
         config.offset = config.offset || 0;
         config.limit = config.limit || this.initialGroupsLimit;
         if (!config.limit) {
@@ -387,132 +471,124 @@ export class RelationalModel extends Model {
                 : this.constructor.DEFAULT_GROUP_LIMIT;
         }
         config.groups = config.groups || {};
-        const firstGroupByName = config.groupBy[0].split(":")[0];
-        if (firstGroupByName.includes(".")) {
-            if (!config.fields[firstGroupByName]) {
-                await this._getPropertyDefinition(config, firstGroupByName);
-            }
-            const propertiesFieldName = firstGroupByName.split(".")[0];
-            if (!config.activeFields[propertiesFieldName]) {
-                // add the properties field so we load its data when reading the records
-                // so when we drag and drop we don't need to fetch the value of the record
-                config.activeFields[propertiesFieldName] = makeActiveField();
-            }
-        }
-        const response = await this._webReadGroup(config);
-        const { groups: groupsData, length } = response;
-        const groupBy = config.groupBy.slice(1);
-        const groupByField = config.fields[config.groupBy[0].split(":")[0]];
+
+        const response = await this._webReadGroup(config, cache);
+        return this._postprocessReadGroup(config, response);
+    }
+
+    async _postprocessReadGroup(config, { groups, length }) {
         const commonConfig = {
             resModel: config.resModel,
             fields: config.fields,
             activeFields: config.activeFields,
+            fieldsToAggregate: config.fieldsToAggregate,
+            offset: 0,
         };
-        let groupRecordConfig;
-        const groupRecordResIds = [];
-        if (this.groupByInfo[firstGroupByName]) {
-            groupRecordConfig = {
-                ...this.groupByInfo[firstGroupByName],
-                resModel: config.fields[firstGroupByName].relation,
-                context: {},
-            };
-        }
-        const proms = [];
-        let nbOpenGroups = 0;
+        const extractGroups = async (currentConfig, groupsData) => {
+            const groupByFieldName = currentConfig.groupBy[0].split(":")[0];
+            if (groupByFieldName.includes(".")) {
+                if (!config.fields[groupByFieldName]) {
+                    await this._getPropertyDefinition(config, groupByFieldName);
+                }
+                const propertiesFieldName = groupByFieldName.split(".")[0];
+                if (!config.activeFields[propertiesFieldName]) {
+                    // add the properties field so we load its data when reading the records
+                    // so when we drag and drop we don't need to fetch the value of the record
+                    config.activeFields[propertiesFieldName] = makeActiveField();
+                }
+            }
+            const nextLevelGroupBy = currentConfig.groupBy.slice(1);
+            const groups = [];
 
-        const groups = [];
-        for (const groupData of groupsData) {
-            const group = extractInfoFromGroupData(groupData, config.groupBy, config.fields);
-            if (!config.groups[group.value]) {
-                config.groups[group.value] = {
-                    ...commonConfig,
-                    groupByFieldName: groupByField.name,
-                    isFolded:
-                        "__fold" in groupData ? groupData.__fold : !config.openGroupsByDefault,
-                    extraDomain: false,
-                    value: group.value,
-                    list: {
-                        ...commonConfig,
-                        groupBy,
-                    },
+            let groupRecordConfig;
+            if (this.groupByInfo[groupByFieldName]) {
+                groupRecordConfig = {
+                    ...this.groupByInfo[groupByFieldName],
+                    resModel: currentConfig.fields[groupByFieldName].relation,
+                    context: {},
                 };
-                if (isRelational(config.fields[firstGroupByName]) && !group.value) {
-                    // fold the "unset" group by default when grouped by many2one
-                    config.groups[group.value].isFolded = true;
+            }
+
+            for (const groupData of groupsData) {
+                const group = extractInfoFromGroupData(
+                    groupData,
+                    currentConfig.groupBy,
+                    currentConfig.fields,
+                    currentConfig.domain
+                );
+                if (!currentConfig.groups[group.value]) {
+                    const isFolded =
+                        !Object.hasOwn(groupData, "__records") &&
+                        !Object.hasOwn(groupData, "__groups");
+                    currentConfig.groups[group.value] = {
+                        ...commonConfig,
+                        groupByFieldName,
+                        isFolded: isFolded,
+                        extraDomain: false,
+                        value: group.value,
+                        list: {
+                            ...commonConfig,
+                            groupBy: nextLevelGroupBy,
+                            groups: {},
+                            limit:
+                                nextLevelGroupBy.length === 0
+                                    ? this.initialLimit
+                                    : this.initialGroupsLimit ||
+                                      this.constructor.DEFAULT_GROUP_LIMIT,
+                        },
+                    };
+                }
+
+                const groupConfig = currentConfig.groups[group.value];
+                groupConfig.list.orderBy = currentConfig.orderBy;
+                groupConfig.initialDomain = group.domain;
+                if (groupConfig.extraDomain) {
+                    groupConfig.list.domain = Domain.and([
+                        group.domain,
+                        groupConfig.extraDomain,
+                    ]).toList();
+                } else {
+                    groupConfig.list.domain = group.domain;
+                }
+                const context = {
+                    ...currentConfig.context,
+                    [`default_${groupByFieldName}`]: group.serverValue,
+                };
+                groupConfig.list.context = context;
+                groupConfig.context = context;
+                if (nextLevelGroupBy.length) {
+                    if (!groupConfig.isFolded) {
+                        const { groups, length } = groupData.__groups;
+                        group.groups = await extractGroups(groupConfig.list, groups);
+                        group.length = length;
+                    } else {
+                        group.groups = [];
+                    }
+                } else {
+                    if (!groupConfig.isFolded) {
+                        group.records = groupData.__records;
+                        group.length = groupData.__count;
+                    } else {
+                        group.records = [];
+                    }
+                }
+                if (Object.hasOwn(groupData, "__offset")) {
+                    groupConfig.list.offset = group.__offset;
                 }
                 if (groupRecordConfig) {
-                    config.groups[group.value].record = {
+                    groupConfig.record = {
                         ...groupRecordConfig,
                         resId: group.value ?? false,
                     };
                 }
+                groups.push(group);
             }
-            if (groupRecordConfig) {
-                const resId = config.groups[group.value].record.resId;
-                if (resId) {
-                    groupRecordResIds.push(resId);
-                }
-            }
-            const groupConfig = config.groups[group.value];
-            groupConfig.list.orderBy = config.orderBy;
-            groupConfig.initialDomain = group.domain;
-            if (groupConfig.extraDomain) {
-                groupConfig.list.domain = Domain.and([
-                    group.domain,
-                    groupConfig.extraDomain,
-                ]).toList();
-            } else {
-                groupConfig.list.domain = group.domain;
-            }
-            const context = {
-                ...config.context,
-                [`default_${firstGroupByName}`]: group.serverValue,
-            };
-            groupConfig.list.context = context;
-            groupConfig.context = context;
-            if (groupBy.length) {
-                group.groups = [];
-            } else {
-                group.records = [];
-            }
-            if (!groupConfig.isFolded) {
-                nbOpenGroups++;
-                if (nbOpenGroups > this.constructor.MAX_NUMBER_OPENED_GROUPS) {
-                    groupConfig.isFolded = true;
-                }
-            }
-            if (!groupConfig.isFolded && group.count > 0) {
-                const prom = this._loadData(groupConfig.list).then((response) => {
-                    if (groupBy.length) {
-                        group.groups = response ? response.groups : [];
-                        group.length = response ? response.length : 0;
-                    } else {
-                        group.records = response ? response.records : [];
-                    }
-                });
-                proms.push(prom);
-            }
-            groups.push(group);
-        }
-        if (groupRecordConfig && Object.keys(groupRecordConfig.activeFields).length) {
-            const prom = this._loadRecords({
-                ...groupRecordConfig,
-                resIds: groupRecordResIds,
-            }).then((records) => {
-                for (const group of groups) {
-                    if (!group.value) {
-                        group.values = { id: false };
-                        continue;
-                    }
-                    group.values = records.find((r) => group.value && r.id === group.value);
-                }
-            });
-            proms.push(prom);
-        }
-        await Promise.all(proms);
 
-        // if a group becomes empty at some point (e.g. we dragged its last record out of it), and the view is reloaded
-        // with the same domain and groupbys, we want to keep the empty group in the UI
+            return groups;
+        };
+
+        groups = await extractGroups(config, groups);
+
         const params = JSON.stringify([
             config.domain,
             config.groupBy,
@@ -556,9 +632,11 @@ export class RelationalModel extends Model {
     /**
      * @param {RelationalModelConfig} config
      * @param {Context} evalContext
+     * @param {Object} [cache]
      */
-    async _loadRecords(config, evalContext = config.context) {
-        const { resModel, resIds, activeFields, fields, context } = config;
+    async _loadRecords(config, evalContext = config.context, cache) {
+        const { resModel, activeFields, fields, context } = config;
+        const resIds = config.resId ? [config.resId] : config.resIds;
         if (!resIds.length) {
             return [];
         }
@@ -568,7 +646,8 @@ export class RelationalModel extends Model {
                 context: { bin_size: true, ...context },
                 specification: fieldSpec,
             };
-            const records = await this.orm.webRead(resModel, resIds, kwargs);
+            const orm = cache ? this.orm.cache(cache) : this.orm;
+            const records = await orm.webRead(resModel, resIds, kwargs);
             if (!records.length) {
                 throw new FetchRecordError(resIds);
             }
@@ -584,8 +663,9 @@ export class RelationalModel extends Model {
      * of unity read RPC.
      *
      * @param {RelationalModelConfig} config
+     * @param {Object} [cache]
      */
-    async _loadUngroupedList(config) {
+    async _loadUngroupedList(config, cache) {
         const orderBy = config.orderBy.filter((o) => o.name !== "__count");
         const kwargs = {
             specification: getFieldsSpec(config.activeFields, config.fields, config.context),
@@ -596,7 +676,8 @@ export class RelationalModel extends Model {
             count_limit:
                 config.countLimit !== Number.MAX_SAFE_INTEGER ? config.countLimit + 1 : undefined,
         };
-        return this.orm.webSearchRead(config.resModel, config.domain, kwargs);
+        const orm = cache ? this.orm.cache(cache) : this.orm;
+        return orm.webSearchRead(config.resModel, config.domain, kwargs);
     }
 
     /**
@@ -606,7 +687,7 @@ export class RelationalModel extends Model {
      */
     async _onchange(
         config,
-        { changes = {}, fieldNames = [], evalContext = config.context, onError }
+        { changes = {}, fieldNames = [], evalContext = config.context, onError, cache }
     ) {
         const { fields, activeFields, resModel, resId } = config;
         let context = config.context;
@@ -618,7 +699,8 @@ export class RelationalModel extends Model {
         const args = [resId ? [resId] : [], changes, fieldNames, spec];
         let response;
         try {
-            response = await this.orm.call(resModel, "onchange", args, { context });
+            const orm = cache ? this.orm.cache(cache) : this.orm;
+            response = await orm.call(resModel, "onchange", args, { context });
         } catch (e) {
             if (onError) {
                 return void onError(e);
@@ -626,17 +708,19 @@ export class RelationalModel extends Model {
             throw e;
         }
         if (response.warning) {
-            const { type, title, message, className, sticky } = response.warning;
-            if (type === "dialog") {
-                this.dialog.add(WarningDialog, { title, message });
-            } else {
-                this.notification.add(message, {
-                    className,
-                    sticky,
-                    title,
-                    type: "warning",
-                });
-            }
+            Promise.resolve(this.hooks.onWillDisplayOnchangeWarning(response.warning)).then(() => {
+                const { type, title, message, className, sticky } = response.warning;
+                if (type === "dialog") {
+                    this.dialog.add(WarningDialog, { title, message });
+                } else {
+                    this.notification.add(message, {
+                        className,
+                        sticky,
+                        title,
+                        type: "warning",
+                    });
+                }
+            });
         }
         return response.value;
     }
@@ -709,43 +793,63 @@ export class RelationalModel extends Model {
 
     /**
      * @param {RelationalModelConfig} config
+     * @param {Object} cache
      */
-    async _webReadGroup(config) {
-        const groupBy = config.groupBy[0];
-        const aggregates = [
-            "__count",
-            ...getAggregateSpecifications(
-                pick(
-                    config.fields,
-                    ...Object.keys(config.activeFields).filter((fname) => fname != groupBy)
-                )
-            ),
-        ];
-        const orderBy = [];
-        let groupByInsideOrder = false;
-        for (const { name, asc } of config.orderBy) {
-            if (name === groupBy.split(":")[0]) {
-                groupByInsideOrder = true;
-                orderBy.push({ name: groupBy, asc });
-            } else {
-                for (const agg of aggregates) {
-                    if (agg.split(":")[0] === name) {
-                        orderBy.push({ name: agg, asc });
-                        break;
-                    }
+    async _webReadGroup(config, cache) {
+        function getGroupInfo(groups) {
+            return Object.values(groups).map((group) => {
+                const field = group.fields[group.groupByFieldName];
+                const value =
+                    field.type !== "many2many"
+                        ? getGroupServerValue(field, group.value)
+                        : group.value;
+                if (group.isFolded) {
+                    return { value, folded: group.isFolded };
+                } else {
+                    return {
+                        value,
+                        folded: group.isFolded,
+                        limit: group.list.limit,
+                        offset: group.list.offset,
+                        progressbar_domain: group.extraDomain,
+                        groups: group.list.groups && getGroupInfo(group.list.groups),
+                    };
                 }
+            });
+        }
+        const aggregates = getAggregateSpecifications(
+            pick(config.fields, ...config.fieldsToAggregate)
+        );
+        const currentGroupInfos = getGroupInfo(config.groups);
+        const { activeFields, fields } = config;
+        const evalContext = getBasicEvalContext(config);
+        const unfoldReadSpecification = getFieldsSpec(activeFields, fields, evalContext);
+
+        const groupByReadSpecification = {};
+        for (const groupBy of config.groupBy) {
+            const groupInfo = this.groupByInfo[groupBy];
+            if (groupInfo) {
+                const { activeFields, fields } = this.groupByInfo[groupBy];
+                groupByReadSpecification[groupBy] = getFieldsSpec(
+                    activeFields,
+                    fields,
+                    evalContext
+                );
             }
         }
-        // To always have a complete order, if an explicit order is specify
-        if (orderBy.length > 0 && !groupByInsideOrder) {
-            orderBy.push({ name: groupBy, asc: true });
-        }
 
-        return this.orm.webReadGroup(config.resModel, config.domain, [groupBy], aggregates, {
-            order: orderByToString(orderBy),
-            offset: config.offset,
+        const params = {
             limit: config.limit !== Number.MAX_SAFE_INTEGER ? config.limit : undefined,
+            offset: config.offset,
+            order: orderByToString(config.orderBy),
+            auto_unfold: config.openGroupsByDefault,
+            opening_info: currentGroupInfos,
+            unfold_read_specification: unfoldReadSpecification,
+            unfold_read_default_limit: this.initialLimit,
+            groupby_read_specification: groupByReadSpecification,
             context: { read_group_expand: true, ...config.context },
-        });
+        };
+        const orm = cache ? this.orm.cache(cache) : this.orm;
+        return orm.webReadGroup(config.resModel, config.domain, config.groupBy, aggregates, params);
     }
 }

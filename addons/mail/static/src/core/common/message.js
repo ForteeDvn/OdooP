@@ -29,18 +29,18 @@ import { ActionSwiper } from "@web/core/action_swiper/action_swiper";
 import { hasTouch, isMobileOS } from "@web/core/browser/feature_detection";
 import { Dropdown } from "@web/core/dropdown/dropdown";
 import { useDropdownState } from "@web/core/dropdown/dropdown_hooks";
-import { DropdownItem } from "@web/core/dropdown/dropdown_item";
 import { _t } from "@web/core/l10n/translation";
 import { usePopover } from "@web/core/popover/popover_hook";
 import { useService } from "@web/core/utils/hooks";
 import { createElementWithContent } from "@web/core/utils/html";
-import { url } from "@web/core/utils/urls";
+import { getOrigin, url } from "@web/core/utils/urls";
 import { useMessageActions } from "./message_actions";
 import { cookie } from "@web/core/browser/cookie";
 import { rpc } from "@web/core/network/rpc";
-import { MessageActionMenuMobile } from "./message_action_menu_mobile";
 import { discussComponentRegistry } from "./discuss_component_registry";
 import { NotificationMessage } from "./notification_message";
+import { useLongPress } from "@mail/utils/common/hooks";
+import { ActionList } from "./action_list";
 
 /**
  * @typedef {Object} Props
@@ -60,11 +60,11 @@ export class Message extends Component {
     static SHADOW_HIGHLIGHT_COLOR = "#e99d00bf";
     static SHADOW_LINK_HOVER_COLOR = "#564b79";
     static components = {
+        ActionList,
         ActionSwiper,
         AttachmentList,
         Composer,
         Dropdown,
-        DropdownItem,
         ImStatus,
         MessageInReply,
         MessageLinkPreviewList,
@@ -105,11 +105,16 @@ export class Message extends Component {
             expandOptions: false,
             emailHeaderOpen: false,
             showTranslation: false,
-            actionMenuMobileOpen: false,
         });
         /** @type {ShadowRoot} */
         this.shadowRoot;
         this.root = useRef("root");
+        if (isMobileOS()) {
+            useLongPress("root", {
+                action: () => this.openMobileActions(),
+                predicate: () => !this.isEditing,
+            });
+        }
         onWillUpdateProps((nextProps) => {
             this.props.registerMessageRef?.(this.props.message, null);
         });
@@ -215,6 +220,7 @@ export class Message extends Component {
 
     get attClass() {
         return {
+            "user-select-none": isMobileOS(),
             [this.props.className]: true,
             "o-card p-2 ps-1 mx-1 mt-1 mb-1 border border-dark shadow-sm rounded-3":
                 this.props.asCard,
@@ -230,15 +236,15 @@ export class Message extends Component {
                 !this.props.asCard,
             "px-1": this.props.isInChatWindow,
             "opacity-50": this.props.thread?.composer.replyToMessage?.notEq(this.props.message),
-            "o-actionMenuMobileOpen": this.state.actionMenuMobileOpen,
+            "o-actionMenuMobileOpen": this.ui.isSmall && this.optionsDropdown.isOpen,
             "o-editing": this.isEditing,
         };
     }
 
     get authorAvatarAttClass() {
         return {
-            o_object_fit_contain: this.props.message.author?.is_company,
-            o_object_fit_cover: !this.props.message.author?.is_company,
+            "object-fit-contain": this.props.message.author_id?.is_company,
+            "object-fit-cover": !this.props.message.author_id?.is_company,
         };
     }
 
@@ -246,15 +252,14 @@ export class Message extends Component {
         if (
             this.message.message_type &&
             this.message.message_type.includes("email") &&
-            !["partner", "guest"].includes(this.message.author?.type)
+            !this.message.author_id &&
+            !this.message.author_guest_id
         ) {
             return url("/mail/static/src/img/email_icon.png");
         }
-
         if (this.message.author) {
             return this.message.author.avatarUrl;
         }
-
         return this.store.DEFAULT_AVATAR;
     }
 
@@ -395,8 +400,7 @@ export class Message extends Component {
         }
         const editedEl = bodyEl.querySelector(".o-mail-Message-edited");
         editedEl?.replaceChildren(renderToElement("mail.Message.edited"));
-        const linkEls = bodyEl.querySelectorAll(".o_channel_redirect");
-        for (const linkEl of linkEls) {
+        for (const linkEl of bodyEl.querySelectorAll(".o_channel_redirect")) {
             const text = linkEl.textContent.substring(1); // remove '#' prefix
             const icon = linkEl.classList.contains("o_channel_redirect_asThread")
                 ? "fa fa-comments-o"
@@ -404,6 +408,16 @@ export class Message extends Component {
             const iconEl = renderToElement("mail.Message.mentionedChannelIcon", { icon });
             linkEl.replaceChildren(iconEl);
             linkEl.insertAdjacentText("beforeend", ` ${text}`);
+        }
+        for (const el of bodyEl.querySelectorAll(".o_message_redirect")) {
+            // only transform links targetting the same database
+            if (el.getAttribute("href")?.startsWith(getOrigin())) {
+                const message = this.store["mail.message"].get(el.dataset.oeId);
+                if (message?.thread?.displayName) {
+                    el.classList.add("o_message_redirect_transformed");
+                    el.replaceChildren(renderToElement("mail.Message.messageLink", { message }));
+                }
+            }
         }
     }
 
@@ -436,18 +450,7 @@ export class Message extends Component {
             return;
         }
         ev?.stopPropagation();
-        this.state.actionMenuMobileOpen = true;
-        this.dialog.add(
-            MessageActionMenuMobile,
-            {
-                message: this.props.message,
-                thread: this.props.thread,
-                isFirstMessage: this.props.isFirstMessage,
-                openReactionMenu: () => this.openReactionMenu(),
-                state: this.state,
-            },
-            { context: this, onClose: () => (this.state.actionMenuMobileOpen = false) }
-        );
+        this.optionsDropdown.open();
     }
 
     openReactionMenu(reaction) {

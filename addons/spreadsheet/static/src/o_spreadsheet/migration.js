@@ -57,7 +57,11 @@ migrationStepRegistry.add("18.4.10", {
     migrate(data) {
         for (const globalFilter of data.globalFilters || []) {
             if (globalFilter.type === "text" && typeof globalFilter.defaultValue == "string") {
-                globalFilter.defaultValue = [globalFilter.defaultValue];
+                if (globalFilter.defaultValue === "") {
+                    delete globalFilter.defaultValue;
+                } else {
+                    globalFilter.defaultValue = [globalFilter.defaultValue];
+                }
             }
             if (globalFilter.type === "text" && globalFilter.rangeOfAllowedValues) {
                 globalFilter.rangesOfAllowedValues = [globalFilter.rangeOfAllowedValues];
@@ -89,6 +93,66 @@ migrationStepRegistry.add("18.4.12", {
         for (const globalFilter of data.globalFilters || []) {
             if (globalFilter.defaultValue?.length === 0) {
                 delete globalFilter.defaultValue;
+            }
+        }
+        return data;
+    },
+});
+
+const defaultValueMap = {
+    last_week: "last_7_days",
+    last_month: "last_30_days",
+    last_three_months: "last_90_days",
+    last_year: "last_12_months",
+};
+
+migrationStepRegistry.add("18.4.13", {
+    migrate(data) {
+        for (const globalFilter of data.globalFilters || []) {
+            if (["last_six_month", "last_three_years"].includes(globalFilter.defaultValue)) {
+                delete globalFilter.defaultValue;
+            }
+            if (globalFilter.defaultValue in defaultValueMap) {
+                globalFilter.defaultValue = defaultValueMap[globalFilter.defaultValue];
+            }
+        }
+        return data;
+    },
+});
+
+migrationStepRegistry.add("18.4.14", {
+    migrate(data) {
+        for (const globalFilter of data.globalFilters || []) {
+            delete globalFilter.rangeType;
+            delete globalFilter.disabledPeriods;
+        }
+        return data;
+    },
+});
+
+migrationStepRegistry.add("18.5.10", {
+    migrate(data) {
+        for (const globalFilter of data.globalFilters || []) {
+            if (globalFilter.type === "relation" && globalFilter.defaultValue) {
+                const operator = globalFilter.includeChildren ? "child_of" : "in";
+                delete globalFilter.includeChildren;
+                globalFilter.defaultValue = {
+                    operator,
+                    ids: globalFilter.defaultValue,
+                };
+            } else if (globalFilter.type === "text" && globalFilter.defaultValue) {
+                globalFilter.defaultValue = {
+                    operator: "ilike",
+                    strings: globalFilter.defaultValue,
+                };
+            } else if (globalFilter.type === "boolean" && globalFilter.defaultValue) {
+                if (globalFilter.defaultValue.length === 2) {
+                    delete globalFilter.defaultValue; // [true, false] no longer supported
+                } else {
+                    globalFilter.defaultValue = {
+                        operator: globalFilter.defaultValue[0] ? "set" : "not set",
+                    };
+                }
             }
         }
         return data;

@@ -4,8 +4,9 @@ from collections import defaultdict
 import contextlib
 
 from odoo import _, api, Command, fields, models, modules, tools
+from odoo.exceptions import UserError
 from odoo.http import request
-from odoo.tools import email_normalize
+from odoo.tools import email_normalize, str2bool
 from odoo.addons.mail.tools.discuss import Store
 
 
@@ -36,6 +37,30 @@ class ResUsers(models.Model):
     presence_ids = fields.One2many("mail.presence", "user_id", groups="base.group_system")
     # sudo: res.users - can access presence of accessible user
     im_status = fields.Char("IM Status", compute="_compute_im_status", compute_sudo=True)
+    manual_im_status = fields.Selection(
+        [("away", "Away"), ("busy", "Do Not Disturb"), ("offline", "Offline")],
+        string="IM status manually set by the user",
+    )
+
+    outgoing_mail_server_id = fields.Many2one(
+        "ir.mail_server",
+        "Outgoing Mail Server",
+        compute='_compute_outgoing_mail_server_id',
+        groups='base.group_user',
+    )
+    outgoing_mail_server_type = fields.Selection(
+        [('default', 'Default')],
+        "Outgoing Mail Server Type",
+        compute='_compute_outgoing_mail_server_id',
+        required=True,
+        default='default',
+        groups='base.group_user',
+    )
+    has_external_mail_server = fields.Boolean(compute='_compute_has_external_mail_server')
+
+    def _compute_has_external_mail_server(self):
+        self.has_external_mail_server = self.env['ir.config_parameter'].sudo().get_param(
+            'base_setup.default_external_email_server')
 
     _notification_type = models.Constraint(
         "CHECK (notification_type = 'email' OR NOT share)",
@@ -64,10 +89,14 @@ class ResUsers(models.Model):
         new_portal_users.notification_type = 'email'
         new_portal_users.write({"group_ids": [Command.unlink(inbox_group_id)]})
 
-    @api.depends("presence_ids.status")
+    @api.depends("manual_im_status", "presence_ids.status")
     def _compute_im_status(self):
         for user in self:
-            user.im_status = user.presence_ids.status or "offline"
+            user.im_status = (
+                "offline"
+                if user.presence_ids.status in ["offline", False]
+                else user.manual_im_status or user.presence_ids.status
+            )
 
     def _inverse_notification_type(self):
         inbox_group = self.env.ref('mail.group_mail_notification_type_inbox')
@@ -79,6 +108,26 @@ class ResUsers(models.Model):
     def _compute_can_edit_role(self):
         self.can_edit_role = self.env["res.role"].sudo(False).has_access("write")
 
+    @api.depends("email")
+    def _compute_outgoing_mail_server_id(self):
+        mail_servers = self.env['ir.mail_server'].sudo().search(fields.Domain.AND([
+            [('from_filter', 'ilike', '_@_')],
+            fields.Domain.OR([[
+                ('from_filter', '=', user.email),
+                ('smtp_user', '=', user.email),
+                ('owner_user_id', '=', user._origin.id),
+            ] for user in self]),
+        ]))
+        mail_servers = {m.owner_user_id: m for m in mail_servers}
+        for user in self:
+            server = mail_servers.get(user) or self.env['ir.mail_server']
+            user.outgoing_mail_server_id = server.id
+            user.outgoing_mail_server_type = self._get_personal_server_type(server)
+
+    @api.model
+    def _get_personal_server_type(self, smtp_server):
+        return 'default'
+
     # ------------------------------------------------------------
     # CRUD
     # ------------------------------------------------------------
@@ -89,6 +138,9 @@ class ResUsers(models.Model):
             "can_edit_role",
             "notification_type",
             "role_ids",
+            "has_external_mail_server",
+            "outgoing_mail_server_id",
+            "outgoing_mail_server_type",
         ]
 
     @property
@@ -101,7 +153,7 @@ class ResUsers(models.Model):
         users = super().create(vals_list)
 
         # log a portal status change (manual tracking)
-        log_portal_access = not self._context.get('mail_create_nolog') and not self._context.get('mail_notrack')
+        log_portal_access = not self.env.context.get('mail_create_nolog') and not self.env.context.get('mail_notrack')
         if log_portal_access:
             for user in users:
                 if user._is_portal():
@@ -114,7 +166,7 @@ class ResUsers(models.Model):
         return users
 
     def write(self, vals):
-        log_portal_access = 'group_ids' in vals and not self._context.get('mail_create_nolog') and not self._context.get('mail_notrack')
+        log_portal_access = 'group_ids' in vals and not self.env.context.get('mail_create_nolog') and not self.env.context.get('mail_notrack')
         user_portal_access_dict = {
             user.id: user._is_portal()
             for user in self
@@ -168,13 +220,9 @@ class ResUsers(models.Model):
                     mail_values={'email_to': previous_email},
                     suggest_password_reset=False,
                 )
-        if 'notification_type' in vals:
+        if "notification_type" in vals:
             for user in user_notification_type_modified:
-                user._bus_send_store(
-                    user.partner_id,
-                    "notification_type",
-                    main_user_by_partner={user.partner_id: user},
-                )
+                Store(bus_channel=user).add(user, "notification_type").bus_send()
 
         return write_res
 
@@ -209,11 +257,9 @@ class ResUsers(models.Model):
                 'mail.mail_notification_light',
                 body_html,
                 add_context={
-                    # the 'mail_notification_light' expects a mail.message 'message' context, let's give it one
-                    'message': self.env['mail.message'].sudo().new(dict(body=body_html, record_name=user.name)),
                     'model_description': _('Account'),
-                    'company': user.company_id,
                 },
+                context_record=user,
             )
 
             vals = {
@@ -241,7 +287,7 @@ class ResUsers(models.Model):
 
     def _notify_security_setting_update_prepare_values(self, content, **kwargs):
         """"Prepare rendering values for the 'mail.account_security_alert' qweb template."""
-        reset_password_enabled = self.env['ir.config_parameter'].sudo().get_param("auth_signup.reset_password", True)
+        reset_password_enabled = str2bool(self.env['ir.config_parameter'].sudo().get_param("auth_signup.reset_password", True))
 
         values = {
             'browser': False,
@@ -316,14 +362,17 @@ class ResUsers(models.Model):
     def _init_store_data(self, store: Store):
         """Initialize the store of the user."""
         xmlid_to_res_id = self.env["ir.model.data"]._xmlid_to_res_id
+        # sudo: res.partner - exposing OdooBot data is considered acceptable
+        odoobot = self.env.ref("base.partner_root").sudo()
+        if not self.env.user._is_public():
+            odoobot = odoobot.with_prefetch((odoobot + self.env.user.partner_id).ids)
         store.add_global_values(
             action_discuss_id=xmlid_to_res_id("mail.action_discuss"),
             hasLinkPreviewFeature=self.env["mail.link.preview"]._is_link_preview_enabled(),
             internalUserGroupId=self.env.ref("base.group_user").id,
             mt_comment=xmlid_to_res_id("mail.mt_comment"),
             mt_note=xmlid_to_res_id("mail.mt_note"),
-            # sudo: res.partner - exposing OdooBot data is considered acceptable
-            odoobot=Store.One(self.env.ref("base.partner_root").sudo()),
+            odoobot=Store.One(odoobot),
         )
         if not self.env.user._is_public():
             settings = self.env["res.users.settings"]._find_or_create_for_user(self.env.user)
@@ -333,18 +382,24 @@ class ResUsers(models.Model):
                     [
                         "active",
                         "avatar_128",
-                        "isAdmin",
+                        "im_status",
+                        Store.One(
+                            "main_user_id",
+                            [
+                                Store.Attr("is_admin", lambda u: u._is_admin()),
+                                "notification_type",
+                                "share",
+                                "signature",
+                            ],
+                        ),
                         "name",
-                        "notification_type",
-                        "signature",
-                        "user",
                     ],
-                    main_user_by_partner={self.env.user.partner_id: self.env.user},
                 ),
                 settings=settings._res_users_settings_format(),
             )
         if guest := self.env["mail.guest"]._get_guest_from_context():
-            store.add_global_values(self_guest=Store.One(guest, ["avatar_128", "name"]))
+            # sudo() => adding current guest data is acceptable
+            store.add_global_values(self_guest=Store.One(guest.sudo(), ["avatar_128", "name"]))
 
     def _init_messaging(self, store: Store):
         self.ensure_one()
@@ -414,14 +469,20 @@ class ResUsers(models.Model):
                 elif record_id:
                     continue
 
+                # counter: record-based activities count as 1 (record is main)
+                # but free activities count as 'number of activities', each one
+                # is individual
+                count = 1 if (record_id and record_id in allowed_records.ids) else len(activities)
+                # update counters; note that "total" is actually the "todo" total
+                # not containing planned
                 if 'overdue' in activities.mapped('state'):
-                    model_activity_states[model_key]['overdue_count'] += 1
-                    model_activity_states[model_key]['total_count'] += 1
+                    model_activity_states[model_key]['overdue_count'] += count
+                    model_activity_states[model_key]['total_count'] += count
                 elif 'today' in activities.mapped('state'):
-                    model_activity_states[model_key]['today_count'] += 1
-                    model_activity_states[model_key]['total_count'] += 1
+                    model_activity_states[model_key]['today_count'] += count
+                    model_activity_states[model_key]['total_count'] += count
                 else:
-                    model_activity_states[model_key]['planned_count'] += 1
+                    model_activity_states[model_key]['planned_count'] += count
 
         model_ids = [self.env["ir.model"]._get_id(name) for name in activities_model_groups]
         user_activities = {}
@@ -436,6 +497,8 @@ class ResUsers(models.Model):
                 "model": model_name,
                 "type": "activity",
                 "icon": icon,
+                # activity more important than archived status, active_test is too broad
+                "domain": [('active', 'in', [True, False])] if model_name != "mail.activity" and "active" in Model else [],
                 "total_count": model_activity_states[model_name]['total_count'],
                 "today_count": model_activity_states[model_name]['today_count'],
                 "overdue_count": model_activity_states[model_name]['overdue_count'],
@@ -445,3 +508,130 @@ class ResUsers(models.Model):
             if model_name == 'mail.activity':
                 user_activities[model_name]['activity_ids'] = activities.ids
         return list(user_activities.values())
+
+    def _get_store_avatar_card_fields(self, target):
+        fields = ["name", "im_status", "share", "partner_id"]
+        if target.is_internal(self.env):
+            fields.extend(["email", "phone"])
+        return fields
+
+    # ------------------------------------------------------------
+    # Mail Servers
+    # ------------------------------------------------------------
+
+    @api.autovacuum
+    def _gc_personal_mail_servers(self):
+        """In case the user change their email, we need to delete the old personal servers."""
+        self.env['ir.mail_server'].with_context(active_test=False) \
+            .search([('owner_user_id', '!=', False)]) \
+            .filtered(lambda s: s.owner_user_id.outgoing_mail_server_id != s or not s.active) \
+            .unlink()
+
+    @api.model
+    def _get_mail_server_values(self, server_type):
+        return {}
+
+    @api.model
+    def action_setup_outgoing_mail_server(self, server_type):
+        """Configure the outgoing mail servers."""
+        user = self.env.user
+        if not user.has_external_mail_server:
+            raise UserError(_('You are not allowed to create a personal mail server.'))
+
+        if not user._is_internal():
+            raise UserError(_('Only internal users can configure a personal mail server.'))
+
+        existing_mail_server = self.env["ir.mail_server"].sudo() \
+            .with_context(active_test=False).search([("owner_user_id", "=", user.id)])
+
+        if server_type == 'default':
+            # Use the default server
+            if existing_mail_server:
+                existing_mail_server.unlink()
+
+            return {
+                "type": "ir.actions.client",
+                "tag": "display_notification",
+                "params": {
+                    "message": _("Switching back to the default server."),
+                    "type": "warning",
+                },
+            }
+
+        email = user.email
+        if not email:
+            raise UserError(_("Please set your email before connecting your mail server."))
+
+        normalized_email = tools.email_normalize(email)
+        if (
+            not normalized_email
+            or "@" not in normalized_email
+            # Be sure it's well parsed by `ir.mail_server`
+            or self.env["ir.mail_server"]._parse_from_filter(normalized_email)
+            != [normalized_email]
+        ):
+            raise UserError(_("Wrong email address %s.", email))
+
+        # Check that the user's email is not used by `mail.alias.domain` to avoid leaking the outgoing emails
+        alias_domain = self.env["mail.alias.domain"].sudo().search([])
+        cli_default_from = tools.config.get("email_from")
+        match_from_filter = self.env["ir.mail_server"]._match_from_filter
+        if (
+            any(match_from_filter(e, normalized_email) for e in alias_domain.mapped("default_from_email"))
+            or (cli_default_from and match_from_filter(cli_default_from, normalized_email))
+        ):
+            raise UserError(_("Your email address is used by an alias domain, and so you can not create a mail server for it."))
+
+        if (
+            server_type == user.outgoing_mail_server_type
+            and user.outgoing_mail_server_id.from_filter == normalized_email
+            and user.outgoing_mail_server_id.smtp_user == normalized_email
+        ):
+            # Re-connect the account
+            return self._get_mail_server_setup_end_action(user.outgoing_mail_server_id)
+
+        if existing_mail_server:
+            existing_mail_server.unlink()
+
+        values = {
+            # Will be un-archived once logged in
+            # Archived personal server will be deleted in GC CRON
+            # to clean pending connection that didn't finish
+            "active": False,
+            "name": _("%s's outgoing email", user.name),
+            "smtp_user": normalized_email,
+            "smtp_pass": False,
+            "from_filter": normalized_email,
+            "smtp_port": 587,
+            "smtp_encryption": "starttls",
+            "owner_user_id": user.id,
+            **self._get_mail_server_values(server_type),
+        }
+        smtp_server = self.env["ir.mail_server"].sudo().create(values)
+        return self._get_mail_server_setup_end_action(smtp_server)
+
+    @api.model
+    def action_test_outgoing_mail_server(self):
+        user = self.env.user
+        if not user.has_external_mail_server:
+            raise UserError(_('You are not allowed to test personal mail servers.'))
+
+        if not user.has_group('base.group_user'):
+            raise UserError(_('Only internal users can configure personal mail servers.'))
+
+        server_sudo = user.outgoing_mail_server_id.sudo()
+        if not server_sudo:
+            raise UserError(_('No mail server configured'))
+        server_sudo.test_smtp_connection()
+        return {
+            'type': 'ir.actions.client',
+            'tag': 'display_notification',
+            'params': {
+                'message': _('Connection Test Successful!'),
+                'type': 'success',
+            },
+        }
+
+    @api.model
+    def _get_mail_server_setup_end_action(self, smtp_server):
+        raise NotImplementedError()

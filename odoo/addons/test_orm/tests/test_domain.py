@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from freezegun import freeze_time
 from itertools import combinations
 
 from odoo.fields import Command, Domain
@@ -229,10 +230,10 @@ class TestDomain(TransactionExpressionCase):
         res_search = self._search(Child, [('link_sibling_id', 'not any', [('quantity', '>', 5)])])
         self.assertEqual(res_search, parent_1.child_ids[1] + parent_2.child_ids)
 
-        # Check any/not any traversing auto_join Many2one
-        self.assertFalse(Child._fields['link_sibling_id'].auto_join)
-        self.patch(Child._fields['link_sibling_id'], 'auto_join', True)
-        self.assertTrue(Child._fields['link_sibling_id'].auto_join)
+        # Check any/not any traversing bypass_search_access Many2one
+        self.assertFalse(Child._fields['link_sibling_id'].bypass_search_access)
+        self.patch(Child._fields['link_sibling_id'], 'bypass_search_access', True)
+        self.assertTrue(Child._fields['link_sibling_id'].bypass_search_access)
 
         res_search = self._search(Child, [('link_sibling_id', 'any', [('quantity', '>', 5)])])
         self.assertEqual(res_search, parent_1.child_ids[0])
@@ -299,10 +300,10 @@ class TestDomain(TransactionExpressionCase):
         res_search = self._search(Parent, [('child_ids', 'not any', [('quantity', '=', 1)])])
         self.assertEqual(res_search, parent_2 + parent_3)
 
-        # Check any/not any traversing auto_join Many2one
-        self.assertFalse(Parent._fields['child_ids'].auto_join)
-        self.patch(Parent._fields['child_ids'], 'auto_join', True)
-        self.assertTrue(Parent._fields['child_ids'].auto_join)
+        # Check any/not any traversing bypass_search_access Many2one
+        self.assertFalse(Parent._fields['child_ids'].bypass_search_access)
+        self.patch(Parent._fields['child_ids'], 'bypass_search_access', True)
+        self.assertTrue(Parent._fields['child_ids'].bypass_search_access)
 
         res_search = self._search(Parent, [('child_ids', 'any', [('quantity', '=', 1)])])
         self.assertEqual(res_search, parent_1)
@@ -311,7 +312,7 @@ class TestDomain(TransactionExpressionCase):
         self.assertEqual(res_search, parent_2 + parent_3)
 
     def test_anys_many2many(self):
-        # auto_join + without
+        # bypass_search_access + without
         Child = self.env['test_orm.any.child']
 
         child_1, child_2, child_3 = Child.create([
@@ -431,7 +432,7 @@ class TestDomainOptimize(TransactionCase):
         model = self.env['test_orm.bar']
         foo = model.foo.create({"name": "ok"})
         self.assertEqual(
-            Domain('foo', '=', foo.id).optimize(model, full=True),
+            Domain('foo', '=', foo.id).optimize_full(model),
             Domain('name', 'in', ["ok"]).optimize(model),
         )
         self.assertEqual(
@@ -471,7 +472,7 @@ class TestDomainOptimize(TransactionCase):
     def test_condition_optimize_any(self):
         model = self.env['test_orm.mixed']
 
-        domain = Domain('currency_id', 'any', model.currency_id._search([]))
+        domain = Domain('currency_id', 'any!', model.currency_id._search([]))
         self.assertIs(domain.optimize(model), domain, "Idempotent with a Query value")
 
         self.assertEqual(
@@ -570,7 +571,7 @@ class TestDomainOptimize(TransactionCase):
             "the condition should not be reduced to a constant",
         )
         self.assertEqual(
-            Domain('important', 'not in', [True, False]).optimize(model, full=True),
+            Domain('important', 'not in', [True, False]).optimize_full(model),
             Domain.FALSE,
         )
         self.assertEqual(
@@ -582,7 +583,7 @@ class TestDomainOptimize(TransactionCase):
             is_important,
         )
         self.assertEqual(
-            Domain('important', 'in', [0, 2]).optimize(model, full=True),
+            Domain('important', 'in', [0, 2]).optimize_full(model),
             Domain.TRUE,
         )
         self.assertEqual(
@@ -591,7 +592,7 @@ class TestDomainOptimize(TransactionCase):
             "the condition should not be reduced to a constant for active record",
         )
         self.assertEqual(
-            Domain('active', 'in', [True, False]).optimize(model, full=True),
+            Domain('active', 'in', [True, False]).optimize_full(model),
             Domain.TRUE,
         )
 
@@ -629,15 +630,24 @@ class TestDomainOptimize(TransactionCase):
         with self.assertRaises(ValueError):
             Domain('date', '>', 'hello').optimize(model)
 
+        with freeze_time('2024-01-05 13:05:00'):
+            domain = Domain('date', '>', 'today')
+            self.assertEqual(domain.optimize(model), domain)
+            self.assertEqual(domain.optimize_full(model), Domain('date', '>', date(2024, 1, 5)))
+            self.assertEqual(Domain('date', '>', '+12H').optimize_full(model), Domain('date', '>', date(2024, 1, 6)))
+            self.assertEqual(list(Domain('date', '=', 'today').optimize_full(model).value), [date(2024, 1, 5)])
+
     def test_condition_optimize_datetime(self):
         model = self.env['test_orm.mixed']
         self.assertEqual(
             Domain('moment', '=', date(2024, 1, 5)).optimize(model),
-            Domain('moment', 'in', OrderedSet([datetime(2024, 1, 5)])),
+            Domain('moment', '<', datetime(2024, 1, 5, second=1))
+            & Domain('moment', '>=', datetime(2024, 1, 5)),
         )
         self.assertEqual(
             Domain('moment', '=', '2024-01-05').optimize(model),
-            Domain('moment', 'in', OrderedSet([datetime(2024, 1, 5)])),
+            Domain('moment', '<', datetime(2024, 1, 5, second=1))
+            & Domain('moment', '>=', datetime(2024, 1, 5)),
         )
         self.assertEqual(
             Domain('moment', '=like', '2024%').optimize(model),
@@ -645,7 +655,7 @@ class TestDomainOptimize(TransactionCase):
         )
         self.assertEqual(
             Domain('moment', '>', '2024-01-01 10:00:00').optimize(model),
-            Domain('moment', '>', datetime(2024, 1, 1, 10)),
+            Domain('moment', '>=', datetime(2024, 1, 1, 10, second=1)),
         )
         self.assertEqual(
             Domain('moment', '>', '2024-01-01').optimize(model),
@@ -665,11 +675,71 @@ class TestDomainOptimize(TransactionCase):
         )
         self.assertEqual(
             Domain('moment', 'not in', ['2024-01-05', datetime(2023, 1, 1)]).optimize(model),
-            Domain('moment', 'not in', OrderedSet([datetime(2024, 1, 5), datetime(2023, 1, 1)])),
+            (
+                Domain('moment', 'in', OrderedSet([False]))
+                | Domain('moment', '<', datetime(2024, 1, 5))
+                | Domain('moment', '>=', datetime(2024, 1, 5, second=1))
+            ) & (
+                Domain('moment', 'in', OrderedSet([False]))
+                | Domain('moment', '<', datetime(2023, 1, 1))
+                | Domain('moment', '>=', datetime(2023, 1, 1, second=1))
+            ),
         )
 
         with self.assertRaises(ValueError):
             Domain('moment', '>', 'hello').optimize(model)
+
+        with freeze_time('2024-01-05 13:05:00'):
+            domain = Domain('moment', '>=', 'today')
+            self.assertEqual(domain.optimize(model), domain)
+            self.assertEqual(domain.optimize_full(model), Domain('moment', '>=', datetime(2024, 1, 5)))
+            self.assertEqual(Domain('moment', '>=', '+12H').optimize_full(model), Domain('moment', '>=', datetime(2024, 1, 6, 1, 5)))
+            today_domain = Domain('moment', '=', 'today').optimize_full(model)
+            self.assertIn(datetime(2024, 1, 5), [v for cond in today_domain.iter_conditions() for v in ([cond.value] if isinstance(cond.value, datetime) else cond.value)])
+
+    def test_condition_optimize_datetime_timezone(self):
+        model = self.env['test_orm.mixed'].with_context(tz='Europe/Brussels')
+        self.assertEqual(
+            Domain('moment', '>=', '2024-01-01 10:00:00').optimize(model),
+            Domain('moment', '>=', datetime(2024, 1, 1, 10)),
+            "Timezone should have no effect on datetime"
+        )
+        self.assertEqual(
+            Domain('moment', '>=', '2024-01-02').optimize(model),
+            Domain('moment', '>=', datetime(2024, 1, 1, 22)),
+            "Date should consider timezone of the user"
+        )
+
+    def test_condition_optimize_datetime_millisecond(self):
+        model = self.env['test_orm.mixed']
+        self.assertEqual(
+            Domain('moment', '=', '2024-01-05').optimize(model),
+            Domain('moment', '<', datetime(2024, 1, 5, second=1))
+            & Domain('moment', '>=', datetime(2024, 1, 5)),
+        )
+        self.assertEqual(
+            Domain('moment', '=', '2024-01-05 11:06:02.123').optimize(model),
+            Domain('moment', '<', datetime(2024, 1, 5, 11, 6, 3))
+            & Domain('moment', '>=', datetime(2024, 1, 5, 11, 6, 2)),
+        )
+        self.assertEqual(
+            Domain('moment', '=', '2024-01-05 11:06:02').optimize(model),
+            Domain('moment', '<', datetime(2024, 1, 5, 11, 6, 3))
+            & Domain('moment', '>=', datetime(2024, 1, 5, 11, 6, 2)),
+        )
+        self.assertEqual(
+            Domain('moment', '=', datetime(2024, 1, 5, 11, 6, 2)).optimize(model),
+            Domain('moment', '<', datetime(2024, 1, 5, 11, 6, 3))
+            & Domain('moment', '>=', datetime(2024, 1, 5, 11, 6, 2)),
+        )
+        self.assertEqual(
+            Domain('moment', '>=', '2024-01-05 11:06:02.123').optimize(model),
+            Domain('moment', '>=', datetime(2024, 1, 5, 11, 6, 2)),
+        )
+        self.assertEqual(
+            Domain('moment', '>=', '2024-01-05 11:06:02').optimize(model),
+            Domain('moment', '>=', datetime(2024, 1, 5, 11, 6, 2)),
+        )
 
     def test_condition_optimize_maybe_eq(self):
         model = self.env['test_orm.mixed']
@@ -687,11 +757,11 @@ class TestDomainOptimize(TransactionCase):
         categ = model.create({'name': 'parent'})
         categ_child = model.create({'name': 'child', 'parent': categ.id})
         self.assertEqual(
-            Domain('id', 'child_of', categ.ids).optimize(model, full=True),
+            Domain('id', 'child_of', categ.ids).optimize_full(model),
             Domain('parent_path', '=like', f"{categ.parent_path}%"),
         )
         self.assertEqual(
-            Domain('id', 'parent_of', categ_child.ids).optimize(model, full=True),
+            Domain('id', 'parent_of', categ_child.ids).optimize_full(model),
             Domain('id', 'in', OrderedSet([categ_child.id, categ.id])),
         )
 
@@ -836,37 +906,37 @@ class TestDomainOptimize(TransactionCase):
         ]:
             field_type = model._fields[field_name].type
             m2o = field_type == 'many2one'
-            left = left.optimize(model[field_name], full=True)
-            right = right.optimize(model[field_name], full=True)
+            left = left.optimize_full(model[field_name])
+            right = right.optimize_full(model[field_name])
 
             with self.subTest(field_type=field_type):
                 self.assertEqual(
-                    (Domain(field_name, 'any', left) | Domain(field_name, 'any', right)).optimize(model, full=True),
+                    (Domain(field_name, 'any', left) | Domain(field_name, 'any', right)).optimize_full(model),
                     Domain(field_name, 'any', left | right),
                 )
                 self.assertEqual(
-                    (Domain(field_name, 'any', left) & Domain(field_name, 'any', right)).optimize(model, full=True),
+                    (Domain(field_name, 'any', left) & Domain(field_name, 'any', right)).optimize_full(model),
                     Domain(field_name, 'any', left & right) if m2o
                     else Domain(field_name, 'any', left) & Domain(field_name, 'any', right),
                 )
                 query = model[field_name]._search([])
                 self.assertEqual(
-                    (Domain(field_name, 'any', left) | Domain(field_name, 'any', query) | Domain(field_name, 'any', right)).optimize(model, full=True),
-                    Domain(field_name, 'any', left | right) | Domain(field_name, 'any', query),
+                    (Domain(field_name, 'any', left) | Domain(field_name, 'any', query) | Domain(field_name, 'any', right)).optimize_full(model),
+                    Domain(field_name, 'any', left | right) | Domain(field_name, 'any!', query),
                     "Don't merge query with domains",
                 )
                 self.assertEqual(
-                    (Domain(field_name, 'not any', left) | Domain(field_name, 'not any', right)).optimize(model, full=True),
+                    (Domain(field_name, 'not any', left) | Domain(field_name, 'not any', right)).optimize_full(model),
                     Domain(field_name, 'not any', left & right) if m2o
                     else Domain(field_name, 'not any', left) | Domain(field_name, 'not any', right),
                 )
                 self.assertEqual(
-                    (Domain(field_name, 'not any', left) & Domain(field_name, 'not any', right)).optimize(model, full=True),
+                    (Domain(field_name, 'not any', left) & Domain(field_name, 'not any', right)).optimize_full(model),
                     Domain(field_name, 'not any', left | right),
                 )
 
                 self.assertEqual(
-                    (Domain(field_name, 'any', left) | Domain(field_name, 'not any', right)).optimize(model, full=True),
+                    (Domain(field_name, 'any', left) | Domain(field_name, 'not any', right)).optimize_full(model),
                     (Domain(field_name, 'any', left) | Domain(field_name, 'not any', right)),
                     "Do not merge any and not any",
                 )
@@ -886,5 +956,5 @@ class TestDomainOptimize(TransactionCase):
         self.patch(self.registry['test_orm.bar'], '_search_foo', search_foo)
         bar = self.env['test_orm.bar']
         domain = Domain('foo', '=', 4) | Domain('foo', '=', 5)
-        domain = domain.optimize(bar, full=True)
+        domain = domain.optimize_full(bar)
         self.assertEqual(domain, Domain('name', 'in', OrderedSet(['(4, 5)'])))

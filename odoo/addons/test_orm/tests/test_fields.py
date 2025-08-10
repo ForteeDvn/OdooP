@@ -2,7 +2,7 @@ import base64
 import io
 import threading
 from collections import OrderedDict
-from datetime import date, datetime, time
+from datetime import date, datetime
 from unittest.mock import patch
 
 import psycopg2
@@ -13,7 +13,6 @@ from odoo.exceptions import AccessError, MissingError, UserError, ValidationErro
 from odoo.fields import Domain
 from odoo.tests import Form, TransactionCase, tagged, users
 from odoo.tools import float_repr, mute_logger
-from odoo.tools.date_utils import add, end_of, start_of, subtract
 from odoo.tools.image import image_data_uri
 
 from odoo.addons.base.tests.common import TransactionCaseWithUserDemo
@@ -245,7 +244,7 @@ class TestFields(TransactionCaseWithUserDemo, TransactionExpressionCase):
             WHERE model = 'x_test_10_compute_store_x_name' AND name = 'x_name'
         """)
         # setting up models should not crash
-        self.registry._setup_models__(self.cr)
+        self.registry._setup_models__(self.cr, ['x_test_10_compute_store_x_name'])
 
     def test_10_context_dependent_related(self):
         self.env['res.lang']._activate_lang('fr_FR')
@@ -608,7 +607,7 @@ class TestFields(TransactionCaseWithUserDemo, TransactionExpressionCase):
 
         # this must re-evaluate the field's dependencies
         self.env.flush_all()
-        self.registry._setup_models__(self.cr)
+        self.registry._setup_models__(self.cr, ['test_orm.compute.dynamic.depends'])
         self.assertEqual(self.registry.field_depends[Model.full_name], ('name1', 'name2'))
 
     def test_12_one2many_reference_domain(self):
@@ -949,6 +948,24 @@ class TestFields(TransactionCaseWithUserDemo, TransactionExpressionCase):
         self.assertEqual(user1.group_count, 1)
         self.assertEqual(user2.group_count, 1)
 
+    def test_18_flush_all(self):
+        """ check that env.flush_all() effectively recomputes all fields. """
+        self.env.invalidate_all()
+        self.assertFalse(self.env['test_orm.compute.created'].search_count([('name', '=', 'foo')]))
+
+        # the computation of field 'created_id' should create a new record with
+        # a stored computed field
+        record = self.env['test_orm.compute.creator'].create({'name': 'foo'})
+        self.assertIn(record._fields['created_id'], self.env.fields_to_compute())
+
+        # now recompute and flush all fields; make sure there is no leftover
+        self.env.flush_all()
+        self.assertFalse(self.env.fields_to_compute())
+
+        # check the computed field of the created record
+        self.env.invalidate_all()
+        self.assertEqual(record.created_id.value, 3)
+
     def test_20_float(self):
         """ test rounding of float fields """
         record = self.env['test_orm.mixed'].create({})
@@ -1172,96 +1189,11 @@ class TestFields(TransactionCaseWithUserDemo, TransactionExpressionCase):
         self.assertFalse(record.filtered_domain([('moment', '!=', False)]))
         self.assertTrue(record.filtered_domain([('moment', '=', False)]))
 
-    def test_21_date_datetime_helpers(self):
-        """ test date/datetime fields helpers """
-        _date = fields.Date.from_string("2077-10-23")  # noqa: RUF052
-        _datetime = fields.Datetime.from_string("2077-10-23 09:42:00")  # noqa: RUF052
-
-        # addition
-        self.assertEqual(add(_date, days=5), date(2077, 10, 28))
-        self.assertEqual(add(_datetime, seconds=10), datetime(2077, 10, 23, 9, 42, 10))
-
-        # subtraction
-        self.assertEqual(subtract(_date, months=1), date(2077, 9, 23))
-        self.assertEqual(subtract(_datetime, hours=2), datetime(2077, 10, 23, 7, 42, 0))
-
-        # start_of
-        # year
-        self.assertEqual(start_of(_date, 'year'), date(2077, 1, 1))
-        self.assertEqual(start_of(_datetime, 'year'), datetime(2077, 1, 1))
-
-        # quarter
-        q1 = date(2077, 1, 1)
-        q2 = date(2077, 4, 1)
-        q3 = date(2077, 7, 1)
-        q4 = date(2077, 10, 1)
-        self.assertEqual(start_of(_date.replace(month=3), 'quarter'), q1)
-        self.assertEqual(start_of(_date.replace(month=5), 'quarter'), q2)
-        self.assertEqual(start_of(_date.replace(month=7), 'quarter'), q3)
-        self.assertEqual(start_of(_date, 'quarter'), q4)
-        self.assertEqual(start_of(_datetime, 'quarter'), datetime.combine(q4, time.min))
-
-        # month
-        self.assertEqual(start_of(_date, 'month'), date(2077, 10, 1))
-        self.assertEqual(start_of(_datetime, 'month'), datetime(2077, 10, 1))
-
-        # week
-        self.assertEqual(start_of(_date, 'week'), date(2077, 10, 18))
-        self.assertEqual(start_of(_datetime, 'week'), datetime(2077, 10, 18))
-
-        # day
-        self.assertEqual(start_of(_date, 'day'), _date)
-        self.assertEqual(start_of(_datetime, 'day'), _datetime.replace(hour=0, minute=0, second=0))
-
-        # hour
-        with self.assertRaises(ValueError):
-            start_of(_date, 'hour')
-        self.assertEqual(start_of(_datetime, 'hour'), _datetime.replace(minute=0, second=0))
-
-        # invalid
-        with self.assertRaises(ValueError):
-            start_of(_datetime, 'poop')
-
-        # end_of
-        # year
-        self.assertEqual(end_of(_date, 'year'), _date.replace(month=12, day=31))
-        self.assertEqual(end_of(_datetime, 'year'),
-                         datetime.combine(_date.replace(month=12, day=31), time.max))
-
-        # quarter
-        q1 = date(2077, 3, 31)
-        q2 = date(2077, 6, 30)
-        q3 = date(2077, 9, 30)
-        q4 = date(2077, 12, 31)
-        self.assertEqual(end_of(_date.replace(month=2), 'quarter'), q1)
-        self.assertEqual(end_of(_date.replace(month=4), 'quarter'), q2)
-        self.assertEqual(end_of(_date.replace(month=9), 'quarter'), q3)
-        self.assertEqual(end_of(_date, 'quarter'), q4)
-        self.assertEqual(end_of(_datetime, 'quarter'), datetime.combine(q4, time.max))
-
-        # month
-        self.assertEqual(end_of(_date, 'month'), _date.replace(day=31))
-        self.assertEqual(end_of(_datetime, 'month'),
-                         datetime.combine(date(2077, 10, 31), time.max))
-
-        # week
-        self.assertEqual(end_of(_date, 'week'), date(2077, 10, 24))
-        self.assertEqual(end_of(_datetime, 'week'),
-                         datetime.combine(datetime(2077, 10, 24), time.max))
-
-        # day
-        self.assertEqual(end_of(_date, 'day'), _date)
-        self.assertEqual(end_of(_datetime, 'day'), datetime.combine(_datetime, time.max))
-
-        # hour
-        with self.assertRaises(ValueError):
-            end_of(_date, 'hour')
-        self.assertEqual(end_of(_datetime, 'hour'),
-                         datetime.combine(_datetime, time.max).replace(hour=_datetime.hour))
-
-        # invalid
-        with self.assertRaises(ValueError):
-            end_of(_datetime, 'crap')
+    def test_21_date_dynamic(self):
+        record = self.env['test_orm.mixed'].create({'moment': fields.Datetime.now()})
+        self.assertEqual(record, self._search(record, [('moment', '<', 'now +1d')], [('id', 'in', record.ids)]))
+        self.assertFalse(self._search(record, [('moment', '<', 'today')], [('id', 'in', record.ids)]))
+        self.assertEqual(record, self._search(record, [('moment', '>', '-1H')], [('id', 'in', record.ids)]))
 
     def test_22_selection(self):
         """ test selection fields """
@@ -1397,6 +1329,14 @@ class TestFields(TransactionCaseWithUserDemo, TransactionExpressionCase):
         text2 = self.registry['test_orm.bar'].text2
         self.assertTrue(text2.trim, "The related field was defined with trim=True")
 
+        # now let's change text.trim, and check that text1 gets the new value;
+        # this tests the behavior of related fields when setting up models
+        # incrementally
+        self.patch(text, 'trim', True)
+        self.registry._setup_models__(self.cr, ['test_orm.foo'])
+        self.assertTrue(self.registry['test_orm.foo'].text.trim)
+        self.assertTrue(self.registry['test_orm.bar'].text1.trim)
+
     def test_25_related_single(self):
         """ test related fields with a single field in the path. """
         record = self.env['test_orm.related'].create({'name': 'A'})
@@ -1435,6 +1375,20 @@ class TestFields(TransactionCaseWithUserDemo, TransactionExpressionCase):
         bar.name = 'B'
         self.assertEqual(bar.foo, oof)
         self.assertIn(bar, bar.search([('foo', 'in', oof.ids)]))
+
+    def test_25_related_many2one(self):
+        bar = self.env['test_orm.related_bar'].create({'name': 'A'})
+        foo = self.env['test_orm.related_foo'].create({'name': 'A', 'bar_id': bar.id})
+        self.assertEqual(foo.bar_id, bar)
+        self.assertEqual(foo.bar_alias, foo.bar_id)
+
+        # After deactivating the foo record, the search should be executed with
+        # context depending on searching a many2one field: active_test=False.
+        for active in (True, False):
+            with self.subTest(active=active):
+                bar.active = active
+                self.assertEqual(foo.search([('id', 'in', foo.ids), ('bar_id', 'ilike', 'A')]), foo)
+                self.assertEqual(foo.search([('id', 'in', foo.ids), ('bar_alias', 'ilike', 'A')]), foo)
 
     def test_25_one2many_inverse_related(self):
         left = self.env['test_orm.trigger.left'].create({})
@@ -1948,6 +1902,12 @@ class TestFields(TransactionCaseWithUserDemo, TransactionExpressionCase):
         Discussion = self.env['test_orm.discussion']
 
         # add an ir.rule that forces reading field 'name'
+        self.env['ir.model.access'].create({
+            'name': 'demo',
+            'model_id': self.env['ir.model']._get(Discussion.categories._name).id,
+            'group_id': self.env.ref('base.group_user').id,
+            'perm_read': True,
+        })
         self.env['ir.rule'].create({
             'model_id': self.env['ir.model']._get(Discussion._name).id,
             'groups': [self.env.ref('base.group_user').id],
@@ -2489,6 +2449,21 @@ class TestFields(TransactionCaseWithUserDemo, TransactionExpressionCase):
             Model.search([('active', 'in', [True, False])])
         with self.assertQueries([]):
             Model.search([('active', 'not in', [True, False])])
+
+    def test_54_not_null_id_query(self):
+        # Test at post_install since not_null_fields is only loaded at the end of the registry
+        Model = self.env['test_orm.model_active_field'].with_context(active_test=False)
+
+        self.patch(self.env.registry, 'not_null_fields', {Model._fields['id']})
+
+        with self.assertQueries(["""
+            SELECT "test_orm_model_active_field"."id"
+            FROM "test_orm_model_active_field"
+            WHERE "test_orm_model_active_field"."id" NOT IN %s
+            ORDER BY "test_orm_model_active_field"."id"
+        """]):
+            Model.search([('id', '!=', 1)])
+            Model.search([('id', '=', False)])  # No query
 
     def test_60_one2many_domain(self):
         """ test the cache consistency of a one2many field with a domain """
@@ -4166,11 +4141,11 @@ class TestMany2oneReference(TransactionExpressionCase):
         foo = m.browse(1 if not ids[0] else (ids[0] + 1))
         self.assertTrue(foo.unlink())
 
-    def test_search_inverse_one2many_autojoin(self):
+    def test_search_inverse_one2many_bypass_search_access(self):
         record = self.env['test_orm.inverse_m2o_ref'].create({})
 
-        # the one2many field 'model_ids' should be auto_join=True
-        self.patch(type(record).model_ids, 'auto_join', True)
+        # the one2many field 'model_ids' should be bypass_search_access=True
+        self.patch(type(record).model_ids, 'bypass_search_access', True)
 
         # create a reference to record
         reference = self.env['test_orm.model_many2one_reference'].create({'res_id': record.id})
@@ -4429,7 +4404,7 @@ class TestSelectionOndeleteAdvanced(TransactionCase):
         add_to_registry(self.registry, Foo)
 
         with self.assertRaises(ValueError):
-            self.registry._setup_models__(self.env.cr)
+            self.registry._setup_models__(self.env.cr, [])  # incremental setup
 
     def test_ondelete_default_no_default(self):
         from odoo.orm.model_classes import add_to_registry  # noqa: PLC0415
@@ -4446,7 +4421,7 @@ class TestSelectionOndeleteAdvanced(TransactionCase):
         add_to_registry(self.registry, Foo)
 
         with self.assertRaises(AssertionError):
-            self.registry._setup_models__(self.env.cr)
+            self.registry._setup_models__(self.env.cr, [])  # incremental setup
 
     def test_ondelete_value_no_valid(self):
         from odoo.orm.model_classes import add_to_registry  # noqa: PLC0415
@@ -4463,7 +4438,7 @@ class TestSelectionOndeleteAdvanced(TransactionCase):
         add_to_registry(self.registry, Foo)
 
         with self.assertRaises(AssertionError):
-            self.registry._setup_models__(self.env.cr)
+            self.registry._setup_models__(self.env.cr, [])  # incremental setup
 
     def test_ondelete_required_null_explicit(self):
         from odoo.orm.model_classes import add_to_registry  # noqa: PLC0415
@@ -4480,7 +4455,7 @@ class TestSelectionOndeleteAdvanced(TransactionCase):
         add_to_registry(self.registry, Foo)
 
         with self.assertRaises(ValueError):
-            self.registry._setup_models__(self.env.cr)
+            self.registry._setup_models__(self.env.cr, [])  # incremental setup
 
     def test_ondelete_required_null_implicit(self):
         from odoo.orm.model_classes import add_to_registry  # noqa: PLC0415
@@ -4497,7 +4472,7 @@ class TestSelectionOndeleteAdvanced(TransactionCase):
         add_to_registry(self.registry, Foo)
 
         with self.assertRaises(ValueError):
-            self.registry._setup_models__(self.env.cr)
+            self.registry._setup_models__(self.env.cr, [])  # incremental setup
 
 
 class TestFieldParametersValidation(TransactionCase):
@@ -4514,7 +4489,7 @@ class TestFieldParametersValidation(TransactionCase):
         self.addCleanup(self.registry.__delitem__, Foo._name)
 
         with self.assertLogs('odoo.fields', level='WARNING') as cm:
-            self.registry._setup_models__(self.env.cr)
+            self.registry._setup_models__(self.env.cr, [])  # incremental setup
 
         self.assertTrue(cm.output[0].startswith(
             "WARNING:odoo.fields:Field test_orm.field_parameter_validation.name: "
@@ -4859,7 +4834,7 @@ class TestWrongRelatedError(TransactionCase):
             "test_orm.wrong_related_path.foo_non_existing does not exist."
         )
         with self.assertRaisesRegex(KeyError, errMsg):
-            self.registry._setup_models__(self.env.cr)
+            self.registry._setup_models__(self.env.cr, [])  # incremental setup
 
 
 class TestPrecomputeModel(TransactionCase):
@@ -4874,7 +4849,7 @@ class TestPrecomputeModel(TransactionCase):
         self.addCleanup(self.registry.reset_changes)
         self.patch(Model.upper, 'precompute', False)
         with self.assertWarns(UserWarning):
-            self.registry._setup_models__(self.cr)
+            self.registry._setup_models__(self.cr, ['test_orm.precompute'])
             self.registry.field_computed
 
     def test_precompute_dependencies_base(self):
@@ -4893,7 +4868,7 @@ class TestPrecomputeModel(TransactionCase):
         self.patch(Model.upper, 'precompute', False)
 
         with self.assertWarns(UserWarning):
-            self.registry._setup_models__(self.cr)
+            self.registry._setup_models__(self.cr, ['test_orm.precompute'])
             self.registry.get_trigger_tree(Model._fields.values())
 
     def test_precompute_dependencies_many2one(self):
@@ -4917,7 +4892,7 @@ class TestPrecomputeModel(TransactionCase):
         self.patch(Model.size, 'precompute', True)
         self.patch(Line.size, 'precompute', False)
         with self.assertWarns(UserWarning):
-            self.registry._setup_models__(self.cr)
+            self.registry._setup_models__(self.cr, ['test_orm.precompute', 'test_orm.precompute.line'])
             self.registry.get_trigger_tree(Model._fields.values())
 
 

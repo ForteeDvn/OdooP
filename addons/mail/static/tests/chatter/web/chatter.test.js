@@ -24,6 +24,7 @@ import {
     defineActions,
     getService,
     mockService,
+    serverState,
     waitForSteps,
 } from "@web/../tests/web_test_helpers";
 
@@ -59,6 +60,7 @@ test("simple chatter on a record", async () => {
                     request_list: [
                         "activities",
                         "attachments",
+                        "contact_fields",
                         "followers",
                         "scheduledMessages",
                         "suggestedRecipients",
@@ -71,8 +73,6 @@ test("simple chatter on a record", async () => {
         {
             ignoreOrder: true,
             stepsAfter: [
-                '/mail/thread/recipients/fields - {"thread_model":"res.partner"}',
-                '/mail/thread/recipients/fields - {"thread_model":"res.partner"}',
                 `/mail/thread/messages - {"thread_id":${partnerId},"thread_model":"res.partner","fetch_params":{"limit":30}}`,
             ],
         }
@@ -321,7 +321,6 @@ test("base rendering when chatter has no record", async () => {
     await contains(".o-mail-Message-author", { text: "Mitchell Admin" });
     await contains(".o-mail-Message-body", { text: "Creating a new record..." });
     await contains("button", { count: 0, text: "Load More" });
-    await contains(".o-mail-Message-actions");
 });
 
 test("base rendering when chatter has attachments", async () => {
@@ -580,6 +579,18 @@ test("chatter updating", async () => {
     await contains(".o-mail-Message");
 });
 
+test("chatter message actions appear only after saving the form", async () => {
+    await start();
+    await openFormView("res.partner");
+    await contains(".o-mail-Message");
+    await contains(".o-mail-Message-actions", { count: 0 });
+    await click(".o_form_button_save");
+    await click("button", { text: "Send message" });
+    await insertText(".o-mail-Composer-input", "hey");
+    await click(".o-mail-Composer-send");
+    await contains(".o-mail-Message-actions");
+});
+
 test("post message on draft record", async () => {
     await start();
     await openFormView("res.partner", undefined, {
@@ -699,4 +710,43 @@ test("should display the subject even if the record name is false", async () => 
     await start();
     await openFormView("res.fake", fakeId);
     await contains(".o-mail-Message", { text: "Subject: Salutations, voyageurnot empty" });
+});
+
+test("Update message recipients without saving", async () => {
+    const pyEnv = await startServer();
+    pyEnv["res.partner"].write([serverState.partnerId], { email: "mitchell@odoo.com" });
+    const partnerId = pyEnv["res.partner"].create({
+        name: "John Doe",
+        email: "john@doe.be",
+    });
+    const fakeId = pyEnv["res.fake"].create({
+        name: "John Doe",
+        partner_id: partnerId,
+    });
+    await start();
+    await openFormView("res.fake", fakeId);
+    await click("button", { text: "Send message" });
+    await contains(".o-mail-RecipientsInput .o_tag_badge_text", { text: "John Doe" });
+    await click(".o_field_many2one_selection input");
+    await click(".o-autocomplete--dropdown-item", { text: "Mitchell Admin" });
+    await contains(".o-mail-RecipientsInput .o_tag_badge_text", { text: "Mitchell Admin" });
+});
+
+test("Update primary email in recipient without saving", async () => {
+    const pyEnv = await startServer();
+    pyEnv["res.partner"].write([serverState.partnerId], { email: "mitchell@odoo.com" });
+    const partnerId = pyEnv["res.partner"].create({
+        name: "John Doe",
+        email: "john@doe.be",
+    });
+    const fakeId = pyEnv["res.fake"].create({
+        name: "Fake record",
+        partner_id: partnerId,
+    });
+    await start();
+    await openFormView("res.fake", fakeId);
+    await click("button", { text: "Send message" });
+    await insertText("div[name='email_cc'] input", "test@test.be");
+    document.querySelector("div[name='email_cc'] input").blur();
+    await contains(".o-mail-RecipientsInput .o_tag_badge_text", { text: "test@test.be" });
 });

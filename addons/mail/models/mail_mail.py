@@ -15,6 +15,7 @@ from dateutil.parser import parse
 
 from odoo import _, api, fields, models, modules, SUPERUSER_ID, tools
 from odoo.addons.base.models.ir_mail_server import MailDeliveryException
+from odoo.exceptions import UserError, ValidationError
 from odoo.modules.registry import Registry
 
 _logger = logging.getLogger(__name__)
@@ -34,14 +35,14 @@ class MailMail(models.Model):
     def default_get(self, fields):
         # protection for `default_type` values leaking from menu action context (e.g. for invoices)
         # To remove when automatic context propagation is removed in web client
-        if self._context.get('default_type') not in self._fields['message_type'].base_field.selection:
-            self = self.with_context(dict(self._context, default_type=None))
-        if self._context.get('default_state') not in self._fields['state'].base_field.selection:
-            self = self.with_context(dict(self._context, default_state='outgoing'))
-        return super(MailMail, self).default_get(fields)
+        if self.env.context.get('default_type') not in self._fields['message_type'].base_field.selection:
+            self = self.with_context(dict(self.env.context, default_type=None))  # noqa: PLW0642
+        if self.env.context.get('default_state') not in self._fields['state'].base_field.selection:
+            self = self.with_context(dict(self.env.context, default_state='outgoing'))  # noqa: PLW0642
+        return super().default_get(fields)
 
     # content
-    mail_message_id = fields.Many2one('mail.message', 'Message', required=True, ondelete='cascade', index=True, auto_join=True)
+    mail_message_id = fields.Many2one('mail.message', 'Message', required=True, ondelete='cascade', index=True, bypass_search_access=True)
     mail_message_id_int = fields.Integer(compute='_compute_mail_message_id_int', compute_sudo=True)
     message_type = fields.Selection(related='mail_message_id.message_type', inherited=True, default='email_outgoing')
     body_html = fields.Text('Text Contents', help="Rich-text/HTML message")
@@ -94,6 +95,12 @@ class MailMail(models.Model):
     scheduled_date = fields.Datetime('Scheduled Send Date',
         help="If set, the queue manager will send the email after the date. If not set, the email will be send as soon as possible. Unless a timezone is specified, it is considered as being in UTC timezone.")
     fetchmail_server_id = fields.Many2one('fetchmail.server', "Inbound Mail Server", readonly=True, index='btree_not_null')
+
+    @api.constrains('mail_message_id', 'mail_server_id')
+    def _check_mail_server_id(self):
+        for mail in self:
+            if mail.mail_server_id and not mail._filter_mail_mail_servers(mail.mail_server_id):
+                raise ValidationError(_("You may not create a message using another user's mail server."))
 
     def _compute_body_content(self):
         for mail in self:
@@ -185,7 +192,7 @@ class MailMail(models.Model):
         return self.write({'state': 'cancel'})
 
     @api.model
-    def process_email_queue(self, ids=(), batch_size=1000):
+    def process_email_queue(self, email_ids=(), batch_size=1000):
         """Send immediately queued messages, committing after each
            message is sent - this is not transactional and should
            not be called during another transaction!
@@ -193,7 +200,7 @@ class MailMail(models.Model):
         A maximum of 1K MailMail (configurable using 'mail.mail.queue.batch.size'
         optional ICP) are fetched in order to keep time under control.
 
-        :param list ids: optional list of emails ids to send. If given only
+        :param list email_ids: optional list of emails ids to send. If given only
                          scheduled and outgoing emails within this ids list
                          are sent;
         """
@@ -204,11 +211,11 @@ class MailMail(models.Model):
                    ('scheduled_date', '=', False),
                    ('scheduled_date', '<=', datetime.datetime.utcnow()),
         ]
-        if 'filters' in self._context:
-            domain.extend(self._context['filters'])
+        if 'filters' in self.env.context:
+            domain.extend(self.env.context['filters'])
         batch_size = int(self.env['ir.config_parameter'].sudo().get_param('mail.mail.queue.batch.size', batch_size)) or batch_size
-        send_ids = self.search(domain, limit=batch_size if not ids else batch_size * 10).ids
-        if not ids:
+        send_ids = self.search(domain, limit=batch_size if not email_ids else batch_size * 10).ids
+        if not email_ids:
             ids_done = set()
             total = len(send_ids) if len(send_ids) < batch_size else self.search_count(domain)
 
@@ -220,7 +227,7 @@ class MailMail(models.Model):
                     # commit progress only when running from a cron job
                     self.env['ir.cron']._commit_progress(len(processed), remaining=total - len(ids_done))
         else:
-            send_ids = list(set(send_ids) & set(ids))
+            send_ids = list(set(send_ids) & set(email_ids))
             post_send_callback = None
 
         send_ids.sort()
@@ -331,6 +338,14 @@ class MailMail(models.Model):
                 10 * 1024  # adding 10Ko as security
         )
 
+    def _filter_mail_mail_servers(self, mail_servers):
+        if (
+            len(self.mail_message_id.create_uid) > 1 or  # multiple create_uids -> subset that's allowed for all
+            self.env['ir.config_parameter'].sudo().get_param('mail.disable_personal_mail_servers', False)
+        ):
+            return mail_servers.filtered(lambda server: not server.owner_user_id)
+        return mail_servers.filtered(lambda server: server.owner_user_id in [self.env['res.users'], self.mail_message_id.create_uid])
+
     def _prepare_outgoing_body(self):
         """Return a specific ir_email body. The main purpose of this method
         is to be inherited to add custom content depending on some module."""
@@ -368,7 +383,7 @@ class MailMail(models.Model):
         :param mail_server: <ir.mail_server> mail server that will be used to send the mails,
           False if it is the default one
         :param dict doc_to_followers: see ``Followers._get_mail_doc_to_followers()``
-        :returns: list of dicts used in IrMailServer.build_email()
+        :returns: list of dicts used in IrMailServer._build_email__()
         :rtype: list[dict]
         """
         self.ensure_one()
@@ -515,23 +530,21 @@ class MailMail(models.Model):
             mail_server_id, email_from, Records<mail.mail>.ids
         """
         mail_values = self.read(['id', 'email_from', 'mail_server_id', 'record_alias_domain_id'])
+        all_mail_servers = self.env['ir.mail_server'].sudo().search([], order='sequence, id')
 
         # First group the <mail.mail> per mail_server_id, per alias_domain (if no server) and per email_from
         group_per_email_from = defaultdict(list)
-        for values in mail_values:
+        for mail, values in zip(self, mail_values):
             # protect against ill-formatted email_from when formataddr was used on an already formatted email
             emails_from = tools.mail.email_split_and_format_normalize(values['email_from'])
             email_from = emails_from[0] if emails_from else values['email_from']
             mail_server_id = values['mail_server_id'][0] if values['mail_server_id'] else False
             alias_domain_id = values['record_alias_domain_id'][0] if values['record_alias_domain_id'] else False
-            key = (mail_server_id, alias_domain_id, email_from)
+            key = (mail_server_id, alias_domain_id, email_from, mail._filter_mail_mail_servers(all_mail_servers))
             group_per_email_from[key].append(values['id'])
 
-        # Then find the mail server for each email_from and group the <mail.mail>
-        # per mail_server_id and smtp_from
-        mail_servers = self.env['ir.mail_server'].sudo().search([], order='sequence, id')
         group_per_smtp_from = defaultdict(list)
-        for (mail_server_id, alias_domain_id, email_from), mail_ids in group_per_email_from.items():
+        for (mail_server_id, alias_domain_id, email_from, allowed_mail_servers), mail_ids in group_per_email_from.items():
             if not mail_server_id:
                 mail_server = self.env['ir.mail_server']
                 if alias_domain_id:
@@ -540,7 +553,7 @@ class MailMail(models.Model):
                         domain_notifications_email=alias_domain.default_from_email,
                         domain_bounce_address=alias_domain.bounce_email,
                     )
-                mail_server, smtp_from = mail_server._find_mail_server(email_from, mail_servers)
+                mail_server, smtp_from = mail_server._find_mail_server(email_from, allowed_mail_servers)
                 mail_server_id = mail_server.id if mail_server else False
             else:
                 smtp_from = email_from
@@ -595,7 +608,7 @@ class MailMail(models.Model):
         for mail_server_id, alias_domain_id, smtp_from, batch_ids in self._split_by_mail_configuration():
             smtp_session = None
             try:
-                smtp_session = self.env['ir.mail_server'].connect(mail_server_id=mail_server_id, smtp_from=smtp_from)
+                smtp_session = self.env['ir.mail_server']._connect__(mail_server_id=mail_server_id, smtp_from=smtp_from)
             except Exception as exc:
                 if raise_exception:
                     # To be consistent and backward compatible with mail_mail.send() raised
@@ -646,6 +659,9 @@ class MailMail(models.Model):
         if IrMailServer._disable_send():
             # during testing skip sending e-mails unless monkeypatched
             return True
+        # check that every email is allowed on this mail server
+        if mail_server and not self._filter_mail_mail_servers(mail_server):
+            raise UserError(_('Unauthorized server for some of the sending mails.'))
         # Only retrieve recipient followers of the mails if needed
         mails_with_unfollow_link = self.filtered(lambda m: m.body_html and '/mail/unfollow' in m.body_html)
         doc_to_followers = self.env['mail.followers']._get_mail_doc_to_followers(mails_with_unfollow_link.ids)
@@ -716,7 +732,7 @@ class MailMail(models.Model):
                         )
                     else:
                         SendIrMailServer = IrMailServer.with_context(send_validated_to=email_to_normalized)
-                    msg = SendIrMailServer.build_email(
+                    msg = SendIrMailServer._build_email__(
                         email_from=email_from,
                         email_to=email['email_to'],
                         subject=email['subject'],
@@ -838,7 +854,7 @@ class MailMail(models.Model):
             if auto_commit is True:
                 if post_send_callback:
                     post_send_callback([mail_id])
-                self._cr.commit()
+                self.env.cr.commit()
         if post_send_callback:
             post_send_callback(self.ids)
         return True

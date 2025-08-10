@@ -4,7 +4,7 @@
 <t t-name="html_builder.BuilderSelectItem">
     <BuilderComponent>
         <div
-            t-attf-class="d-flex flex-column cursor-pointer o-dropdown-item dropdown-item o-navigable #{ props.className }"
+            t-attf-class="o-hb-select-dropdown-item d-flex flex-column cursor-pointer o-dropdown-item dropdown-item o-navigable #{ props.className }"
             t-att-class="{'active': this.state.isActive}"
             t-att-data-action-id="info.actionId"
             t-att-data-action-param="info.actionParam"
@@ -16,8 +16,8 @@
             t-att-data-attribute-action-value="info.attributeActionValue"
             t-att-title="props.title"
             t-on-click="this.onClick"
-            t-on-mouseenter="this.onMouseenter"
-            t-on-mouseleave="this.onMouseleave"
+            t-on-pointerenter="this.onPointerEnter"
+            t-on-pointerleave="this.onPointerLeave"
             t-on-focusin="() => this.onFocusin()"
             t-on-focusout="() => this.onFocusout()"
             t-ref="item"

@@ -1,22 +1,24 @@
 import { Plugin } from "@html_editor/plugin";
 import { withSequence } from "@html_editor/utils/resource";
-import { Component, xml, useRef, reactive } from "@odoo/owl";
+import { Component, xml, useRef, reactive, useState } from "@odoo/owl";
 import { _t } from "@web/core/l10n/translation";
 import { usePopover } from "@web/core/popover/popover_hook";
 import { registry } from "@web/core/registry";
 import { HighlightConfigurator } from "./highlight_configurator";
 import { StackingComponent, useStackingComponentState } from "./stacking_component";
 import { formatsSpecs } from "@html_editor/utils/formatting";
-import { closestElement } from "@html_editor/utils/dom_traversal";
-import { removeStyle } from "@html_editor/utils/dom";
+import { closestElement, descendants } from "@html_editor/utils/dom_traversal";
+import { removeClass, removeStyle } from "@html_editor/utils/dom";
 import { isTextNode } from "@html_editor/utils/dom_info";
-import { omit } from "@web/core/utils/objects";
 import { getCurrentTextHighlight } from "@website/js/highlight_utils";
 import { isCSSColor, rgbaToHex } from "@web/core/utils/colors";
+import { isHtmlContentSupported } from "@html_editor/core/selection_plugin";
+import { nodeSize } from "@html_editor/utils/position";
+import { toolbarButtonProps } from "@html_editor/main/toolbar/toolbar";
 
 export class HighlightPlugin extends Plugin {
     static id = "highlight";
-    static dependencies = ["history", "selection", "split", "format"];
+    static dependencies = ["history", "selection", "split", "format", "edit_interaction"];
     resources = {
         toolbar_groups: [withSequence(50, { id: "websiteDecoration" })],
         toolbar_items: [
@@ -26,39 +28,43 @@ export class HighlightPlugin extends Plugin {
                 description: _t("Apply highlight"),
                 Component: HighlightToolbarButton,
                 props: {
-                    applyHighlight: this.applyHighlight.bind(this),
-                    previewHighlight: this.previewHighlight.bind(this),
-                    revertHighlight: this.revertHighlight.bind(this),
-                    applyHighlightStyle: this.applyHighlightStyle.bind(this),
-                    previewHighlightStyle: this.previewHighlightStyle.bind(this),
-                    revertHighlightStyle: this.revertHighlightStyle.bind(this),
-                    getHighlightState: () => this.highlightState,
-                    getUsedCustomColors: this.getUsedCustomColors.bind(this),
+                    highlightConfiguratorProps: {
+                        applyHighlight: this.applyHighlight.bind(this),
+                        previewHighlight: this.previewHighlight.bind(this),
+                        revertHighlight: this.revertHighlight.bind(this),
+                        applyHighlightStyle: this.applyHighlightStyle.bind(this),
+                        previewHighlightStyle: this.previewHighlightStyle.bind(this),
+                        revertHighlightStyle: this.revertHighlightStyle.bind(this),
+                        getHighlightState: () => this.highlightState,
+                        getUsedCustomColors: this.getUsedCustomColors.bind(this),
+                        deleteHighlight: this.deleteSelectedHighlight.bind(this),
+                    },
+                    onClick: this.completeHighlightSelection.bind(this),
                 },
+                isAvailable: isHtmlContentSupported,
             },
         ],
-        clean_for_save_handlers: ({ root }) => {
-            for (const svg of root.querySelectorAll(".o_text_highlight_svg")) {
-                svg.remove();
-            }
-        },
-        /**
-         * @param {MutationRecord} mutationRecord
-         */
-        savable_mutation_record_predicates: (mutationRecord) =>
-            ![...mutationRecord.addedNodes, ...mutationRecord.removedNodes].some((node) =>
-                closestElement(node, ".o_text_highlight_svg")
-            ),
         normalize_handlers: (root) => {
-            // Remove highlight SVGs when the text is removed.
-            for (const svg of root.querySelectorAll(".o_text_highlight_svg")) {
-                if (!svg.closest(".o_text_highlight")) {
-                    svg.remove();
-                }
+            for (const node of root.querySelectorAll(".o_text_highlight")) {
+                // Signal to the interaction that there is (maybe) a new element
+                // (the interaction will ignore duplicates)
+                node.dispatchEvent(new Event("text_highlight_added", { bubbles: true }));
             }
         },
-        format_splittable_class: (className) => className.startsWith("o_text_highlight"),
+        format_class_predicates: (className) => className.startsWith("o_text_highlight"),
         selectionchange_handlers: this.updateSelectedHighlight.bind(this),
+        collapsed_selection_toolbar_predicate: (selectionData) =>
+            !!closestElement(selectionData.editableSelection.anchorNode, ".o_text_highlight"),
+        remove_all_formats_handlers: () => {
+            // we rely on the normalize handler to start it again
+            this.dependencies.edit_interaction.stopInteraction("website.text_highlight");
+        },
+        format_selection_handlers: () => {
+            this.dependencies.edit_interaction.stopInteraction("website.text_highlight");
+        },
+        on_will_save_snippet_handlers: () => {
+            this.dependencies.edit_interaction.stopInteraction("website.text_highlight");
+        },
     };
 
     setup() {
@@ -76,42 +82,48 @@ export class HighlightPlugin extends Plugin {
     }
 
     updateSelectedHighlight() {
-        const nodes = this.dependencies.selection.getTargetedNodes().filter(isTextNode);
-        if (nodes.length === 0) {
+        const nodes = this.getSelectedHighlightNodes();
+        const uniqueNodes = new Set(nodes);
+        if (uniqueNodes.size === 0) {
+            this.highlightState.highlightId = undefined;
+            this.highlightState.color = "";
+            this.highlightState.thickness = undefined;
             return;
         }
-        const el = closestElement(nodes[0]);
-        if (!el) {
-            return;
-        }
-        this.highlightState.highlightId = getCurrentTextHighlight(el);
+
+        this.highlightState.highlightId =
+            uniqueNodes.size > 1 ? "multiple" : getCurrentTextHighlight(nodes[0]);
         if (this.highlightState.highlightId) {
-            const style = getComputedStyle(el);
-            this.highlightState.color = style.getPropertyValue("--text-highlight-color");
-            const thickness = style.getPropertyValue("--text-highlight-width");
-            this.highlightState.thickness = thickness ? parseInt(thickness) : "";
+            // If multiple highlights are selected, either show the common highlight properties
+            // or nothing if none
+            const style = nodes.map((node) =>
+                getComputedStyle(node).getPropertyValue("--text-highlight-color")
+            );
+            this.highlightState.color = style.every((v) => v === style[0]) ? style[0] : undefined;
+            const thickness = nodes.map((node) =>
+                getComputedStyle(node).getPropertyValue("--text-highlight-width")
+            );
+            this.highlightState.thickness = thickness.every((v) => v === thickness[0])
+                ? parseInt(thickness[0])
+                : "";
         }
     }
 
     _applyHighlight(highlightId) {
-        const highlightedNodes = new Set(
-            this.dependencies.selection
-                .getTargetedNodes()
-                .map((n) => {
-                    const el = n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement;
-                    return el.closest(".o_text_highlight");
-                })
-                .filter(Boolean)
-        );
-        for (const node of highlightedNodes) {
-            for (const svg of node.querySelectorAll(".o_text_highlight_svg")) {
-                svg.remove();
-            }
+        const highlightedNodes = this.getSelectedHighlightNodes();
+        let thicknessToRestore;
+        let colorToRestore;
+        if (highlightedNodes.length > 0) {
+            const style = getComputedStyle(highlightedNodes[0]);
+            colorToRestore = style.getPropertyValue("--text-highlight-color");
+            thicknessToRestore = style.getPropertyValue("--text-highlight-width");
         }
+
         this.dependencies.format.formatSelection("highlight", {
-            formatProps: { highlightId },
+            formatProps: { highlightId, colorToRestore, thicknessToRestore },
             applyStyle: true,
         });
+
         this.updateSelectedHighlight();
     }
 
@@ -126,16 +138,8 @@ export class HighlightPlugin extends Plugin {
     }
 
     _applyHighlightStyle(style, value) {
-        const highlightedNodes = new Set(
-            this.dependencies.selection
-                .getTargetedNodes()
-                .map((n) => {
-                    const el = n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement;
-                    return el.closest(".o_text_highlight");
-                })
-                .filter(Boolean)
-        );
-        for (const node of highlightedNodes) {
+        const highlightedNodes = this.getSelectedHighlightNodes();
+        for (const node of new Set(highlightedNodes)) {
             node.style.setProperty(style, value);
         }
         this.updateSelectedHighlight();
@@ -162,6 +166,57 @@ export class HighlightPlugin extends Plugin {
         }
         return usedCustomColors;
     }
+
+    getSelectedHighlightNodes() {
+        return this.dependencies.selection
+            .getTargetedNodes()
+            .map((n) => closestElement(n, ".o_text_highlight"))
+            .filter(Boolean);
+    }
+    /**
+     * This method completes the selection by ensuring that the selection
+     * always cover all the text nodes within the highlighted elements.
+     */
+    completeHighlightSelection() {
+        const targetedNodes = this.dependencies.selection
+            .getTargetedNodes()
+            .map(
+                (n) =>
+                    closestElement(n, ".o_text_highlight") ||
+                    n?.querySelector?.(".o_text_highlight")
+            );
+        let { startContainer, startOffset, endContainer, endOffset, direction } =
+            this.dependencies.selection.getEditableSelection();
+
+        if (targetedNodes.length > 0) {
+            if (targetedNodes[0]?.matches?.(".o_text_highlight")) {
+                const firstTextNode = descendants(targetedNodes[0]).filter(isTextNode)[0];
+                startContainer = firstTextNode;
+                startOffset = 0;
+            }
+            if (targetedNodes.at(-1)?.matches?.(".o_text_highlight")) {
+                const lastTextNode = descendants(targetedNodes.at(-1)).filter(isTextNode).at(-1);
+                endContainer = lastTextNode;
+                endOffset = nodeSize(endContainer);
+            }
+        }
+        const [anchorNode, anchorOffset, focusNode, focusOffset] = direction
+            ? [startContainer, startOffset, endContainer, endOffset]
+            : [endContainer, endOffset, startContainer, startOffset];
+        this.dependencies.selection.setSelection({
+            anchorNode,
+            anchorOffset,
+            focusNode,
+            focusOffset,
+        });
+        this.dependencies.selection.focusEditable();
+        this.dependencies.history.stageSelection();
+    }
+
+    deleteSelectedHighlight() {
+        this.dependencies.format.formatSelection("highlight", { applyStyle: false });
+        this.updateSelectedHighlight();
+    }
 }
 registry.category("website-plugins").add(HighlightPlugin.id, HighlightPlugin);
 
@@ -169,12 +224,24 @@ registry.category("website-plugins").add(HighlightPlugin.id, HighlightPlugin);
 formatsSpecs.highlight = {
     isFormatted: (node) => closestElement(node)?.classList.contains("o_text_highlight"),
     hasStyle: (node) => closestElement(node)?.classList.contains("o_text_highlight"),
-    addStyle: (node, { highlightId }) => {
-        node.dispatchEvent(new Event("text_highlight_added", { bubbles: true }));
+    addStyle: (node, { highlightId, thicknessToRestore, colorToRestore }) => {
         node.classList.add("o_text_highlight", `o_text_highlight_${highlightId}`);
+        if (colorToRestore && colorToRestore !== "currentColor") {
+            node.style.setProperty("--text-highlight-color", colorToRestore);
+        }
+        if (thicknessToRestore) {
+            node.style.setProperty("--text-highlight-width", thicknessToRestore);
+        } else {
+            const style = getComputedStyle(node);
+            node.style.setProperty(
+                "--text-highlight-width",
+                Math.round(parseFloat(style.fontSize) * 0.1) + "px"
+            );
+        }
     },
     removeStyle: (node) => {
-        node.classList.remove(
+        removeClass(
+            node,
             ...[...node.classList].filter((cls) => cls.startsWith("o_text_highlight"))
         );
         removeStyle(node, "--text-highlight-width");
@@ -184,29 +251,25 @@ formatsSpecs.highlight = {
 
 class HighlightToolbarButton extends Component {
     static props = {
-        applyHighlight: Function,
-        applyHighlightStyle: Function,
-        getHighlightState: Function,
-        getSelection: Function,
-        previewHighlight: Function,
-        previewHighlightStyle: Function,
-        revertHighlight: Function,
-        revertHighlightStyle: Function,
-        getUsedCustomColors: Function,
+        ...toolbarButtonProps,
+        highlightConfiguratorProps: Object,
+        onClick: Function,
         title: String,
+        getSelection: Function,
     };
     static template = xml`
-        <button t-ref="root" class="btn btn-light o-select-highlight" t-on-click="openHighlightConfigurator" t-att-title="props.title">
+        <button t-ref="root" t-attf-class="btn btn-light o-select-highlight" t-on-click="openHighlightConfigurator" t-att-title="props.title">
             <i class="fa oi oi-text-effect oi-fw py-1"/>
         </button>
     `;
 
     setup() {
+        this.highlightState = useState(this.props.highlightConfiguratorProps.getHighlightState());
         this.root = useRef("root");
         this.componentStack = useStackingComponentState();
         this.componentStack.push(HighlightConfigurator, {
             componentStack: this.componentStack,
-            ...omit(this.props, "title"),
+            ...this.props.highlightConfiguratorProps,
         });
         this.configuratorPopover = usePopover(StackingComponent, {
             onClose: () => {
@@ -217,10 +280,11 @@ class HighlightToolbarButton extends Component {
         });
     }
     openHighlightConfigurator() {
+        this.props.onClick();
         this.configuratorPopover.open(this.root.el, {
             stackState: this.componentStack,
-            style: "max-height: 275px; width: 262px",
-            class: "d-flex flex-column",
+            style: "max-height: 300px; width: 262px",
+            class: "d-flex flex-column p-2",
         });
     }
 }

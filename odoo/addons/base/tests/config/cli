@@ -1,5 +1,6 @@
 --init stock,hr
 --update account,website
+--reinit account
 --with-demo
 --import-partial /tmp/import-partial
 --pidfile /tmp/pidfile
@@ -54,12 +55,7 @@
 --db_app_name=myapp{pid}
 
 --load-language fr_FR
---language fr_FR
---i18n-export /tmp/translate_out.csv 
---i18n-import /tmp/translate_in.csv  
 --i18n-overwrite
---modules stock,hr,mail
-
 --no-database-list
 
 --dev xml,reload

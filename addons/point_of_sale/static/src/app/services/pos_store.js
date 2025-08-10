@@ -34,8 +34,8 @@ import { WithLazyGetterTrap } from "@point_of_sale/lazy_getter";
 import { debounce } from "@web/core/utils/timing";
 import DevicesSynchronisation from "../utils/devices_synchronisation";
 import { deserializeDateTime, formatDate } from "@web/core/l10n/dates";
-import { openProxyCustomerDisplay } from "@point_of_sale/customer_display/utils";
 import { ProductInfoPopup } from "@point_of_sale/app/components/popups/product_info_popup/product_info_popup";
+import { RetryPrintPopup } from "@point_of_sale/app/components/popups/retry_print_popup/retry_print_popup";
 import { PresetSlotsPopup } from "@point_of_sale/app/components/popups/preset_slots_popup/preset_slots_popup";
 import { DebugWidget } from "../utils/debug/debug_widget";
 
@@ -162,7 +162,7 @@ export class PosStore extends WithLazyGetterTrap {
             });
         }
 
-        window.addEventListener("online", () => {
+        window.addEventListener("pos-network-online", () => {
             // Sync should be done before websocket connection when going online
             this.syncAllOrdersDebounced();
         });
@@ -190,16 +190,10 @@ export class PosStore extends WithLazyGetterTrap {
     }
 
     get defaultPage() {
-        let openOrder = this.models["pos.order"].find((o) => o.state === "draft");
-
-        if (!openOrder) {
-            openOrder = this.addNewOrder();
-        }
-
         return {
             page: "ProductScreen",
             params: {
-                orderUuid: openOrder?.uuid,
+                orderUuid: this.openOrder.uuid,
             },
         };
     }
@@ -331,7 +325,7 @@ export class PosStore extends WithLazyGetterTrap {
 
     async closingSessionNotification(data) {
         if (
-            parseInt(data.login_number) == this.session.login_number ||
+            parseInt(data.login_number) === this.session.login_number ||
             this.session.id !== parseInt(data.session_id)
         ) {
             return;
@@ -377,7 +371,7 @@ export class PosStore extends WithLazyGetterTrap {
     }
 
     get company() {
-        return this.data.models["res.company"].getFirst();
+        return this.config.company_id;
     }
 
     async processServerData() {
@@ -426,11 +420,6 @@ export class PosStore extends WithLazyGetterTrap {
         }
         this.config.iface_printers = !!this.unwatched.printers.length;
 
-        // Monitor product pricelist
-        this.models["product.product"].addEventListener(
-            "create",
-            this.computeProductPricelistCache.bind(this)
-        );
         this.models["product.pricelist.item"].addEventListener("create", () => {
             const order = this.getOrder();
             if (!order) {
@@ -579,28 +568,23 @@ export class PosStore extends WithLazyGetterTrap {
     async _onBeforeDeleteOrder(order) {
         return true;
     }
-    computeProductPricelistCache(data) {
-        if (!data) {
-            return;
-        }
 
-        const products = this.models["product.product"].readMany(data.ids);
-        this._loadMissingPricelistItems(products);
-    }
-
-    async _loadMissingPricelistItems(products) {
-        const validProducts = products.filter((product) => typeof product.id === "number");
-        if (!validProducts.length) {
-            return;
-        }
-        const product_tmpl_ids = validProducts.map((product) => product.raw.product_tmpl_id);
-        const product_ids = validProducts.map((product) => product.id);
-        await this.data.callRelated("pos.session", "get_pos_ui_product_pricelist_item_by_product", [
-            odoo.pos_session_id,
-            product_tmpl_ids,
-            product_ids,
-            this.config.id,
+    /**
+     * This method is used to load new products from the server.
+     * It also load pricelists, attributes and packagings
+     * @param {Array} domain
+     * @param {number} offset
+     * @param {number} limit
+     * @returns {Promise<Object>}
+     */
+    async loadNewProducts(domain, offset = 0, limit = 0) {
+        const result = await this.data.callRelated("product.template", "load_product_from_pos", [
+            odoo.pos_config_id,
+            domain,
+            offset,
+            limit,
         ]);
+        return result;
     }
 
     async handleUrlParams() {
@@ -650,7 +634,6 @@ export class PosStore extends WithLazyGetterTrap {
 
         this.markReady();
         await this.deviceSync.readDataFromServer();
-        openProxyCustomerDisplay(this.getDisplayDeviceIP(), this);
     }
 
     get productListViewMode() {
@@ -996,7 +979,7 @@ export class PosStore extends WithLazyGetterTrap {
                     decimalAccuracy,
                     this.getProductPrice(values.product_id)
                 );
-                const weight = await makeAwaitable(this.env.services.dialog, ScaleScreen);
+                const weight = await this.weighProduct();
                 if (weight) {
                     values.qty = weight;
                 } else if (weight !== null) {
@@ -1144,9 +1127,9 @@ export class PosStore extends WithLazyGetterTrap {
         return !this.config.restrict_price_control || this.getCashier()._role == "manager";
     }
     get showCashMoveButton() {
-        return Boolean(this.config.cash_control && this.session._has_cash_move_perm);
+        return Boolean(this.config.cash_control && this.config._has_cash_move_perm);
     }
-    createNewOrder(data = {}) {
+    createNewOrder(data = {}, onGetNextOrderRefs = () => {}) {
         const fiscalPosition = this.models["account.fiscal.position"].find(
             (fp) => fp.id === this.config.default_fiscal_position_id?.id
         );
@@ -1166,7 +1149,7 @@ export class PosStore extends WithLazyGetterTrap {
             ...data,
         });
 
-        this.getNextOrderRefs(order);
+        this.getNextOrderRefs(order).then(() => onGetNextOrderRefs(order));
         order.setPricelist(this.config.pricelist_id);
 
         if (this.config.use_presets) {
@@ -1212,7 +1195,7 @@ export class PosStore extends WithLazyGetterTrap {
                 throw error;
             }
         } finally {
-            this.data.synchronizeLocalDataInIndexedDB();
+            this.data.debouncedSynchronizeLocalDataInIndexedDB();
         }
     }
     /**
@@ -1240,6 +1223,9 @@ export class PosStore extends WithLazyGetterTrap {
         } else {
             return this.addNewOrder();
         }
+    }
+    get openOrder() {
+        return this.models["pos.order"].find((o) => o.state === "draft") || this.addNewOrder();
     }
     getEmptyOrder() {
         const orders = this.models["pos.order"].filter(
@@ -1406,7 +1392,10 @@ export class PosStore extends WithLazyGetterTrap {
             }
 
             if (error instanceof ConnectionLostError) {
-                console.warn("Offline mode active, order will be synced later");
+                console.info(
+                    "%cOffline mode active, order will be synced later",
+                    "color: red; font-weight: bold;"
+                );
             } else {
                 this.deviceSync.readDataFromServer();
             }
@@ -1662,6 +1651,9 @@ export class PosStore extends WithLazyGetterTrap {
         } else if (!order.nb_print) {
             order.nb_print = 0;
         }
+        if (result?.warningCode) {
+            this.displayPrinterWarning(result, _t("Receipt Printer"));
+        }
         return result;
     }
     get printOptions() {
@@ -1673,8 +1665,41 @@ export class PosStore extends WithLazyGetterTrap {
     changesToOrder(order, skipped = false, orderPreparationCategories, cancelled = false) {
         return changesToOrder(order, skipped, orderPreparationCategories, cancelled);
     }
+    async checkPreparationStateAndSentOrderInPreparation(order, cancelled = false) {
+        if (typeof order.id !== "number") {
+            return this.sendOrderInPreparation(order, cancelled);
+        }
+
+        const data = await this.data.call("pos.order", "get_preparation_change", [order.id]);
+        const rawchange = data.last_order_preparation_change || "{}";
+        const lastChanges = JSON.parse(rawchange);
+        const lastServerDate = DateTime.fromSQL(lastChanges.metadata?.serverDate).toUTC();
+        const lastLocalDate = DateTime.fromSQL(
+            order.last_order_preparation_change?.metadata?.serverDate
+        ).toUTC();
+
+        if (lastServerDate.isValid && lastServerDate.ts != lastLocalDate.ts) {
+            this.dialog.add(AlertDialog, {
+                title: _t("Order Outdated"),
+                body: _t(
+                    "The order has been modified on another device. If you have modified existing " +
+                        "order lines, check that your changes have not been overwritten.\n\n" +
+                        "The order will be sent to the server with the last changes made on this device."
+                ),
+            });
+
+            // Update before syncing otherwise it will overwrite the last change
+            order.last_order_preparation_change = lastChanges;
+            await this.syncAllOrders({ orders: [order] });
+            return;
+        }
+
+        return this.sendOrderInPreparation(order, cancelled);
+    }
     // Now the printer should work in PoS without restaurant
     async sendOrderInPreparation(order, opts = {}) {
+        let isPrinted = false;
+
         if (this.config.printerCategories.size && !opts.byPassPrint) {
             try {
                 let reprint = false;
@@ -1690,31 +1715,37 @@ export class PosStore extends WithLazyGetterTrap {
                     !orderChange.noteUpdate.length &&
                     !orderChange.internal_note &&
                     !orderChange.general_customer_note &&
-                    order.uiState.lastPrint
+                    order.uiState.lastPrints
                 ) {
-                    orderChange = order.uiState.lastPrint;
+                    orderChange = [order.uiState.lastPrints.at(-1)];
                     reprint = true;
                 } else {
-                    order.uiState.lastPrint = orderChange;
+                    order.uiState.lastPrints.push(orderChange);
+                    orderChange = [orderChange];
                 }
 
                 if (reprint && opts.orderDone) {
                     return;
                 }
-
-                await this.printChanges(order, orderChange, reprint);
+                isPrinted = await this.printChanges(order, orderChange, reprint);
             } catch (e) {
                 console.info("Failed in printing the changes in the order", e);
             }
         }
         order.updateLastOrderChange();
+        // Ensure that other devices are aware of the changes
+        // Otherwise several devices can print the same changes
+        // We need to check if a preparation display is configured to avoid unnecessary sync
+        if (isPrinted && !this.models["pos.prep.display"]?.length) {
+            await this.syncAllOrders({ orders: [order] });
+        }
     }
     async sendOrderInPreparationUpdateLastChange(o, cancelled = false) {
         if (this.data.network.offline) {
             this.data.network.warningTriggered = false;
             throw new ConnectionLostError();
         }
-        await this.sendOrderInPreparation(o, { cancelled });
+        await this.checkPreparationStateAndSentOrderInPreparation(o, { cancelled });
     }
 
     getStrNotes(note) {
@@ -1729,12 +1760,12 @@ export class PosStore extends WithLazyGetterTrap {
         return {
             reprint: reprint,
             pos_reference: order.getName(),
-            config_name: order.config_id.name,
+            config_name: order.config_id?.name || order.config.name,
             time: DateTime.now().toFormat("HH:mm"),
             tracking_number: order.tracking_number,
             preset_name: order.preset_id?.name || "",
             employee_name: order.employee_id?.name || order.user_id?.name,
-            internal_note: order.internal_note,
+            internal_note: this.getStrNotes(order.internal_note),
             general_customer_note: order.general_customer_note,
             changes: {
                 title: "",
@@ -1768,72 +1799,96 @@ export class PosStore extends WithLazyGetterTrap {
         return { orderData, changes };
     }
 
-    async printChanges(order, orderChange, reprint = false) {
-        const unsuccedPrints = [];
+    async generateReceiptsDataToPrint(orderData, changes, orderChange) {
+        const receiptsData = [];
+        if (changes.new.length) {
+            const orderDataNew = { ...orderData };
+            orderDataNew.changes = {
+                title: _t("NEW"),
+                data: changes.new,
+            };
+            receiptsData.push(await this.prepareReceiptGroupedData(orderDataNew));
+        }
 
-        for (const printer of this.unwatched.printers) {
-            const { orderData, changes } = this.generateOrderChange(
-                order,
-                orderChange,
-                printer.config.product_categories_ids,
-                reprint
-            );
+        if (changes.cancelled.length) {
+            const orderDataCancelled = { ...orderData };
+            orderDataCancelled.changes = {
+                title: _t("CANCELLED"),
+                data: changes.cancelled,
+            };
+            receiptsData.push(await this.prepareReceiptGroupedData(orderDataCancelled));
+        }
 
-            if (changes.new.length) {
-                orderData.changes = {
-                    title: _t("NEW"),
-                    data: changes.new,
-                };
-                const result = await this.printOrderChanges(orderData, printer);
-                if (!result.successful) {
-                    unsuccedPrints.push(printer.config.name);
-                }
-            }
+        if (changes.noteUpdate.length) {
+            const orderDataNoteUpdate = { ...orderData };
+            const { noteUpdateTitle, printNoteUpdateData = true } = orderChange;
+            orderDataNoteUpdate.changes = {
+                title: noteUpdateTitle || _t("NOTE UPDATE"),
+                data: printNoteUpdateData ? changes.noteUpdate : [],
+            };
+            receiptsData.push(await this.prepareReceiptGroupedData(orderDataNoteUpdate));
+            orderData.changes.noteUpdate = [];
+        }
 
-            if (changes.cancelled.length) {
-                orderData.changes = {
-                    title: _t("CANCELLED"),
-                    data: changes.cancelled,
-                };
-                const result = await this.printOrderChanges(orderData, printer);
-                if (!result.successful) {
-                    unsuccedPrints.push(printer.config.name);
-                }
-            }
+        if (orderChange.internal_note || orderChange.general_customer_note) {
+            const orderDataNote = { ...orderData };
+            orderDataNote.changes = { title: "", data: [] };
+            receiptsData.push(await this.prepareReceiptGroupedData(orderDataNote));
+        }
+        return receiptsData;
+    }
 
-            if (changes.noteUpdate.length) {
-                const { noteUpdateTitle, printNoteUpdateData = true } = orderChange;
-                orderData.changes = {
-                    title: noteUpdateTitle || _t("NOTE UPDATE"),
-                    data: printNoteUpdateData ? changes.noteUpdate : [],
-                };
-                const result = await this.printOrderChanges(orderData, printer);
-                if (!result.successful) {
-                    unsuccedPrints.push(printer.config.name);
-                }
-                orderData.changes.noteUpdate = [];
-            }
+    async printChanges(order, orderChange, reprint = false, printers = this.unwatched.printers) {
+        let isPrinted = false;
+        const unsuccessfulPrints = [];
+        const retryPrinters = new Set();
 
-            if (orderChange.internal_note || orderChange.general_customer_note) {
-                orderData.changes = {};
-                const result = await this.printOrderChanges(orderData, printer);
-                if (!result.successful) {
-                    unsuccedPrints.push(printer.config.name);
+        for (const printer of printers) {
+            for (const change of orderChange) {
+                const { orderData, changes } = this.generateOrderChange(
+                    order,
+                    change,
+                    printer.config.product_categories_ids,
+                    reprint
+                );
+                const receiptsData = await this.generateReceiptsDataToPrint(
+                    orderData,
+                    changes,
+                    change
+                );
+                let result = {};
+                for (const data of receiptsData) {
+                    result = await this.printOrderChanges(data, printer);
+                    if (result.successful) {
+                        isPrinted = true;
+                    }
+
+                    if (!result.successful) {
+                        retryPrinters.add(printer);
+                        unsuccessfulPrints.push(printer.config.name + ": " + result.message.body);
+                    } else if (result.warningCode) {
+                        this.displayPrinterWarning(result, printer.config.name);
+                    }
                 }
             }
         }
 
         // printing errors
-        if (unsuccedPrints.length) {
-            const failedReceipts = unsuccedPrints.join(", ");
-            this.dialog.add(AlertDialog, {
-                title: _t("Printing failed"),
-                body: _t("Failed in printing %s changes of the order", failedReceipts),
+        if (unsuccessfulPrints.length) {
+            const failedReceipts = unsuccessfulPrints.join("\n");
+            this.dialog.add(RetryPrintPopup, {
+                message: failedReceipts,
+                canRetry: true,
+                retry: () => {
+                    this.printChanges(order, orderChange, reprint, retryPrinters);
+                },
             });
         }
+
+        return isPrinted;
     }
 
-    async printOrderChanges(data, printer) {
+    async prepareReceiptGroupedData(data) {
         const dataChanges = data.changes?.data;
         if (dataChanges && dataChanges.some((c) => c.group)) {
             const groupedData = dataChanges.reduce((acc, c) => {
@@ -1846,6 +1901,10 @@ export class PosStore extends WithLazyGetterTrap {
             }, {});
             data.changes.groupedData = Object.values(groupedData).sort((a, b) => a.index - b.index);
         }
+        return data;
+    }
+
+    async printOrderChanges(data, printer) {
         const receipt = renderToElement("point_of_sale.OrderChangeReceipt", {
             data: data,
         });
@@ -1857,6 +1916,9 @@ export class PosStore extends WithLazyGetterTrap {
             const product = this.models["product.product"].get(change["product_id"]);
             const categoryIds = product.parentPosCategIds;
 
+            if (change.isCombo) {
+                return true;
+            }
             for (const categoryId of categoryIds) {
                 if (categories.includes(categoryId)) {
                     return true;
@@ -1952,6 +2014,14 @@ export class PosStore extends WithLazyGetterTrap {
         );
     }
     async loadSampleData() {
+        const isPosManager = await user.hasGroup("point_of_sale.group_pos_manager");
+        if (!isPosManager) {
+            this.dialog.add(AlertDialog, {
+                title: _t("Access Denied"),
+                body: _t("It seems like you don't have enough rights to load data."),
+            });
+            return;
+        }
         await this.data.call("pos.config", "load_demo_data", [[this.config.id]]);
         await this.reloadData(true);
     }
@@ -2242,7 +2312,6 @@ export class PosStore extends WithLazyGetterTrap {
      * Close other tabs that contain the same pos session.
      */
     closeOtherTabs() {
-        // FIXME POSREF use the bus?
         localStorage["message"] = "";
         localStorage["message"] = JSON.stringify({
             message: "close_tabs",
@@ -2366,14 +2435,14 @@ export class PosStore extends WithLazyGetterTrap {
     getExcludedProductIds() {
         return [
             this.config.tip_product_id?.product_tmpl_id?.id,
-            ...this.session._pos_special_products_ids.map(
+            ...this.config._pos_special_products_ids.map(
                 (id) => this.models["product.product"].get(id)?.product_tmpl_id?.id
             ),
         ].filter(Boolean);
     }
 
     areAllProductsSpecial(products) {
-        const specialDisplayProductIds = this.session._pos_special_display_products_ids || [];
+        const specialDisplayProductIds = this.config._pos_special_display_products_ids || [];
         return (
             specialDisplayProductIds.length >= products.length &&
             products.every((product) => specialDisplayProductIds.includes(product.id))
@@ -2384,8 +2453,9 @@ export class PosStore extends WithLazyGetterTrap {
         const searchWord = this.searchProductWord.trim();
         const allProducts = this.models["product.template"].getAll();
         let list = [];
+        const isSearchByWord = searchWord !== "";
 
-        if (searchWord !== "") {
+        if (isSearchByWord) {
             if (!this._searchTriggered) {
                 this.setSelectedCategory(0);
                 this._searchTriggered = true;
@@ -2406,35 +2476,40 @@ export class PosStore extends WithLazyGetterTrap {
         if (!list || list.length === 0) {
             return [];
         }
-        const excludedProductIds = this.getExcludedProductIds();
 
-        list = list
-            .filter((product) => !excludedProductIds.includes(product.id) && product.canBeDisplayed)
-            .sort((a, b) => {
-                // Sort in the same order as what we receive (look _load_product_with_domain)
-                if (a.sequence !== b.sequence) {
-                    return a.sequence - b.sequence;
-                }
-                if (a.default_code !== b.default_code) {
-                    if (!b.default_code) {
-                        return -1;
-                    }
-                    if (!a.default_code) {
-                        return 1;
-                    }
-                    return a.default_code.localeCompare(b.default_code);
-                }
-                return a.name.localeCompare(b.name);
-            })
-            .slice(0, 100);
+        const filteredList = [];
+        const excludedProductIds = new Set(this.getExcludedProductIds());
+        const availableCateg = new Set(
+            (this.config.iface_available_categ_ids || []).map((c) => c.id)
+        );
 
-        if (this.areAllProductsSpecial(list)) {
+        for (const p of list) {
+            if (filteredList.length >= 100) {
+                break;
+            }
+
+            if (excludedProductIds.has(p.id) || !p.canBeDisplayed) {
+                continue;
+            }
+
+            if (availableCateg.size && !p.pos_categ_ids.some((c) => availableCateg.has(c.id))) {
+                continue;
+            }
+
+            filteredList.push(p);
+        }
+
+        if (
+            !isSearchByWord &&
+            !this.selectedCategory?.id &&
+            this.areAllProductsSpecial(filteredList)
+        ) {
             return [];
         }
 
-        return searchWord !== ""
-            ? list.sort((a, b) => b.is_favorite - a.is_favorite)
-            : list.sort((a, b) => {
+        return isSearchByWord
+            ? filteredList.sort((a, b) => b.is_favorite - a.is_favorite)
+            : filteredList.sort((a, b) => {
                   if (b.is_favorite !== a.is_favorite) {
                       return b.is_favorite - a.is_favorite;
                   } else if (a.pos_sequence !== b.pos_sequence) {
@@ -2470,23 +2545,22 @@ export class PosStore extends WithLazyGetterTrap {
         return this.sortByWordIndex(Array.from(new Set([...exactMatches, ...matches])), words);
     }
 
-    getPaymentMethodDisplayText(pm, order) {
+    getPaymentMethodFmtAmount(pm, order) {
         const { cash_rounding, only_round_cash_method } = this.config;
         const amount = order.getDefaultAmountDueToPayIn(pm);
-        const fmtAmount = this.env.utils.formatCurrency(amount, false);
+        const fmtAmount = this.env.utils.formatCurrency(amount, true);
         if (
-            !this.currency.isPositive(amount) ||
-            !cash_rounding ||
-            (only_round_cash_method && pm.type !== "cash")
+            this.currency.isPositive(amount) &&
+            cash_rounding &&
+            !only_round_cash_method &&
+            pm.type === "cash"
         ) {
-            return pm.name;
-        } else {
-            return `${pm.name} (${fmtAmount})`;
+            return fmtAmount;
         }
     }
     getDate(date) {
         const todayTs = DateTime.now().startOf("day").ts;
-        if (DateTime.fromSQL(date, { zone: "utc" }).toLocal().startOf("day").ts === todayTs) {
+        if (date.toLocal().startOf("day").ts === todayTs) {
             return _t("Today");
         } else {
             return formatDate(date);
@@ -2498,10 +2572,31 @@ export class PosStore extends WithLazyGetterTrap {
 
     orderDone(order) {
         order.setScreenData({ name: "" });
-        order.uiState.locked = true;
         if (this.getOrder() === order) {
             this.searchProductWord = "";
         }
+    }
+
+    displayPrinterWarning(printResult, printerName) {
+        let notification;
+        if (printResult.warningCode === "ROLL_PAPER_HAS_ALMOST_RUN_OUT") {
+            notification = _t("%s almost runs out of paper.", printerName);
+        }
+        if (notification) {
+            this.notification.add(notification, {
+                type: "warning",
+            });
+        }
+    }
+
+    async isSessionDeleted() {
+        return (
+            (await this.data.orm.searchCount("pos.session", [["id", "=", this.session.id]])) === 0
+        );
+    }
+
+    weighProduct() {
+        return makeAwaitable(this.env.services.dialog, ScaleScreen);
     }
 }
 

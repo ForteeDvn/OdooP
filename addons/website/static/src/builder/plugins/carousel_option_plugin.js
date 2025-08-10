@@ -3,16 +3,24 @@ import { _t } from "@web/core/l10n/translation";
 import { registry } from "@web/core/registry";
 import { CarouselItemHeaderMiddleButtons } from "./carousel_item_header_buttons";
 import { renderToElement } from "@web/core/utils/render";
+import { BuilderAction } from "@html_builder/core/builder_action";
+import { withSequence } from "@html_editor/utils/resource";
+import { between } from "@html_builder/utils/option_sequence";
+import { WEBSITE_BACKGROUND_OPTIONS, BOX_BORDER_SHADOW } from "@website/builder/option_sequence";
+
+export const CAROUSEL_CARDS_SEQUENCE = between(WEBSITE_BACKGROUND_OPTIONS, BOX_BORDER_SHADOW);
 
 const carouselWrapperSelector =
     ".s_carousel_wrapper, .s_carousel_intro_wrapper, .s_carousel_cards_wrapper";
 const carouselControlsSelector =
     ".carousel-control-prev, .carousel-control-next, .carousel-indicators";
 
+const carouselItemOptionSelector = ".s_carousel .carousel-item, .s_quotes_carousel .carousel-item, .s_carousel_intro .carousel-item, .s_carousel_cards .carousel-item";
+
 export class CarouselOptionPlugin extends Plugin {
     static id = "carouselOption";
-    static dependencies = ["clone", "builder-options", "builderActions"];
-    static shared = ["slide", "addSlide", "removeSlide"];
+    static dependencies = ["clone", "builderOptions", "builderActions"];
+    static shared = ["addSlide", "removeSlide", "slideCarousel"];
 
     resources = {
         builder_options: [
@@ -28,102 +36,62 @@ export class CarouselOptionPlugin extends Plugin {
                 selector: "section",
                 applyTo: ".s_carousel_intro, .s_quotes_carousel_compact",
             },
-            {
+            withSequence(CAROUSEL_CARDS_SEQUENCE, {
                 template: "website.CarouselCardsOption",
                 selector: "section",
                 applyTo: ".s_carousel_cards",
-            },
+            }),
         ],
         builder_header_middle_buttons: {
             Component: CarouselItemHeaderMiddleButtons,
-            selector:
-                ".s_carousel .carousel-item, .s_quotes_carousel .carousel-item, .s_carousel_intro .carousel-item, .s_carousel_cards .carousel-item",
+            selector: carouselItemOptionSelector,
             props: {
                 addSlide: (editingElement) => this.addSlide(editingElement.closest(".carousel")),
-                removeSlide: (editingElement) =>
-                    this.removeSlide(editingElement.closest(".carousel")),
+                removeSlide: async (editingElement) => {
+                    // Check if the slide is still in the DOM
+                    // TODO: find a more general way to handle target element already removed by an option
+                    if (editingElement.parentElement) {
+                        await this.removeSlide(editingElement.closest(".carousel"));
+                    }
+                },
                 applyAction: this.dependencies.builderActions.applyAction,
             },
         },
         container_title: {
-            selector:
-                ".s_carousel .carousel-item, .s_quotes_carousel .carousel-item, .s_carousel_intro .carousel-item, .s_carousel_cards .carousel-item",
+            selector: carouselItemOptionSelector,
             getTitleExtraInfo: (editingElement) => this.getTitleExtraInfo(editingElement),
         },
-        builder_actions: this.getActions(),
+        builder_actions: {
+            AddSlideAction,
+            SlideCarouselAction,
+            ToggleControllersAction,
+            ToggleCardImgAction,
+        },
         on_cloned_handlers: this.onCloned.bind(this),
         on_snippet_dropped_handlers: this.onSnippetDropped.bind(this),
         get_gallery_items_handlers: this.getGalleryItems.bind(this),
         reorder_items_handlers: this.reorderCarouselItems.bind(this),
-        before_save_handlers: () => {
-            const proms = [];
-            // Restore all the carousels so their first slide is the active one.
-            for (const carouselEl of this.editable.querySelectorAll(".carousel")) {
-                const firstItemEl = carouselEl.querySelector(".carousel-item");
-                if (firstItemEl.classList.contains("active")) {
-                    continue;
-                }
-                proms.push(this.slide(carouselEl, 0));
-            }
-            return Promise.all(proms);
-        },
+        before_save_handlers: this.restoreCarousels.bind(this),
+        is_unremovable_selector: carouselItemOptionSelector,
     };
 
-    getActions() {
-        return {
-            addSlide: {
-                preview: false,
-                apply: async ({ editingElement }) => this.addSlide(editingElement),
-            },
-            slideCarousel: {
-                preview: false,
-                withLoadingEffect: false,
-                apply: async ({ editingElement, params: { direction } }) =>
-                    this.slideCarousel(editingElement, direction),
-            },
-            toggleControllers: {
-                apply: ({ editingElement }) => this.toggleControllers(editingElement),
-            },
-            toggleCardImg: {
-                apply: ({ editingElement }) => this.toggleCardImg(editingElement),
-                clean: ({ editingElement: el }) => {
-                    const carouselEl = el.closest(".carousel");
-                    carouselEl.querySelectorAll("figure").forEach((el) => el.remove());
-                },
-                isApplied: ({ editingElement }) => {
-                    const carouselEl = editingElement.closest(".carousel");
-                    const cardImgEl = carouselEl.querySelector(".o_card_img_wrapper");
-                    return !!cardImgEl;
-                },
-            },
-        };
-    }
-
     /**
-     * Adds a custom class if all controllers are hidden.
-     *
-     * @param {HTMLElement} editingElement the carousel element.
+     * Restores all the carousels so their first slide is the active one.
      */
-    toggleControllers(editingElement) {
-        const carouselEl = editingElement.closest(".carousel");
-        const indicatorsEl = carouselEl.querySelector(".carousel-indicators");
-        const areControllersHidden =
-            carouselEl.classList.contains("s_carousel_arrows_hidden") &&
-            indicatorsEl.classList.contains("s_carousel_indicators_hidden");
-        carouselEl.classList.toggle("s_carousel_controllers_hidden", areControllersHidden);
-    }
-
-    /**
-     * Toggles the card images.
-     *
-     * @param {HTMLElement} editingElement the carousel element.
-     */
-    toggleCardImg(editingElement) {
-        const carouselEl = editingElement.closest(".carousel");
-        const cardEls = carouselEl.querySelectorAll(".card");
-        for (const cardEl of cardEls) {
-            const imageWrapperEl = renderToElement("website.s_carousel_cards.imageWrapper");
-            cardEl.insertAdjacentElement("afterbegin", imageWrapperEl);
+    restoreCarousels() {
+        // Set the first slide as the active one.
+        for (const carouselEl of this.editable.querySelectorAll(".carousel")) {
+            carouselEl.querySelectorAll(".carousel-item").forEach((itemEl, i) => {
+                itemEl.classList.remove("next", "prev", "left", "right");
+                itemEl.classList.toggle("active", i === 0);
+            });
+            carouselEl.querySelectorAll(".carousel-indicators > *").forEach((indicatorEl, i) => {
+                indicatorEl.classList.toggle("active", i === 0);
+                indicatorEl.removeAttribute("aria-current");
+                if (i === 0) {
+                    indicatorEl.setAttribute("aria-current", "true");
+                }
+            });
         }
     }
 
@@ -143,7 +111,7 @@ export class CarouselOptionPlugin extends Plugin {
     async addSlide(editingElement) {
         // Clone the active item and remove the "active" class.
         const activeItemEl = editingElement.querySelector(".carousel-item.active");
-        const newItemEl = this.dependencies.clone.cloneElement(activeItemEl, {
+        const newItemEl = await this.dependencies.clone.cloneElement(activeItemEl, {
             activateClone: false,
         });
         newItemEl.classList.remove("active");
@@ -240,11 +208,11 @@ export class CarouselOptionPlugin extends Plugin {
                     activeIndicatorEl.setAttribute("aria-current", "true");
 
                     // Activate the active item.
-                    this.dependencies["builder-options"].setNextTarget(activeItemEl);
+                    this.dependencies["builderOptions"].setNextTarget(activeItemEl);
 
                     resolve();
                 }, 0.2 * slideDuration);
-            });
+            }, { once: true });
 
             const carouselInstance = window.Carousel.getOrCreateInstance(editingElement, {
                 ride: false,
@@ -330,7 +298,7 @@ export class CarouselOptionPlugin extends Plugin {
             updateCarouselIndicators(carouselEl, newPosition);
 
             // Activate the active slide.
-            this.dependencies["builder-options"].setNextTarget(activeItemEl);
+            this.dependencies["builderOptions"].setNextTarget(activeItemEl);
         }
     }
 }
@@ -351,6 +319,59 @@ export function updateCarouselIndicators(carouselEl, newPosition) {
             indicatorEl.setAttribute("aria-current", "true");
         }
     });
+}
+export class AddSlideAction extends BuilderAction {
+    static id = "addSlide";
+    static dependencies = ["carouselOption"];
+    setup() {
+        this.preview = false;
+    }
+    async apply({ editingElement }) {
+        return this.dependencies.carouselOption.addSlide(editingElement);
+    }
+}
+export class SlideCarouselAction extends BuilderAction {
+    static id = "slideCarousel";
+    static dependencies = ["carouselOption"];
+    setup() {
+        this.preview = false;
+        this.withLoadingEffect = false;
+    }
+    async apply({ editingElement, params: { direction } }) {
+        await this.dependencies.carouselOption.slideCarousel(editingElement, direction);
+    }
+}
+
+export class ToggleControllersAction extends BuilderAction {
+    static id = "toggleControllers";
+    apply({ editingElement }) {
+        const carouselEl = editingElement.closest(".carousel");
+        const indicatorsEl = carouselEl.querySelector(".carousel-indicators");
+        const areControllersHidden =
+            carouselEl.classList.contains("s_carousel_arrows_hidden") &&
+            indicatorsEl.classList.contains("s_carousel_indicators_hidden");
+        carouselEl.classList.toggle("s_carousel_controllers_hidden", areControllersHidden);
+    }
+}
+export class ToggleCardImgAction extends BuilderAction {
+    static id = "toggleCardImg";
+    apply({ editingElement }) {
+        const carouselEl = editingElement.closest(".carousel");
+        const cardEls = carouselEl.querySelectorAll(".card");
+        for (const cardEl of cardEls) {
+            const imageWrapperEl = renderToElement("website.s_carousel_cards.imageWrapper");
+            cardEl.insertAdjacentElement("afterbegin", imageWrapperEl);
+        }
+    }
+    clean({ editingElement: el }) {
+        const carouselEl = el.closest(".carousel");
+        carouselEl.querySelectorAll("figure").forEach((el) => el.remove());
+    }
+    isApplied({ editingElement }) {
+        const carouselEl = editingElement.closest(".carousel");
+        const cardImgEl = carouselEl.querySelector(".o_card_img_wrapper");
+        return !!cardImgEl;
+    }
 }
 
 registry.category("website-plugins").add(CarouselOptionPlugin.id, CarouselOptionPlugin);

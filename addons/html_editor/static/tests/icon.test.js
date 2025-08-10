@@ -1,10 +1,11 @@
 import { expect, test } from "@odoo/hoot";
-import { click, waitFor } from "@odoo/hoot-dom";
+import { click, waitFor, waitForNone } from "@odoo/hoot-dom";
 import { setupEditor } from "./_helpers/editor";
 import { animationFrame } from "@odoo/hoot-mock";
 import { getContent, setContent, setSelection } from "./_helpers/selection";
 import { undo } from "./_helpers/user_actions";
 import { contains } from "@web/../tests/web_test_helpers";
+import { expectElementCount } from "./_helpers/ui_expectations";
 
 test("icon toolbar is displayed", async () => {
     const { el } = await setupEditor(`<p><span class="fa fa-glass"></span></p>`);
@@ -92,7 +93,7 @@ test("icon toolbar is not displayed on rating stars", async () => {
         el,
         `<p>\u200B<span contenteditable="false" class="o_stars"><i class="fa fa-star-o" contenteditable="false">\u200B</i><i class="fa fa-star-o" contenteditable="false">\u200B</i>[<i class="fa fa-star-o" contenteditable="false">\u200B</i></span>]\u200B</p>`
     );
-    await animationFrame();
+    await waitForNone(".o-we-toolbar .btn-group[name='icon_size']");
     expect(".btn-group[name='icon_size']").toHaveCount(0);
 });
 
@@ -189,7 +190,7 @@ test("Can set icon color", async () => {
     expect(".o_font_color_selector").toHaveCount(1);
     await click(".o_color_button[data-color='#6BADDE']");
     await animationFrame();
-    expect(".o-we-toolbar").toHaveCount(1); // toolbar still open
+    await expectElementCount(".o-we-toolbar", 1);
     expect(".o_font_color_selector").toHaveCount(0); // selector closed
     expect("span.fa-glass").toHaveStyle({ color: "rgb(107, 173, 222)" });
 });

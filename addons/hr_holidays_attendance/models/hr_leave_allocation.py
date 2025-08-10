@@ -5,19 +5,19 @@ from datetime import datetime
 from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
 from odoo.fields import Domain
-from odoo.osv import expression
 
 
 class HrLeaveAllocation(models.Model):
     _inherit = 'hr.leave.allocation'
 
+    @api.model
     def default_get(self, fields):
         res = super().default_get(fields)
         if 'holiday_status_id' in fields and self.env.context.get('deduct_extra_hours'):
-            domain = Domain([('overtime_deductible', '=', True), ('requires_allocation', '=', True)])
+            domain = Domain('overtime_deductible', '=', True) & Domain('requires_allocation', '=', True)
             if self.env.context.get('deduct_extra_hours_employee_request', False):
                 # Prevent loading manager allocated time off type in self request contexts
-                domain = expression.AND([domain, [('employee_requests', '=', True)]])
+                domain &= Domain('employee_requests', '=', True)
             leave_type = self.env['hr.leave.type'].search(domain, limit=1)
             res['holiday_status_id'] = leave_type.id
         return res
@@ -71,7 +71,7 @@ class HrLeaveAllocation(models.Model):
 
     def _get_accrual_plan_level_work_entry_prorata(self, level, start_period, start_date, end_period, end_date):
         self.ensure_one()
-        if level.frequency != 'hourly' or level.frequency_hourly_source != 'attendance':
+        if level.frequency != 'worked_hours':
             return super()._get_accrual_plan_level_work_entry_prorata(level, start_period, start_date, end_period, end_date)
         datetime_min_time = datetime.min.time()
         start_dt = datetime.combine(start_date, datetime_min_time)

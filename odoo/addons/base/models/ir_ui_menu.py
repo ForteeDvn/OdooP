@@ -60,7 +60,7 @@ class IrUiMenu(models.Model):
         path_info = path.split(',')
         icon_path = opj(path_info[0], path_info[1])
         try:
-            with tools.file_open(icon_path, 'rb', filter_ext=('.png',)) as icon_file:
+            with tools.file_open(icon_path, 'rb', filter_ext=('.png', '.gif', '.ico', '.jfif', '.jpeg', '.jpg', '.svg', '.webp')) as icon_file:
                 return base64.encodebytes(icon_file.read())
         except FileNotFoundError:
             return False
@@ -154,13 +154,13 @@ class IrUiMenu(models.Model):
         for values in vals_list:
             if 'web_icon' in values:
                 values['web_icon_data'] = self._compute_web_icon_data(values.get('web_icon'))
-        return super(IrUiMenu, self).create(vals_list)
+        return super().create(vals_list)
 
-    def write(self, values):
+    def write(self, vals):
         self.env.registry.clear_cache()
-        if 'web_icon' in values:
-            values['web_icon_data'] = self._compute_web_icon_data(values.get('web_icon'))
-        return super(IrUiMenu, self).write(values)
+        if 'web_icon' in vals:
+            vals['web_icon_data'] = self._compute_web_icon_data(vals.get('web_icon'))
+        return super().write(vals)
 
     def _compute_web_icon_data(self, web_icon):
         """ Returns the image associated to ``web_icon``.
@@ -211,7 +211,7 @@ class IrUiMenu(models.Model):
         return []
 
     @api.model
-    @tools.ormcache_context('self._uid', keys=('lang',))
+    @tools.ormcache('self.env.uid', 'self.env.lang')
     def load_menus_root(self):
         fields = ['name', 'sequence', 'parent_id', 'action', 'web_icon_data']
         menu_roots = self.get_user_roots()
@@ -232,7 +232,7 @@ class IrUiMenu(models.Model):
         return menu_root
 
     @api.model
-    @tools.ormcache_context('self._uid', 'debug', keys=('lang',))
+    @tools.ormcache('self.env.uid', 'debug', 'self.env.lang')
     def load_menus(self, debug):
         blacklisted_menu_ids = self._load_menus_blacklist()
         visible_menus = self.search_fetch(

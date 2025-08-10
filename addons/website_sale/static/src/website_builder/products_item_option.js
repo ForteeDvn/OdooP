@@ -7,7 +7,6 @@ export class ProductsItemOption extends BaseOptionComponent {
     static props = {
         loadInfo: Function,
         itemSize: Object,
-        count: Object,
     };
 
     setup() {
@@ -16,21 +15,19 @@ export class ProductsItemOption extends BaseOptionComponent {
         this.tableRef = useRef("table");
 
         this.state = useState({
-            ribbons: [],
-            ribbonEditMode: false,
             itemSize: this.props.itemSize,
         });
 
         onWillStart(async () => {
-            const [ribbons, defaultSort] = await this.props.loadInfo();
-            this.state.ribbons = ribbons;
-            this.defaultSort = defaultSort;
+            this.defaultSort = await this.props.loadInfo();
 
             // need to display "re-order" option only if shop_default_sort is 'website_sequence asc'
             this.displayReOrder = this.defaultSort[0].shop_default_sort === "website_sequence asc";
 
             // If /shop page layout is list, do not display Size option
-            this.displaySizeOption = !this.env.getEditingElement().closest("#o_wsale_container").classList.contains("o_wsale_layout_list");
+            const wsale_container = this.env.getEditingElement().closest("#o_wsale_container");
+            this.displaySizeOption = !wsale_container.classList.contains("o_wsale_products_opt_layout_list");
+            this.maxWidth = parseInt(wsale_container.dataset.ppr) || 5;
         });
 
         onMounted(() => {

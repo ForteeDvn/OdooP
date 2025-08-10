@@ -60,14 +60,15 @@ describe("DateTimeInput (date)", () => {
             date: [
                 {
                     cells: [
-                        [0, 0, 0, 1, 2, 3, 4],
+                        [29, 30, 31, 1, 2, 3, 4],
                         [5, 6, 7, 8, [9], 10, 11],
                         [12, 13, 14, 15, 16, 17, 18],
                         [19, 20, 21, 22, 23, 24, 25],
-                        [26, 27, 28, 29, 30, 31, 0],
+                        [26, 27, 28, 29, 30, 31, 1],
+                        [2, 3, 4, 5, 6, 7, 8],
                     ],
-                    daysOfWeek: ["#", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
-                    weekNumbers: [1, 2, 3, 4, 5],
+                    daysOfWeek: ["", "S", "M", "T", "W", "T", "F", "S"],
+                    weekNumbers: [1, 2, 3, 4, 5, 6],
                 },
             ],
         });
@@ -98,7 +99,6 @@ describe("DateTimeInput (date)", () => {
         await contains(getPickerCell("8")).click();
 
         expect(".o_datetime_input").toHaveValue("08/02/1997");
-        // the onchange is called twice (when clicking and whe the popover is closing)
         expect.verifySteps(["datetime-changed"]);
     });
 
@@ -196,7 +196,7 @@ describe("DateTimeInput (date)", () => {
         await click(".o_datetime_input");
         await animationFrame();
 
-        expect(getPickerCell("8")).toHaveClass("o_selected");
+        expect(getPickerCell("8", true)).toHaveClass("o_selected");
     });
 
     test("Date format is correctly set", async () => {
@@ -264,7 +264,7 @@ describe("DateTimeInput (datetime)", () => {
         expect(".o_datetime_input").toHaveCount(1);
         assertDateTimePicker(false);
 
-        expect(".o_datetime_input").toHaveValue("09/01/1997 12:30");
+        expect(".o_datetime_input").toHaveValue("09/01/1997 12:30:01");
 
         await contains(".o_datetime_input").click();
 
@@ -273,14 +273,15 @@ describe("DateTimeInput (datetime)", () => {
             date: [
                 {
                     cells: [
-                        [0, 0, 0, 1, 2, 3, 4],
+                        [29, 30, 31, 1, 2, 3, 4],
                         [5, 6, 7, 8, [9], 10, 11],
                         [12, 13, 14, 15, 16, 17, 18],
                         [19, 20, 21, 22, 23, 24, 25],
-                        [26, 27, 28, 29, 30, 31, 0],
+                        [26, 27, 28, 29, 30, 31, 1],
+                        [2, 3, 4, 5, 6, 7, 8],
                     ],
-                    daysOfWeek: ["#", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
-                    weekNumbers: [1, 2, 3, 4, 5],
+                    daysOfWeek: ["", "S", "M", "T", "W", "T", "F", "S"],
+                    weekNumbers: [1, 2, 3, 4, 5, 6],
                 },
             ],
             time: ["12:30"],
@@ -298,7 +299,7 @@ describe("DateTimeInput (datetime)", () => {
             },
         });
 
-        expect(".o_datetime_input").toHaveValue("09/01/1997 12:30");
+        expect(".o_datetime_input").toHaveValue("09/01/1997 12:30:01");
 
         await contains(".o_datetime_input").click();
 
@@ -309,7 +310,7 @@ describe("DateTimeInput (datetime)", () => {
         // Select 15:45
         await editTime("15:45");
 
-        expect(".o_datetime_input").toHaveValue("08/02/1997 15:45");
+        expect(".o_datetime_input").toHaveValue("08/02/1997 15:45:01");
         expect.verifySteps(["1997-02-08 12:30:01", "1997-02-08 15:45:01"]);
     });
 
@@ -357,7 +358,7 @@ describe("DateTimeInput (datetime)", () => {
             },
         });
 
-        expect(".o_datetime_input").toHaveValue("09/01/1997 08:30");
+        expect(".o_datetime_input").toHaveValue("09/01/1997 08:30:00");
 
         await contains(".o_datetime_input").click();
 
@@ -399,7 +400,7 @@ describe("DateTimeInput (datetime)", () => {
         await contains(".o_datetime_input").click();
 
         expect(".o_datetime_input").toHaveValue("08/02/1997 15:45:05");
-        expect(getPickerCell("8")).toHaveClass("o_selected");
+        expect(getPickerCell("8", true)).toHaveClass("o_selected");
 
         expect(".o_time_picker_input").toHaveValue("15:45");
     });
@@ -495,7 +496,7 @@ describe("DateTimeInput (datetime)", () => {
         await animationFrame();
 
         expect.verifySteps(["datetime-changed"]);
-        expect(".o_datetime_input").toHaveValue("08/02/1997 15:45");
+        expect(".o_datetime_input").toHaveValue("08/02/1997 15:45:00");
     });
 
     test("Clicking clear button doesn't close datetime picker", async () => {
@@ -510,6 +511,20 @@ describe("DateTimeInput (datetime)", () => {
         await contains(".o_datetime_picker .o_datetime_buttons .btn-secondary").click();
 
         expect(".o_datetime_picker").toHaveCount(1);
+    });
+
+    test("Clicking apply button closes datetime picker", async () => {
+        await mountWithCleanup(DateTimeInputComp, {
+            props: {
+                value: DateTime.fromFormat("09/01/1997 12:30:01", "dd/MM/yyyy HH:mm:ss"),
+                type: "datetime",
+                format: "dd MMM, yyyy HH:mm:ss",
+            },
+        });
+        await contains(".o_datetime_input").click();
+        await contains(".o_datetime_picker .o_datetime_buttons .btn-primary").click();
+
+        expect(".o_datetime_picker").toHaveCount(0);
     });
 
     test("check datepicker in localization with textual month format", async () => {

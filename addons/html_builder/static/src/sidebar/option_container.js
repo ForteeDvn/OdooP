@@ -26,6 +26,7 @@ export class OptionsContainer extends BaseOptionComponent {
         removeDisabledReason: { type: String, optional: true },
         isClonable: false,
         cloneDisabledReason: { type: String, optional: true },
+        optionTitleComponents: { type: Array, optional: true },
         containerTopButtons: { type: Array },
         containerTitle: { type: Object, optional: true },
         headerMiddleButtons: { type: Array, optional: true },
@@ -33,6 +34,7 @@ export class OptionsContainer extends BaseOptionComponent {
     static defaultProps = {
         containerTitle: {},
         headerMiddleButtons: [],
+        optionTitleComponents: [],
     };
 
     setup() {
@@ -91,7 +93,7 @@ export class OptionsContainer extends BaseOptionComponent {
     }
 
     selectElement() {
-        this.env.editor.shared["builder-options"].updateContainers(this.props.editingElement);
+        this.env.editor.shared["builderOptions"].updateContainers(this.props.editingElement);
     }
 
     toggleOverlayPreview(el, show) {
@@ -104,26 +106,24 @@ export class OptionsContainer extends BaseOptionComponent {
         }
     }
 
-    onMouseEnter() {
+    onPointerEnter() {
         this.toggleOverlayPreview(this.props.editingElement, true);
     }
 
-    onMouseLeave() {
+    onPointerLeave() {
         this.toggleOverlayPreview(this.props.editingElement, false);
     }
 
     // Actions of the buttons in the title bar.
     removeElement() {
         this.callOperation(() => {
-            this.env.editor.shared.remove.removeElementAndUpdateContainers(
-                this.props.editingElement
-            );
+            this.env.editor.shared.remove.removeElement(this.props.editingElement);
         });
     }
 
     cloneElement() {
-        this.callOperation(() => {
-            this.env.editor.shared.clone.cloneElement(this.props.editingElement, {
+        this.callOperation(async () => {
+            await this.env.editor.shared.clone.cloneElement(this.props.editingElement, {
                 activateClone: false,
             });
         });

@@ -3,15 +3,13 @@
 import logging
 import re
 
-from werkzeug.urls import url_join
-
 from odoo import api, fields, models, _
 from odoo.fields import Domain
 from odoo.addons.website.tools import text_from_html
 from odoo.http import request
-from odoo.osv import expression
 from odoo.exceptions import AccessError
 from odoo.tools import escape_psql
+from odoo.tools.urls import urljoin as url_join
 from odoo.tools.json import scriptsafe as json_safe
 
 logger = logging.getLogger(__name__)
@@ -22,13 +20,14 @@ class WebsiteSeoMetadata(models.AbstractModel):
 
     _description = 'SEO metadata'
 
-    is_seo_optimized = fields.Boolean("SEO optimized", compute='_compute_is_seo_optimized')
+    is_seo_optimized = fields.Boolean("SEO optimized", compute='_compute_is_seo_optimized', store=True)
     website_meta_title = fields.Char("Website meta title", translate=True, prefetch="website_meta")
     website_meta_description = fields.Text("Website meta description", translate=True, prefetch="website_meta")
     website_meta_keywords = fields.Char("Website meta keywords", translate=True, prefetch="website_meta")
     website_meta_og_img = fields.Char("Website opengraph image")
     seo_name = fields.Char("Seo name", translate=True, prefetch=True)
 
+    @api.depends("website_meta_title", "website_meta_description", "website_meta_keywords")
     def _compute_is_seo_optimized(self):
         for record in self:
             record.is_seo_optimized = record.website_meta_title and record.website_meta_description and record.website_meta_keywords
@@ -233,17 +232,17 @@ class WebsitePublishedMixin(models.AbstractModel):
 
     @api.model_create_multi
     def create(self, vals_list):
-        records = super(WebsitePublishedMixin, self).create(vals_list)
+        records = super().create(vals_list)
         if any(record.is_published and not record.can_publish for record in records):
             raise AccessError(self._get_can_publish_error_message())
 
         return records
 
-    def write(self, values):
-        if 'is_published' in values and any(not record.can_publish for record in self):
+    def write(self, vals):
+        if 'is_published' in vals and any(not record.can_publish for record in self):
             raise AccessError(self._get_can_publish_error_message())
 
-        return super(WebsitePublishedMixin, self).write(values)
+        return super().write(vals)
 
     def create_and_get_website_url(self, **kwargs):
         return self.create(kwargs).website_url
@@ -256,11 +255,7 @@ class WebsitePublishedMixin(models.AbstractModel):
         the 'website_published' value if this method sets can_publish False """
         for record in self:
             try:
-                # Some main_record might be in sudo because their content needs
-                # to be rendered by a template even if they were not supposed
-                # to be accessible
-                plain_record = record.sudo(flag=False) if self._context.get('can_publish_unsudo_main_object', False) else record
-                self.env['website'].get_current_website()._check_user_can_modify(plain_record)
+                self.env['website'].get_current_website()._check_user_can_modify(record)
                 record.can_publish = True
             except AccessError:
                 record.can_publish = False
@@ -285,7 +280,7 @@ class WebsitePublishedMultiMixin(WebsitePublishedMixin):
     @api.depends('is_published', 'website_id')
     @api.depends_context('website_id')
     def _compute_website_published(self):
-        current_website_id = self._context.get('website_id')
+        current_website_id = self.env.context.get('website_id')
         for record in self:
             if current_website_id:
                 record.website_published = record.is_published and (not record.website_id or record.website_id.id == current_website_id)
@@ -301,11 +296,11 @@ class WebsitePublishedMultiMixin(WebsitePublishedMixin):
             return NotImplemented
         assert list(value) == [True]
 
-        current_website_id = self._context.get('website_id')
+        current_website_id = self.env.context.get('website_id')
         is_published = Domain('is_published', '=', True)
         if current_website_id:
-            on_current_website = self.env['website'].website_domain(current_website_id)
-            return is_published & Domain(on_current_website)
+            on_current_website = self.env['website'].browse(current_website_id).website_domain()
+            return is_published & on_current_website
         else:  # should be in the backend, return things that are published anywhere
             return is_published
 
@@ -342,14 +337,14 @@ class WebsiteSearchableMixin(models.AbstractModel):
 
         :return: domain limited to the matches of the search expression
         """
-        domains = domain_list.copy()
+        domain = Domain.AND(domain_list)
         if search:
             for search_term in search.split():
-                subdomains = [[(field, 'ilike', escape_psql(search_term))] for field in fields]
+                subdomains = [Domain(field, 'ilike', escape_psql(search_term)) for field in fields]
                 if extra:
                     subdomains.append(extra(self.env, search_term))
-                domains.append(expression.OR(subdomains))
-        return expression.AND(domains)
+                domain &= Domain.OR(subdomains)
+        return domain
 
     @api.model
     def _search_get_detail(self, website, order, options):
@@ -387,7 +382,7 @@ class WebsiteSearchableMixin(models.AbstractModel):
             limit=limit,
             order=search_detail.get('order', order)
         )
-        count = model.search_count(domain)
+        count = model.search_count(domain) if limit and limit == len(results) else len(results)
         return results, count
 
     def _search_render_results(self, fetch_fields, mapping, icon, limit):

@@ -877,8 +877,8 @@ test("one2many with date and datetime", async () => {
             </form>`,
         resId: 1,
     });
-    expect("td:eq(0)").toHaveText("01/25/2017");
-    expect("td:eq(1)").toHaveText("12/12/2016 12:55");
+    expect("td:eq(0)").toHaveText("Jan 25, 2017");
+    expect("td:eq(1)").toHaveText("Dec 12, 2016, 12:55 PM");
 });
 
 test("rendering with embedded one2many", async () => {
@@ -4565,7 +4565,7 @@ test("one2many and default_get (with date)", async () => {
             </form>`,
     });
 
-    expect(".o_data_cell").toHaveText("10/08/2017");
+    expect(".o_data_cell").toHaveText("Oct 8, 2017");
 });
 
 test("one2many and onchange (with integer)", async () => {
@@ -4615,7 +4615,7 @@ test("one2many and onchange (with date)", async () => {
             </form>`,
         resId: 1,
     });
-    expect("td:eq(0)").toHaveText("01/25/2017");
+    expect("td:eq(0)").toHaveText("Jan 25, 2017");
 
     contains("td:eq(0)").click();
     await contains("td:eq(0) .o_field_date input").click();
@@ -9649,6 +9649,7 @@ test("no deadlock when leaving a one2many line with uncommitted changes", async 
 });
 
 test("one2many with extra field from server not in form", async () => {
+    mockTimeZone(0);
     onRpc("web_save", (args) => {
         args.args[1].p[0][2].datetime = "2018-04-05 12:00:00";
     });
@@ -9688,7 +9689,7 @@ test("one2many with extra field from server not in form", async () => {
     // Redo asserts in RO mode after saving
     expect(".o_data_row").toHaveCount(1);
     cells = queryAll(".o_data_cell");
-    expect(cells[0]).toHaveText("04/05/2018 13:00");
+    expect(cells[0]).toHaveText("Apr 5, 2018, 12:00 PM");
     expect(cells[1]).toHaveText("michelangelo");
 });
 
@@ -10117,7 +10118,7 @@ test("one2many with many2many_tags in list and list in form with a limit", async
 
     expect(".modal .o_form_view").toHaveCount(1);
     expect(".modal .o_field_widget[name=turtles] .o_data_row").toHaveCount(3);
-    expect(".modal .o_field_x2many_list .o_pager").not.toBeVisible();
+    expect(".modal .o_field_x2many_list .o_pager").not.toHaveCount();
 });
 
 test("one2many with many2many_tags in list and list in form, and onchange", async () => {
@@ -11689,6 +11690,77 @@ test("open a one2many record containing a one2many", async () => {
         "getItem: optional_fields,partner,form,5,turtles,list,name",
         "getItem: debug_open_view,partner,form,5,turtles,list,name",
     ]);
+});
+
+test("open a one2many record with optional open record displayed", async () => {
+    Partner._views = {
+        [["form", false]]: `<form>
+            <field name="p" context="{ 'form_view_ref': 1234 }">
+                <list editable="bottom"><field name="name" /></list>
+            </field>
+        </form>`,
+        [["form", 1234]]: `
+            <form>
+                <field name="name"/>
+            </form>`,
+        [["search", false]]: `<search/>`,
+    };
+    let firstLoad = true;
+
+    patchWithCleanup(localStorage, {
+        getItem(key) {
+            const value = super.getItem(...arguments);
+            if (key.startsWith("debug_open_view")) {
+                expect.step(["getItem", key, value]);
+            }
+            return value;
+        },
+        setItem(key, value) {
+            if (key.startsWith("debug_open_view")) {
+                expect.step(["setItem", key, value]);
+            }
+            super.setItem(...arguments);
+        },
+    });
+    onRpc("get_views", ({ model, method, kwargs }) => {
+        if (firstLoad) {
+            firstLoad = false;
+        } else {
+            expect(kwargs.context.form_view_ref).toBe(1234);
+            expect.step(`${model}.${method}`);
+        }
+    });
+    serverState.debug = "1";
+    const rec = Partner._records.find(({ id }) => id === 2);
+    rec.p = [1];
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction({
+        res_model: "partner",
+        type: "ir.actions.act_window",
+        views: [[false, "form"]],
+        res_id: 2,
+    });
+
+    const localStorageKey = "debug_open_view,partner,form,false,p,list,name";
+    expect.verifySteps([["getItem", localStorageKey, null]]);
+
+    expect(`td.o_list_record_open_form_view`).toHaveCount(0);
+    expect(".o_optional_columns_dropdown").toHaveCount(1);
+    await contains(".o_optional_columns_dropdown button").click();
+    expect(".o-dropdown-item:contains('View Button')").toHaveCount(1);
+    await contains(".o-dropdown-item:contains('View Button')").click();
+    expect.verifySteps([
+        ["setItem", localStorageKey, true],
+        ["getItem", localStorageKey, "true"],
+    ]);
+
+    expect(`td.o_list_record_open_form_view`).toHaveCount(1, {
+        message: "button to open form view should be present on each rows",
+    });
+
+    await contains(`td.o_list_record_open_form_view`).click();
+    expect.verifySteps(["partner.get_views"]);
 });
 
 test("if there are less than 4 lines in a one2many, empty lines must be displayed to cover the difference.", async () => {

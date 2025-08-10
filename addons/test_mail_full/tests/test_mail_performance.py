@@ -75,7 +75,7 @@ class TestMailPerformance(FullBaseMailPerformance):
         self.push_to_end_point_mocked.reset_mock()  # reset as executed twice
         self.flush_tracking()
 
-        with self.assertQueryCount(employee=101):  # tmf: 98
+        with self.assertQueryCount(employee=104):  # tmf: 101
             new_message = record_ticket.message_post(
                 attachment_ids=attachments.ids,
                 body=Markup('<p>Test Content</p>'),
@@ -232,7 +232,7 @@ class TestPortalFormatPerformance(FullBaseMailPerformance):
     def test_portal_message_format_norating(self):
         messages_all = self.messages_all.with_user(self.env.user)
 
-        with self.assertQueryCount(employee=15):
+        with self.assertQueryCount(employee=14):
             # res = messages_all.portal_message_format(options=None)
             res = messages_all.portal_message_format(options={'rating_include': False})
 
@@ -240,25 +240,24 @@ class TestPortalFormatPerformance(FullBaseMailPerformance):
         self.assertEqual(len(res), len(messages_all))
         for format_res, message, record in zip(res, messages_all, self.messages_records):
             self.assertEqual(len(format_res['attachment_ids']), 2)
+            self.maxDiff = None
             self.assertEqual(
                 format_res['attachment_ids'],
                 [
                     {
-                        'access_token': message.attachment_ids[0].access_token,
                         'checksum': message.attachment_ids[0].checksum,
                         'filename': 'Test file 1',
                         'id': message.attachment_ids[0].id,
-                        'mimetype': 'application/octet-stream',
+                        'mimetype': 'text/plain',
                         'name': 'Test file 1',
                         'raw_access_token': message.attachment_ids[0]._get_raw_access_token(),
                         'res_id': record.id,
                         'res_model': record._name,
                     }, {
-                        'access_token': message.attachment_ids[1].access_token,
                         'checksum': message.attachment_ids[1].checksum,
                         'filename': 'Test file 0',
                         'id': message.attachment_ids[1].id,
-                        'mimetype': 'application/octet-stream',
+                        'mimetype': 'text/plain',
                         'name': 'Test file 0',
                         'raw_access_token': message.attachment_ids[1]._get_raw_access_token(),
                         'res_id': record.id,
@@ -270,7 +269,7 @@ class TestPortalFormatPerformance(FullBaseMailPerformance):
             self.assertEqual(format_res["author_id"]["name"], record.customer_id.display_name)
             self.assertEqual(format_res['author_avatar_url'], f'/web/image/mail.message/{message.id}/author_avatar/50x50')
             self.assertEqual(format_res['date'], datetime(2023, 5, 15, 10, 30, 5))
-            self.assertEqual(' '.join(format_res['published_date_str'].split()), '05/15/2023 10:30:05')
+            self.assertEqual(' '.join(format_res['published_date_str'].split()), '05/15/2023 10:30:05 AM')
             self.assertEqual(format_res['id'], message.id)
             self.assertFalse(format_res['is_internal'])
             self.assertFalse(format_res['is_message_subtype_note'])
@@ -286,7 +285,7 @@ class TestPortalFormatPerformance(FullBaseMailPerformance):
     def test_portal_message_format_rating(self):
         messages_all = self.messages_all.with_user(self.env.user)
 
-        with self.assertQueryCount(employee=29):  # sometimes +1
+        with self.assertQueryCount(employee=28):  # sometimes +1
             res = messages_all.portal_message_format(options={'rating_include': True})
 
         self.assertEqual(len(res), len(messages_all))
@@ -294,7 +293,7 @@ class TestPortalFormatPerformance(FullBaseMailPerformance):
             self.assertEqual(format_res['rating_id']['publisher_avatar'], f'/web/image/res.partner/{self.partner_admin.id}/avatar_128/50x50')
             self.assertEqual(format_res['rating_id']['publisher_comment'], 'Comment')
             self.assertEqual(format_res['rating_id']['publisher_id'], self.partner_admin.id)
-            self.assertEqual(" ".join(format_res['rating_id']['publisher_datetime'].split()), '05/13/2023 10:30:05')
+            self.assertEqual(" ".join(format_res['rating_id']['publisher_datetime'].split()), '05/13/2023 10:30:05 AM')
             self.assertEqual(format_res['rating_id']['publisher_name'], self.partner_admin.display_name)
             self.assertDictEqual(
                 format_res['rating_stats'],
@@ -308,10 +307,26 @@ class TestPortalFormatPerformance(FullBaseMailPerformance):
     def test_portal_message_format_monorecord(self):
         message = self.messages_all[0].with_user(self.env.user)
 
-        with self.assertQueryCount(employee=20):  # randomness: 19+1
+        with self.assertQueryCount(employee=19):  # randomness: 18+1
             res = message.portal_message_format(options={'rating_include': True})
 
         self.assertEqual(len(res), 1)
+
+    @mute_logger("odoo.tests", "odoo.addons.mail.models.mail_mail", "odoo.models.unlink")
+    @users("employee")
+    @warmup
+    def test_portal_attachment_as_author(self):
+        message = self.env["mail.message"].create(
+            {
+                "attachment_ids": [Command.create({"name": "test attachment"})],
+                "author_id": self.user_employee.partner_id.id,
+            }
+        )
+        res = message.portal_message_format()
+        self.assertEqual(
+            res[0]["attachment_ids"][0]["ownership_token"],
+            message.attachment_ids[0]._get_ownership_token(),
+        )
 
 
 @tagged('rating', 'mail_performance', 'post_install', '-at_install')

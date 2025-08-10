@@ -11,14 +11,15 @@ from odoo import http
 from odoo.exceptions import AccessError
 from odoo.http import request
 from odoo.service import security
-from odoo.tools.translate import _
+from odoo.tools.misc import hmac
+from odoo.tools.translate import _, LazyTranslate
 from .utils import (
     ensure_db,
     _get_login_redirect_url,
     is_user_internal,
 )
 
-
+_lt = LazyTranslate(__name__)
 _logger = logging.getLogger(__name__)
 
 
@@ -65,8 +66,18 @@ class Home(http.Controller):
             if request.env.user:
                 request.env.user._on_webclient_bootstrap()
             context = request.env['ir.http'].webclient_rendering_context()
+
+            # Add the browser_cache_secret here and not in session_info() to ensure that it is only in
+            # the webclient page, which is cache-control: "no-store" (see below)
+            # Reuse session security related fields, to change the key when a security event
+            # occurs for the user, like a password or 2FA change.
+            hmac_payload = request.env.user._session_token_get_values()  # already ordered
+            session_info = context.get("session_info")
+            session_info['browser_cache_secret'] = hmac(request.env(su=True), "browser_cache_key", hmac_payload)
+
             response = request.render('web.webclient_bootstrap', qcontext=context)
             response.headers['X-Frame-Options'] = 'DENY'
+            response.headers['Cache-Control'] = 'no-store'
             return response
         except AccessError:
             return request.redirect('/web/login?error=access')
@@ -94,7 +105,7 @@ class Home(http.Controller):
     def _login_redirect(self, uid, redirect=None):
         return _get_login_redirect_url(uid, redirect)
 
-    @http.route('/web/login', type='http', auth='none', readonly=False)
+    @http.route('/web/login', type='http', auth='none', readonly=False, list_as_website_content=_lt("Login"))
     def web_login(self, redirect=None, **kw):
         ensure_db()
         request.params['login_success'] = False
@@ -183,4 +194,16 @@ class Home(http.Controller):
 
     @http.route(['/robots.txt'], type='http', auth="none")
     def robots(self, **kwargs):
-        return "User-agent: *\nDisallow: /\n"
+        allowed_routes = self._get_allowed_robots_routes()
+        robots_content = ["User-agent: *", "Disallow: /"]
+        robots_content.extend(f"Allow: {route}" for route in allowed_routes)
+
+        return request.make_response("\n".join(robots_content), [('Content-Type', 'text/plain')])
+
+    def _get_allowed_robots_routes(self):
+        """Override this method to return a list of allowed routes.
+
+        :return: A list of URL paths that should be allowed by robots.txt
+              Examples: ['/social_instagram/', '/sitemap.xml', '/web/']
+        """
+        return []

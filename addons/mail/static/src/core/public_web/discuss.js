@@ -1,12 +1,13 @@
 import { AutoresizeInput } from "@mail/core/common/autoresize_input";
 import { Composer } from "@mail/core/common/composer";
 import { CountryFlag } from "@mail/core/common/country_flag";
+import { ActionList } from "@mail/core/common/action_list";
 import { ImStatus } from "@mail/core/common/im_status";
 import { Thread } from "@mail/core/common/thread";
 import { useThreadActions } from "@mail/core/common/thread_actions";
 import { ThreadIcon } from "@mail/core/common/thread_icon";
 import { DiscussSidebar } from "@mail/core/public_web/discuss_sidebar";
-import { useMessageHighlight } from "@mail/utils/common/hooks";
+import { useMessageScrolling } from "@mail/utils/common/hooks";
 
 import { Component, useRef, useState, useExternalListener, useEffect, useSubEnv } from "@odoo/owl";
 import { getActiveHotkey } from "@web/core/hotkeys/hotkey_service";
@@ -18,6 +19,7 @@ import { MessagingMenu } from "@mail/core/public_web/messaging_menu";
 
 export class Discuss extends Component {
     static components = {
+        ActionList,
         AutoresizeInput,
         CountryFlag,
         DiscussSidebar,
@@ -38,7 +40,7 @@ export class Discuss extends Component {
     setup() {
         super.setup();
         this.store = useService("mail.store");
-        this.messageHighlight = useMessageHighlight();
+        this.messageHighlight = useMessageScrolling();
         this.contentRef = useRef("content");
         this.root = useRef("root");
         this.state = useState({ jumpThreadPresent: 0 });
@@ -86,22 +88,25 @@ export class Discuss extends Component {
             );
         }
         useEffect(
-            (memberListAction) => {
-                if (!memberListAction) {
-                    return;
-                }
-                if (this.store.discuss.isMemberPanelOpenByDefault) {
-                    if (!this.threadActions.activeAction) {
-                        memberListAction.open();
-                    } else if (this.threadActions.activeAction === memberListAction) {
-                        return; // no-op (already open)
-                    } else {
-                        this.store.discuss.isMemberPanelOpenByDefault = false;
-                    }
-                }
-            },
-            () => [this.threadActions.actions.find((a) => a.id === "member-list")]
+            () => this.actionPanelAutoOpenFn(),
+            () => [this.thread]
         );
+    }
+
+    actionPanelAutoOpenFn() {
+        const memberListAction = this.threadActions.actions.find((a) => a.id === "member-list");
+        if (!memberListAction) {
+            return;
+        }
+        if (this.store.discuss.isMemberPanelOpenByDefault) {
+            if (!this.threadActions.activeAction) {
+                memberListAction.open();
+            } else if (this.threadActions.activeAction === memberListAction) {
+                return; // no-op (already open)
+            } else {
+                this.store.discuss.isMemberPanelOpenByDefault = false;
+            }
+        }
     }
 
     get thread() {

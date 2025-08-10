@@ -117,7 +117,17 @@ class Id(Field[IdType | typing.Literal[False]]):
     def convert_to_column(self, value, record, values=None, validate=True):
         return value
 
-    def to_sql(self, model: BaseModel, alias: str, flush: bool = True) -> SQL:
+    def to_sql(self, model: BaseModel, alias: str) -> SQL:
         # do not flush, just return the identifier
         assert self.store, 'id field must be stored'
+        # id is never flushed
         return SQL.identifier(alias, self.name)
+
+    def expression_getter(self, field_expr):
+        if field_expr != 'id.origin':
+            return super().expression_getter(field_expr)
+
+        def getter(record):
+            return (id_ := record._ids[0]) or getattr(id_, 'origin', None) or False
+
+        return getter

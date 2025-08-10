@@ -1,3 +1,4 @@
+import { BuilderAction } from "@html_builder/core/builder_action";
 import { SNIPPET_SPECIFIC } from "@html_builder/utils/option_sequence";
 import { Plugin } from "@html_editor/plugin";
 import { withSequence } from "@html_editor/utils/resource";
@@ -5,8 +6,9 @@ import { _t } from "@web/core/l10n/translation";
 import { registry } from "@web/core/registry";
 import { renderToElement, renderToFragment } from "@web/core/utils/render";
 
-class DonationOptionPlugin extends Plugin {
-    static id = "DonationOption";
+export class DonationOptionPlugin extends Plugin {
+    static id = "donationOption";
+
     resources = {
         builder_options: [
             withSequence(SNIPPET_SPECIFIC, {
@@ -17,77 +19,24 @@ class DonationOptionPlugin extends Plugin {
             }),
         ],
         builder_actions: {
-            toggleDisplayOptions: this.makeToggleDataAttributeAction(
-                "displayOptions",
-                this.toggleDisplayOptions.bind(this)
-            ),
-            togglePrefilledOptions: this.makeToggleDataAttributeAction(
-                "prefilledOptions",
-                this.togglePrefilledOptions.bind(this)
-            ),
-            toggleDescriptions: this.makeToggleDataAttributeAction(
-                "descriptions",
-                this.toggleDescriptions.bind(this)
-            ),
-            setPrefilledOptions: {
-                getValue: this.getPrefilledOptionsList.bind(this),
-                apply: this.applyPrefilledOptionsList.bind(this),
-            },
-            selectAmountInput: {
-                isApplied: this.isAmountInputApplied.bind(this),
-                apply: this.setAmountInput.bind(this),
-            },
-            setMinimumAmount: {
-                getValue: this.getMinimumAmount.bind(this),
-                apply: this.setMinimumAmount.bind(this),
-            },
-            setMaximumAmount: {
-                getValue: this.getMaximumAmount.bind(this),
-                apply: this.setMaximumAmount.bind(this),
-            },
-            setSliderStep: {
-                getValue: this.getSliderStep.bind(this),
-                apply: this.setSliderStep.bind(this),
-            },
+            ToggleDisplayOptionsAction,
+            TogglePrefilledOptionsAction,
+            ToggleDescriptionsAction,
+            SetPrefilledOptionsAction,
+            SelectAmountInputAction,
+            SetMinimumAmountAction,
+            SetMaximumAmountAction,
+            SetSliderStepAction,
         },
     };
 
-    makeToggleDataAttributeAction(dataAttributeName, toggleFunction) {
-        return {
-            isApplied: ({ editingElement }) => !!editingElement.dataset[dataAttributeName],
-            apply: (obj, ...restArgs) => {
-                const { editingElement } = obj;
-                editingElement.dataset[dataAttributeName] = "true";
-                toggleFunction({ ...obj, value: true }, ...restArgs);
-            },
-            clean: (obj, ...restArgs) => {
-                const { editingElement } = obj;
-                delete editingElement.dataset[dataAttributeName];
-                toggleFunction({ ...obj, value: false }, ...restArgs);
-            },
-        };
+    // TODO AGAU: remove when merging https://github.com/odoo-dev/odoo/pull/4240
+    cleanForSave(editingElement) {
+        delete editingElement.dataset.prefilledOptionsList;
     }
+}
 
-    toggleDisplayOptions({ editingElement, value }) {
-        if (!value && editingElement.dataset.customAmount === "slider") {
-            editingElement.dataset.customAmount = "freeAmount";
-        } else if (value && !editingElement.dataset.prefilledOptions) {
-            editingElement.dataset.customAmount = "slider";
-        }
-        this.rebuildPrefilledOptions(editingElement);
-    }
-
-    togglePrefilledOptions({ editingElement, value }) {
-        if (!value && editingElement.dataset.displayOptions) {
-            editingElement.dataset.customAmount = "slider";
-        }
-        this.rebuildPrefilledOptions(editingElement);
-    }
-
-    toggleDescriptions({ editingElement }) {
-        this.rebuildPrefilledOptions(editingElement);
-    }
-
+export class BaseDonationAction extends BuilderAction {
     getPrefilledOptionsList({ editingElement }) {
         const savedOptions = editingElement.dataset.prefilledOptionsList;
 
@@ -119,74 +68,6 @@ class DonationOptionPlugin extends Plugin {
 
         // TODO AGAU: uncomment when merging https://github.com/odoo-dev/odoo/pull/4240
         // return savedOptions || "[]";
-    }
-
-    applyPrefilledOptionsList({ editingElement, value }) {
-        // TODO AGAU: remove when merging https://github.com/odoo-dev/odoo/pull/4240
-        {
-            const options = JSON.parse(value);
-            const amounts = options.map((option) => option.value);
-            editingElement.dataset.donationAmounts = JSON.stringify(amounts);
-        }
-
-        editingElement.dataset.prefilledOptionsList = value;
-        this.rebuildPrefilledOptions(editingElement, value);
-    }
-
-    isAmountInputApplied({ editingElement, params }) {
-        return editingElement.dataset.customAmount === params.mainParam;
-    }
-
-    setAmountInput({ editingElement, params }) {
-        editingElement.dataset.customAmount = params.mainParam;
-        this.rebuildPrefilledOptions(editingElement);
-    }
-
-    getMinimumAmount({ editingElement }) {
-        return editingElement.dataset.minimumAmount;
-    }
-
-    setMinimumAmount({ editingElement, value }) {
-        editingElement.dataset.minimumAmount = value;
-        const rangeSliderEl = editingElement.querySelector("#s_donation_range_slider");
-        const amountInputEl = editingElement.querySelector("#s_donation_amount_input");
-        if (rangeSliderEl) {
-            rangeSliderEl.min = value;
-        } else if (amountInputEl) {
-            amountInputEl.min = value;
-        }
-    }
-
-    getMaximumAmount({ editingElement }) {
-        return editingElement.dataset.maximumAmount;
-    }
-
-    setMaximumAmount({ editingElement, value }) {
-        editingElement.dataset.maximumAmount = value;
-        const rangeSliderEl = editingElement.querySelector("#s_donation_range_slider");
-        const amountInputEl = editingElement.querySelector("#s_donation_amount_input");
-        if (rangeSliderEl) {
-            rangeSliderEl.max = value;
-        } else if (amountInputEl) {
-            amountInputEl.max = value;
-        }
-    }
-
-    getSliderStep({ editingElement }) {
-        return editingElement.dataset.sliderStep;
-    }
-
-    setSliderStep({ editingElement, value }) {
-        editingElement.dataset.sliderStep = value;
-        const rangeSliderEl = editingElement.querySelector("#s_donation_range_slider");
-        if (rangeSliderEl) {
-            rangeSliderEl.step = value;
-        }
-    }
-
-    // TODO AGAU: remove when merging https://github.com/odoo-dev/odoo/pull/4240
-    cleanForSave(editingElement) {
-        delete editingElement.dataset.prefilledOptionsList;
     }
 
     rebuildPrefilledOptions(editingElement, options) {
@@ -223,7 +104,7 @@ class DonationOptionPlugin extends Plugin {
         const descriptionInputContainerEl = editingElement.querySelector(
             "#s_donation_description_inputs"
         );
-        descriptionInputContainerEl.innerHTML = "";
+        descriptionInputContainerEl.textContent = "";
         if (showDescriptions) {
             descriptionInputContainerEl.insertBefore(
                 renderToFragment("website_payment.donation.descriptionTranslationInputs", {
@@ -257,4 +138,182 @@ class DonationOptionPlugin extends Plugin {
         }
     }
 }
+
+export class ToggleDataAttributeAction extends BaseDonationAction {
+    /**
+     * @param {string} dataAttributeName - The data attribute to toggle (without "data-" prefix)
+     * @param {Function} toggleFunction - Function to call when applying or cleaning
+     */
+    setup(dataAttributeName, toggleFunction) {
+        this.dataAttributeName = dataAttributeName;
+        this.toggleFunction = toggleFunction;
+    }
+
+    /**
+     * Determine if the data attribute is applied.
+     *
+     * @param {Object} context
+     * @param {HTMLElement} context.editingElement
+     * @returns {boolean}
+     */
+    isApplied({ editingElement }) {
+        return !!editingElement.dataset[this.dataAttributeName];
+    }
+
+    /**
+     * Apply the data attribute and call the toggle function.
+     *
+     * @param {Object} context
+     * @param {HTMLElement} context.editingElement
+     * @param {...*} restArgs - Extra args for toggleFunction
+     */
+    apply(context, ...restArgs) {
+        const { editingElement } = context;
+        editingElement.dataset[this.dataAttributeName] = "true";
+        this.toggleFunction({ ...context, value: true }, ...restArgs);
+    }
+
+    /**
+     * Remove the data attribute and call the toggle function.
+     *
+     * @param {Object} context
+     * @param {HTMLElement} context.editingElement
+     * @param {...*} restArgs - Extra args for toggleFunction
+     */
+    clean(context, ...restArgs) {
+        const { editingElement } = context;
+        delete editingElement.dataset[this.dataAttributeName];
+        this.toggleFunction({ ...context, value: false }, ...restArgs);
+    }
+}
+
+export class ToggleDisplayOptionsAction extends ToggleDataAttributeAction {
+    static id = "toggleDisplayOptions";
+
+    setup() {
+        super.setup("displayOptions", this.toggleDisplayOptions);
+    }
+
+    toggleDisplayOptions({ editingElement, value }) {
+        if (!value && editingElement.dataset.customAmount === "slider") {
+            editingElement.dataset.customAmount = "freeAmount";
+        } else if (value && !editingElement.dataset.prefilledOptions) {
+            editingElement.dataset.customAmount = "slider";
+        }
+        this.rebuildPrefilledOptions(editingElement);
+    }
+}
+
+export class TogglePrefilledOptionsAction extends ToggleDataAttributeAction {
+    static id = "togglePrefilledOptions";
+
+    setup() {
+        super.setup("prefilledOptions", this.togglePrefilledOptions);
+    }
+
+    togglePrefilledOptions({ editingElement, value }) {
+        if (!value && editingElement.dataset.displayOptions) {
+            editingElement.dataset.customAmount = "slider";
+        }
+        this.rebuildPrefilledOptions(editingElement);
+    }
+}
+
+export class ToggleDescriptionsAction extends ToggleDataAttributeAction {
+    static id = "toggleDescriptions";
+
+    setup() {
+        super.setup("descriptions", ({ editingElement }) => {
+            this.rebuildPrefilledOptions(editingElement);
+        });
+    }
+}
+
+export class SetPrefilledOptionsAction extends BaseDonationAction {
+    static id = "setPrefilledOptions";
+
+    getValue(context) {
+        return this.getPrefilledOptionsList(context);
+    }
+
+    apply({ editingElement, value }) {
+        // TODO AGAU: remove when merging https://github.com/odoo-dev/odoo/pull/4240
+        {
+            const options = JSON.parse(value);
+            const amounts = options.map((option) => option.value);
+            editingElement.dataset.donationAmounts = JSON.stringify(amounts);
+        }
+
+        editingElement.dataset.prefilledOptionsList = value;
+        this.rebuildPrefilledOptions(editingElement, value);
+    }
+}
+
+export class SelectAmountInputAction extends BaseDonationAction {
+    static id = "selectAmountInput";
+
+    isApplied({ editingElement, params }) {
+        return editingElement.dataset.customAmount === params.mainParam;
+    }
+
+    apply({ editingElement, params }) {
+        editingElement.dataset.customAmount = params.mainParam;
+        this.rebuildPrefilledOptions(editingElement);
+    }
+}
+
+export class SetMinimumAmountAction extends BuilderAction {
+    static id = "setMinimumAmount";
+
+    getValue({ editingElement }) {
+        return editingElement.dataset.minimumAmount;
+    }
+
+    apply({ editingElement, value }) {
+        editingElement.dataset.minimumAmount = value;
+        const rangeSliderEl = editingElement.querySelector("#s_donation_range_slider");
+        const amountInputEl = editingElement.querySelector("#s_donation_amount_input");
+        if (rangeSliderEl) {
+            rangeSliderEl.min = value;
+        } else if (amountInputEl) {
+            amountInputEl.min = value;
+        }
+    }
+}
+
+export class SetMaximumAmountAction extends BuilderAction {
+    static id = "setMaximumAmount";
+
+    getValue({ editingElement }) {
+        return editingElement.dataset.maximumAmount;
+    }
+
+    apply({ editingElement, value }) {
+        editingElement.dataset.maximumAmount = value;
+        const rangeSliderEl = editingElement.querySelector("#s_donation_range_slider");
+        const amountInputEl = editingElement.querySelector("#s_donation_amount_input");
+        if (rangeSliderEl) {
+            rangeSliderEl.max = value;
+        } else if (amountInputEl) {
+            amountInputEl.max = value;
+        }
+    }
+}
+
+export class SetSliderStepAction extends BuilderAction {
+    static id = "setSliderStep";
+
+    getValue({ editingElement }) {
+        return editingElement.dataset.sliderStep;
+    }
+
+    apply({ editingElement, value }) {
+        editingElement.dataset.sliderStep = value;
+        const rangeSliderEl = editingElement.querySelector("#s_donation_range_slider");
+        if (rangeSliderEl) {
+            rangeSliderEl.step = value;
+        }
+    }
+}
+
 registry.category("website-plugins").add(DonationOptionPlugin.id, DonationOptionPlugin);

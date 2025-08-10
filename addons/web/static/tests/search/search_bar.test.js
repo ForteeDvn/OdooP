@@ -22,6 +22,7 @@ import {
     getCurrentOperator,
     getCurrentPath,
     getCurrentValue,
+    label,
 } from "@web/../tests/core/tree_editor/condition_tree_editor_test_helpers";
 import {
     contains,
@@ -45,7 +46,6 @@ import {
     validateSearch,
 } from "@web/../tests/web_test_helpers";
 import { cookie } from "@web/core/browser/cookie";
-import { pick } from "@web/core/utils/objects";
 import { SearchBar } from "@web/search/search_bar/search_bar";
 import { useSearchBarToggler } from "@web/search/search_bar/search_bar_toggler";
 class Partner extends models.Model {
@@ -814,13 +814,12 @@ test("many2one_reference fields are supported in search view", async () => {
 
 test("check kwargs of a rpc call with a domain", async () => {
     onRpc("name_search", (params) => {
-        expect(pick(params, "args", "kwargs", "method", "model")).toEqual({
+        expect(params).toMatchObject({
             model: "partner",
             method: "name_search",
             args: [],
             kwargs: {
                 domain: [["bool", "=", true]],
-                context: { lang: "en", uid: 7, tz: "taht", allowed_company_ids: [1] },
                 limit: 8 + 1,
                 name: "F",
             },
@@ -854,7 +853,7 @@ test("check kwargs of a rpc call with a domain", async () => {
     expect(searchBar.env.searchModel.domain).toEqual([["company", "=", 5]]);
 });
 
-test("should wait label promises for one2many search defaults", async () => {
+test("should wait label promises for many2one search defaults", async () => {
     const def = new Deferred();
     onRpc("read", () => def);
 
@@ -871,6 +870,31 @@ test("should wait label promises for one2many search defaults", async () => {
     await animationFrame();
     expect(`.o_cp_searchview`).toHaveCount(1);
     expect(getFacetTexts()[0].replace("\n", "")).toBe("CompanyFirst record");
+});
+
+test("should wait label promises for many2many search defaults", async () => {
+    Partner._fields.m2m = fields.Many2many({ relation: "partner" });
+    const def = new Deferred();
+    onRpc("read", () => def);
+
+    mountWithSearch(SearchBar, {
+        resModel: "partner",
+        searchMenuTypes: [],
+        searchViewId: false,
+        searchViewArch: `
+            <search>
+                <field name="m2m"/>
+            </search>
+        `,
+        context: { search_default_m2m: [1, 2] },
+    });
+    await animationFrame();
+    expect(`.o_cp_searchview`).toHaveCount(0);
+
+    def.resolve();
+    await animationFrame();
+    expect(`.o_cp_searchview`).toHaveCount(1);
+    expect(getFacetTexts()[0].replace("\n", "")).toBe("M2mFirst record or Second record");
 });
 
 test("globalContext keys in name_search", async () => {
@@ -1343,7 +1367,7 @@ test("edit a filter", async () => {
     expect(SELECTORS.condition).toHaveCount(1);
     expect(queryAllTexts`.modal footer button`).toEqual(["Search", "Discard"]);
     expect(getCurrentPath()).toBe("Birthday");
-    expect(getCurrentOperator()).toBe("greater or equal");
+    expect(getCurrentOperator()).toBe(label(">="));
     expect(getCurrentValue()).toBe("context_today()");
     expect(`.modal footer button`).toBeEnabled();
 
@@ -1354,7 +1378,7 @@ test("edit a filter", async () => {
     await contains(`.modal ${SELECTORS.addNewRule}`).click();
     expect(SELECTORS.condition).toHaveCount(1);
     expect(getCurrentPath()).toBe("Id");
-    expect(getCurrentOperator()).toBe("equals");
+    expect(getCurrentOperator()).toBe(label("="));
     expect(getCurrentValue()).toBe("1");
 
     await contains(".modal footer button").click();
@@ -1433,7 +1457,7 @@ test("edit a favorite", async () => {
 
     await contains(".modal footer button").click();
     expect(`.modal`).toHaveCount(0);
-    expect(getFacetTexts()).toEqual(["Foo contains def", "Bool\n>\nCompany"]);
+    expect(getFacetTexts()).toEqual([`Foo ${label("ilike")} def`, "Bool\n>\nCompany"]);
 });
 
 test("edit a field", async () => {
@@ -1585,7 +1609,9 @@ test("facets display with any / not any operator (with a complex path)", async f
     await addNewRule();
 
     await contains(".modal footer button").click();
-    expect(getFacetTexts()).toEqual(["Company ➔ Company : ( Id = 1 and Id = 1 ) or Bar not set"]);
+    expect(getFacetTexts()).toEqual([
+        `Company ➔ Company : ( Id = 1 and Id = 1 ) or Bar ${label("not set")}`,
+    ]);
     expect.verifySteps([`/web/domain/validate`]);
 });
 
@@ -1616,7 +1642,7 @@ test("facets display with any / not any operator (with a or)", async function ()
     await addNewRule();
 
     await contains(".modal footer button").click();
-    expect(getFacetTexts()).toEqual(["Company : ( Id = 1 and Id = 1 ) or Bar not set"]);
+    expect(getFacetTexts()).toEqual([`Company : ( Id = 1 and Id = 1 ) or Bar ${label("not set")}`]);
     expect.verifySteps([`/web/domain/validate`]);
 });
 
@@ -1648,7 +1674,7 @@ test("facets display with any / not any operator (check brackets)", async functi
 
     await contains(".modal footer button").click();
     expect(getFacetTexts()).toEqual([
-        "Company : ( Bar : ( Bool not set and Bool not set ) and Bar : ( Bool set ) ) or Bar not set",
+        `Company : ( Bar : ( Bool ${label("not set")} and Bool ${label("not set")} ) and Bar : ( Bool ${label("set")} ) ) or Bar ${label("not set")}`,
     ]);
     expect.verifySteps([`/web/domain/validate`]);
 });

@@ -7,10 +7,10 @@ import {
     start,
     startServer,
 } from "@mail/../tests/mail_test_helpers";
-import { describe, test } from "@odoo/hoot";
+import { describe, expect, test } from "@odoo/hoot";
 import { tick } from "@odoo/hoot-mock";
 import { EventBus } from "@odoo/owl";
-import { Command, patchWithCleanup, withUser } from "@web/../tests/web_test_helpers";
+import { Command, patchWithCleanup, withUser, mockService } from "@web/../tests/web_test_helpers";
 import { browser } from "@web/core/browser/browser";
 
 import { rpc } from "@web/core/network/rpc";
@@ -99,4 +99,37 @@ test("open channel in discuss from push notification", async () => {
         })
     );
     await contains(".o-mail-Discuss-threadName[title='General']");
+});
+
+test("notify message to user as non member", async () => {
+    patchWithCleanup(window, {
+        Notification: class Notification {
+            static get permission() {
+                return "granted";
+            }
+            constructor() {
+                expect.step("push notification");
+            }
+            addEventListener() {}
+        },
+    });
+    mockService("multi_tab", { isOnMainTab: () => true });
+    const pyEnv = await startServer();
+    const johnUser = pyEnv["res.users"].create({ name: "John" });
+    const johnPartner = pyEnv["res.partner"].create({ name: "John", user_ids: [johnUser] });
+    const channelId = pyEnv["discuss.channel"].create({
+        channel_type: "chat",
+        channel_member_ids: [Command.create({ partner_id: johnPartner })],
+    });
+    await start();
+    await Promise.all([openDiscuss(channelId), waitUntilSubscribe(`discuss.channel_${channelId}`)]);
+    await withUser(johnUser, () =>
+        rpc("/mail/message/post", {
+            post_data: { body: "Hello!", message_type: "comment" },
+            thread_id: channelId,
+            thread_model: "discuss.channel",
+        })
+    );
+    await contains(".o-mail-Message", { text: "Hello!" });
+    expect.verifySteps(["push notification"]);
 });

@@ -1,4 +1,4 @@
-from werkzeug.exceptions import Forbidden
+from werkzeug.exceptions import NotFound
 
 from odoo import http
 from odoo.fields import Domain
@@ -8,14 +8,14 @@ from odoo.addons.mail.tools.discuss import Store
 from odoo.addons.portal.utils import get_portal_partner
 
 
-class PortalChatter(http.Controller):
+class PortalChatter(ThreadController):
 
     @http.route('/mail/avatar/mail.message/<int:res_id>/author_avatar/<int:width>x<int:height>', type='http', auth='public')
     def portal_avatar(self, res_id=None, height=50, width=50, access_token=None, _hash=None, pid=None):
         """Get the avatar image in the chatter of the portal"""
         if access_token or (_hash and pid):
             message_su = request.env["mail.message"].browse(int(res_id)).exists().sudo()
-            thread = ThreadController._get_thread_with_access(
+            thread = self._get_thread_with_access(
                 message_su.model, message_su.res_id,
                 token=access_token, hash=_hash, pid=pid and int(pid)
             )
@@ -31,24 +31,41 @@ class PortalChatter(http.Controller):
     @http.route("/portal/chatter_init", type="jsonrpc", auth="public", website=True)
     def portal_chatter_init(self, thread_model, thread_id, **kwargs):
         store = Store()
-        thread = ThreadController._get_thread_with_access(thread_model, thread_id, **kwargs)
-        partner = request.env.user.partner_id
+        request.env["res.users"]._init_store_data(store)
+        if request.env.user.has_group("website.group_website_restricted_editor"):
+            store.add(request.env.user.partner_id, {"is_user_publisher": True})
+        thread = self._get_thread_with_access(thread_model, thread_id, **kwargs)
         if thread:
-            mode = request.env[thread_model]._get_mail_message_access([thread_id], "create")
-            has_react_access = ThreadController._get_thread_with_access(thread_model, thread_id, mode, **kwargs)
+            has_react_access = self._get_thread_with_access_for_post(thread_model, thread_id, **kwargs)
             can_react = has_react_access
             if request.env.user._is_public():
-                portal_partner = get_portal_partner(
+                if portal_partner := get_portal_partner(
                     thread, kwargs.get("hash"), kwargs.get("pid"), kwargs.get("token")
-                )
+                ):
+                    store.add(
+                        thread,
+                        {
+                            "portal_partner": Store.One(
+                                portal_partner,
+                                fields=[
+                                    "active",
+                                    "avatar_128",
+                                    Store.One("main_user_id", "share"),
+                                    "name",
+                                ],
+                            )
+                        },
+                        as_thread=True,
+                    )
                 can_react = has_react_access and portal_partner
-                partner = portal_partner or partner
-            store.add(thread, {"can_react": bool(can_react)}, as_thread=True)
-        store.add_global_values(
-            self_partner=Store.One(partner, ["active", "avatar_128", "name", "user"])
-        )
-        if request.env.user.has_group("website.group_website_restricted_editor"):
-            store.add(partner, {"is_user_publisher": True})
+            store.add(
+                thread,
+                {
+                    "can_react": bool(can_react),
+                    "hasReadAccess": thread.sudo(False).has_access("read"),
+                },
+                as_thread=True,
+            )
         return store.get_result()
 
     @http.route('/mail/chatter_fetch', type='jsonrpc', auth='public', website=True)
@@ -67,11 +84,17 @@ class PortalChatter(http.Controller):
         # Check access
         Message = request.env['mail.message']
         if kw.get('token'):
-            access_as_sudo = ThreadController._get_thread_with_access(
+            thread = ThreadController._get_thread_with_access(
                 thread_model, thread_id, token=kw.get("token"),
             )
-            if not access_as_sudo:  # if token is not correct, raise Forbidden
-                raise Forbidden()
+            if not thread:  # if token is not correct, raise NotFound
+                raise NotFound()
+            if portal_partner := get_portal_partner(
+                thread, _hash=None, pid=None, token=kw.get("token"),
+            ):
+                request.update_context(
+                    portal_data={"portal_partner": portal_partner, "portal_thread": thread}
+                )
             # Non-employee see only messages with not internal subtype (aka, no internal logs)
             if not request.env.user._is_internal():
                 domain = Message._get_search_domain_share() & domain

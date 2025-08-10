@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 import datetime
@@ -9,8 +8,8 @@ from ast import literal_eval
 from markupsafe import Markup
 
 from odoo import api, exceptions, fields, models, modules, _
-from odoo.osv import expression
-from odoo.tools import float_compare, float_round, SQL
+from odoo.fields import Domain
+from odoo.tools import float_compare, float_round
 from odoo.tools.safe_eval import safe_eval
 
 _logger = logging.getLogger(__name__)
@@ -415,17 +414,14 @@ class CrmTeam(models.Model):
             if not team.assignment_max:
                 continue
 
-            lead_domain = expression.AND([
+            lead_domain = Domain.AND([
                 literal_eval(team.assignment_domain or '[]'),
                 [('create_date', '<=', max_create_dt)],
                 ['&', ('team_id', '=', False), ('user_id', '=', False)],
                 [('won_status', '!=', 'won')]
             ])
             if creation_delta_days > 0:
-                lead_domain = expression.AND([
-                    lead_domain,
-                    [('create_date', '>', self.env.cr.now() - datetime.timedelta(days=creation_delta_days))]
-                ])
+                lead_domain &= Domain('create_date', '>', self.env.cr.now() - datetime.timedelta(days=creation_delta_days))
 
             leads = self.env["crm.lead"].search(lead_domain)
             # Fill duplicate cache: search for duplicate lead before the assignment
@@ -448,7 +444,7 @@ class CrmTeam(models.Model):
         # and the first commit occur at the end of the bundle,
         # the first transaction can be long which we want to avoid
         if auto_commit:
-            self._cr.commit()
+            self.env.cr.commit()
 
         # assignment process data
         global_data = dict(assigned=set(), merged=set(), duplicates=set())
@@ -480,13 +476,13 @@ class CrmTeam(models.Model):
                 # unlink duplicates once
                 self.env['crm.lead'].browse(lead_unlink_ids).unlink()
                 lead_unlink_ids = set()
-                self._cr.commit()
+                self.env.cr.commit()
 
         # unlink duplicates once
         self.env['crm.lead'].browse(lead_unlink_ids).unlink()
 
         if auto_commit:
-            self._cr.commit()
+            self.env.cr.commit()
 
         # some final log
         _logger.info('## Assigned %s leads', (len(global_data['assigned']) + len(global_data['merged'])))
@@ -639,7 +635,7 @@ class CrmTeam(models.Model):
             ]
             preferred_leads_per_member = {
                 member: to_assign.filtered_domain(
-                    expression.AND([
+                    Domain.AND([
                         literal_eval(member.assignment_domain or '[]'),
                         literal_eval(member.assignment_domain_preferred)
                     ])
@@ -761,28 +757,3 @@ class CrmTeam(models.Model):
         if self.use_opportunities:
             return self.action_open_leads()
         return super().action_primary_channel_button()
-
-    def _graph_get_model(self):
-        if self.use_opportunities:
-            return 'crm.lead'
-        return super()._graph_get_model()
-
-    def _graph_date_column(self):
-        if self.use_opportunities:
-            return SQL('create_date')
-        return super()._graph_date_column()
-
-    def _graph_y_query(self):
-        if self.use_opportunities:
-            return SQL('count(*)')
-        return super()._graph_y_query()
-
-    def _extra_sql_conditions(self):
-        if self.use_opportunities:
-            return SQL("type LIKE 'opportunity'")
-        return super()._extra_sql_conditions()
-
-    def _graph_title_and_key(self):
-        if self.use_opportunities:
-            return ['', _('New Opportunities')] # no more title
-        return super()._graph_title_and_key()

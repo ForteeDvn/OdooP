@@ -3,7 +3,7 @@ import {
     parseRequestParams,
     registerRoute,
 } from "@mail/../tests/mock_server/mail_mock_server";
-import { makeKwArgs, serverState } from "@web/../tests/web_test_helpers";
+import { makeKwArgs } from "@web/../tests/web_test_helpers";
 import { loadBundle } from "@web/core/assets";
 import { patch } from "@web/core/utils/patch";
 
@@ -28,65 +28,44 @@ async function get_session(request) {
 
     let {
         channel_id,
-        anonymous_name,
         previous_operator_id,
         persisted,
         context = {},
     } = await parseRequestParams(request);
     previous_operator_id = parseInt(previous_operator_id);
+    const agent = LivechatChannel._get_operator(channel_id, previous_operator_id);
+    if (!agent) {
+        return false;
+    }
     let country_id;
-    // don't use the anonymous name if the user is logged in
     if (this.env.user && !ResUsers._is_public(this.env.uid)) {
         country_id = this.env.user.country_id;
-    } else {
+    } else if (context.mockedCountryCode) {
         // simulate geoip
-        const countryCode = context.mockedCountryCode;
-        if (countryCode) {
-            const country = ResCountry._filter([["code", "=", countryCode]])[0];
-            if (country) {
-                country_id = country.id;
-                anonymous_name = anonymous_name + " (" + country.name + ")";
-            }
+        const country = ResCountry._filter([["code", "=", context.mockedCountryCode]])[0];
+        if (country) {
+            country_id = country.id;
         }
-    }
-    const channelVals = LivechatChannel._get_livechat_discuss_channel_vals(
-        channel_id,
-        anonymous_name,
-        previous_operator_id,
-        country_id,
-        persisted
-    );
-    if (!channelVals) {
-        return false;
     }
     if (!persisted) {
         const store = new mailDataHelpers.Store();
         ResUsers._init_store_data(store);
         store.add("discuss.channel", {
             channel_type: "livechat",
-            chatbot_current_step_id: channelVals.chatbot_current_step_id,
             fetchChannelInfoState: "fetched",
             id: -1,
             isLoaded: true,
-            livechat_active: true,
             livechat_operator_id: mailDataHelpers.Store.one(
-                ResPartner.browse(channelVals.livechat_operator_id),
+                ResPartner.browse(agent.partner_id),
                 makeKwArgs({ fields: ["avatar_128", "user_livechat_username"] })
             ),
-            name: channelVals["name"],
             scrollUnread: false,
-            state: "open",
         });
         return { store_data: store.get_result(), channel_id: -1 };
     }
+    const channelVals = LivechatChannel._get_livechat_discuss_channel_vals(channel_id, {'agent': agent});
+    channelVals.country_id = country_id;
     const channelId = DiscussChannel.create(channelVals);
-    DiscussChannel._find_or_create_persona_for_channel(channelId, "Visitor");
-    const memberDomain = [["channel_id", "=", channelId]];
-    if (this.env.user && !ResUsers._is_public(this.env.uid)) {
-        memberDomain.push(["partner_id", "=", serverState.partnerId]);
-    } else {
-        memberDomain.push(["guest_id", "!=", false]);
-    }
     const store = new mailDataHelpers.Store();
     ResUsers._init_store_data(store);
     store.add(DiscussChannel.browse(channelId));
@@ -153,7 +132,13 @@ async function livechat_init(request) {
 registerRoute("/im_livechat/email_livechat_transcript", email_livechat_transcript);
 /** @type {RouteCallback} */
 async function email_livechat_transcript(request) {
-    return true;
+    const DiscussChannel = this.env["discuss.channel"];
+    const { channel_id, email } = await parseRequestParams(request);
+    const [channel] = DiscussChannel.search_read([["id", "=", channel_id]]);
+    if (!channel) {
+        return;
+    }
+    DiscussChannel._email_livechat_transcript(channel_id, email);
 }
 
 registerRoute("/im_livechat/emoji_bundle", get_emoji_bundle);
@@ -163,12 +148,65 @@ async function get_emoji_bundle(request) {
     return new Response();
 }
 
+registerRoute("/im_livechat/session/update_status", session_update_status);
+/** @type {RouteCallback} */
+async function session_update_status(request) {
+    /** @type {import("mock_models").DiscussChannel} */
+    const DiscussChannel = this.env["discuss.channel"];
+    const { channel_id, livechat_status } = await parseRequestParams(request);
+    if (this.env.user.share) {
+        return false;
+    }
+    const [channel] = DiscussChannel.search_read([["id", "=", channel_id]]);
+    if (!channel) {
+        return false;
+    }
+    DiscussChannel.write([channel_id], {
+        livechat_status: livechat_status,
+    });
+    return true;
+}
+
+registerRoute("/im_livechat/session/update_note", session_update_note);
+/** @type {RouteCallback} */
+async function session_update_note(request) {
+    /** @type {import("mock_models").DiscussChannel} */
+    const DiscussChannel = this.env["discuss.channel"];
+    const { channel_id, note } = await parseRequestParams(request);
+    if (this.env.user.share) {
+        return false;
+    }
+    const [channel] = DiscussChannel.search_read([["id", "=", channel_id]]);
+    if (!channel) {
+        return false;
+    }
+    DiscussChannel.write([channel_id], {
+        livechat_note: note,
+    });
+    return true;
+}
+
 patch(mailDataHelpers, {
+    _process_request_for_all(store, name, params) {
+        const ResPartner = this.env["res.partner"];
+        const ResUsers = this.env["res.users"];
+        super._process_request_for_all(...arguments);
+        store.add({ livechat_available: true });
+        if (name === "init_livechat") {
+            if (this.env.user && !ResUsers._is_public(this.env.uid)) {
+                store.add(
+                    ResPartner.browse(this.env.user.partner_id),
+                    makeKwArgs({ fields: ["email"] })
+                );
+            }
+        }
+    },
     _process_request_for_internal_user(store, name, params) {
         super._process_request_for_internal_user(...arguments);
         if (name === "im_livechat.channel") {
+            const LivechatChannel = this.env["im_livechat.channel"];
             store.add(
-                this.env["im_livechat.channel"].search([]),
+                LivechatChannel.browse(LivechatChannel.search([])),
                 makeKwArgs({ fields: ["are_you_inside", "name"] })
             );
         }

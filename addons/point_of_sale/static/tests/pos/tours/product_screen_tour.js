@@ -1,3 +1,5 @@
+/* global posmodel */
+
 import * as PaymentScreen from "@point_of_sale/../tests/pos/tours/utils/payment_screen_util";
 import * as Dialog from "@point_of_sale/../tests/generic_helpers/dialog_util";
 import * as PartnerList from "@point_of_sale/../tests/pos/tours/utils/partner_list_util";
@@ -13,6 +15,10 @@ import * as ProductConfiguratorPopup from "@point_of_sale/../tests/pos/tours/uti
 import * as Numpad from "@point_of_sale/../tests/generic_helpers/numpad_util";
 import * as OfflineUtil from "@point_of_sale/../tests/generic_helpers/offline_util";
 import * as TicketScreen from "@point_of_sale/../tests/pos/tours/utils/ticket_screen_util";
+import * as Utils from "@point_of_sale/../tests/pos/tours/utils/common";
+import * as BackendUtils from "@point_of_sale/../tests/pos/tours/utils/backend_utils";
+import * as combo from "@point_of_sale/../tests/pos/tours/utils/combo_popup_util";
+import { generatePreparationReceipts } from "@point_of_sale/../tests/pos/tours/utils/preparation_receipt_util";
 
 registry.category("web_tour.tours").add("ProductScreenTour", {
     steps: () =>
@@ -22,6 +28,16 @@ registry.category("web_tour.tours").add("ProductScreenTour", {
             Chrome.startPoS(),
             OfflineUtil.setOfflineMode(),
             ProductScreen.firstProductIsFavorite("Whiteboard Pen"),
+            // Make sure we don't have any scroll bar on the product list
+            {
+                trigger: ".product-list",
+                run: function () {
+                    const productList = document.querySelector(".product-list");
+                    if (productList.scrollWidth > document.documentElement.scrollWidth) {
+                        throw new Error("Product list is overflowing");
+                    }
+                },
+            },
             ProductScreen.clickDisplayedProduct("Desk Organizer", true, "1", "5.10"),
             ProductScreen.clickDisplayedProduct("Desk Organizer", true, "2", "10.20"),
             ProductScreen.clickDisplayedProduct("Letter Tray", true, "1", "5.28"),
@@ -252,8 +268,20 @@ registry.category("web_tour.tours").add("CashClosingDetails", {
             ProductScreen.closeWithCashAmount("50.0"),
             ProductScreen.cashDifferenceIs("-1.00"),
             Dialog.confirm("Close Register"),
-            Dialog.confirm("Proceed Anyway", ".btn-primary"),
-            Chrome.clickBtn("Backend"),
+            {
+                trigger: ".modal .btn-primary:contains(Proceed Anyway)",
+                run: "click",
+                expectUnloadPage: true,
+            },
+            {
+                trigger: "button:contains(backend)",
+                run: "click",
+                expectUnloadPage: true,
+            },
+            {
+                trigger: "body",
+                expectUnloadPage: true,
+            },
             ProductScreen.lastClosingCashIs("50.00"),
         ].flat(),
 });
@@ -291,6 +319,34 @@ registry.category("web_tour.tours").add("limitedProductPricelistLoading", {
 
             scan_barcode("0100300"),
             ProductScreen.selectedOrderlineHas("Test Product 3", "1", "50.0"),
+            Chrome.endTour(),
+        ].flat(),
+});
+
+registry.category("web_tour.tours").add("test_restricted_categories_combo_product", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            Dialog.confirm("Open Register"),
+            ProductScreen.productIsDisplayed("Office Combo"),
+            ProductScreen.productIsDisplayed("Combo Product 4"),
+            ProductScreen.productIsDisplayed("Combo Product 5").map(negateStep),
+            ProductScreen.clickDisplayedProduct("Office Combo"),
+            combo.select("Combo Product 5"),
+            Dialog.confirm(),
+            {
+                content: "Check if order preparation has product correctly ordered",
+                trigger: "body",
+                run: async () => {
+                    const rendered = await generatePreparationReceipts();
+                    if (!rendered[0].innerHTML.includes("Office Combo")) {
+                        throw new Error("Office Combo not found in preparation receipt");
+                    }
+                    if (!rendered[0].innerHTML.includes("Combo Product 5")) {
+                        throw new Error("Combo Product 5 not found in preparation receipt");
+                    }
+                },
+            },
             Chrome.endTour(),
         ].flat(),
 });
@@ -737,6 +793,48 @@ registry.category("web_tour.tours").add("test_product_long_press", {
         ].flat(),
 });
 
+registry.category("web_tour.tours").add("test_remove_archived_product_from_cache", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            Dialog.confirm("Open Register"),
+            ProductScreen.clickDisplayedProduct("A Test Product"),
+            ProductScreen.clickPayButton(),
+            PaymentScreen.clickPaymentMethod("Bank"),
+            PaymentScreen.clickValidate(),
+            ReceiptScreen.isShown(),
+            Chrome.clickMenuOption("Close Register"),
+            {
+                trigger: ".modal .modal-footer .btn:contains(close register)",
+                run: "click",
+                expectUnloadPage: true,
+            },
+            {
+                content: `Select button backend`,
+                trigger: `button:contains(backend)`,
+                run: "click",
+                expectUnloadPage: true,
+            },
+            {
+                trigger: "body",
+                expectUnloadPage: true,
+            },
+            BackendUtils.openProductForm("A Test Product"),
+            {
+                trigger: `.fa-cog`,
+                run: "click",
+            },
+            {
+                trigger: ".dropdown-item:contains('Archive')",
+                run: "click",
+            },
+            Utils.selectButton("Archive"),
+            BackendUtils.openShopSession("Shop"),
+            Dialog.confirm("Open Register"),
+            ProductScreen.productIsDisplayed("A Test Product").map(negateStep),
+        ].flat(),
+});
+
 registry.category("web_tour.tours").add("test_preset_timing_retail", {
     steps: () =>
         [
@@ -745,10 +843,6 @@ registry.category("web_tour.tours").add("test_preset_timing_retail", {
             ProductScreen.clickDisplayedProduct("Desk Organizer"),
             ProductScreen.selectPreset("Dine in", "Delivery"),
             PartnerList.clickPartner("A simple PoS man!"),
-            Chrome.selectPresetTimingSlotHour("12:00"),
-            Chrome.presetTimingSlotIs("12:00"),
-            Chrome.isSynced(),
-            Chrome.clickPresetTimingSlot(),
             Chrome.selectPresetTimingSlotHour("15:00"),
             Chrome.presetTimingSlotIs("15:00"),
             Chrome.createFloatingOrder(),
@@ -758,5 +852,75 @@ registry.category("web_tour.tours").add("test_preset_timing_retail", {
             TicketScreen.nthRowContains(1, "Delivery", false),
             TicketScreen.nthRowContains(2, "002"),
             TicketScreen.nthRowContains(2, "Dine in", false),
+        ].flat(),
+});
+
+registry.category("web_tour.tours").add("test_only_existing_lots", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            Dialog.confirm("Open Register"),
+            ProductScreen.clickDisplayedProduct("Product with existing lots"),
+            ProductScreen.selectNthLotNumber(1),
+            ProductScreen.selectedOrderlineHas("Product with existing lots", "1.0"),
+            inLeftSide({
+                trigger: ".order-container .orderline .lot-number:contains('Lot Number 1001')",
+            }),
+            Chrome.endTour(),
+        ].flat(),
+});
+
+registry.category("web_tour.tours").add("test_delete_line", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            Dialog.confirm("Open Register"),
+            ProductScreen.clickDisplayedProduct("Desk Organizer"),
+            {
+                content: "replace disallowLineQuantityChange to be true",
+                trigger: "body",
+                run: () => {
+                    posmodel.disallowLineQuantityChange = () => true;
+                },
+            },
+            inLeftSide([
+                ...ProductScreen.selectedOrderlineHasDirect("Desk Organizer", "1"),
+                Numpad.click("⌫"),
+                {
+                    content: "Click 0",
+                    trigger: ".modal " + Numpad.buttonTriger("0"),
+                    run: "click",
+                },
+                ...Chrome.confirmPopup(),
+            ]),
+            ProductScreen.orderIsEmpty(),
+            Chrome.endTour(),
+        ].flat(),
+});
+
+function clickLoadSampleButton() {
+    return [
+        {
+            trigger:
+                '.o_view_nocontent .o_nocontent_help button.btn-primary:contains("Load Sample")',
+            content: "Click on Load Sample button",
+            run: "click",
+        },
+    ].flat();
+}
+
+registry.category("web_tour.tours").add("test_load_pos_demo_data_by_pos_user", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            Dialog.confirm("Open Register"),
+            clickLoadSampleButton(),
+            {
+                trigger:
+                    '.modal-content:has(.modal-title:contains("Access Denied")) .modal-footer .btn.btn-primary:contains("Ok")',
+                content: "Click Ok on the Access Denied dialog box",
+                run: "click",
+            },
+            Chrome.endTour(),
         ].flat(),
 });

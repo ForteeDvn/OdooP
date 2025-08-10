@@ -14,6 +14,11 @@ from odoo.tools import float_is_zero, float_compare
 from odoo.addons.l10n_in.models.account_invoice import EDI_CANCEL_REASON
 
 _logger = logging.getLogger(__name__)
+try:
+    import jwt
+except ImportError:
+    _logger.warning("The 'jwt' library is not installed. Decoding for duplicate IRN e-invoices will be skipped.")
+    jwt = None
 
 
 class AccountMove(models.Model):
@@ -126,7 +131,7 @@ class AccountMove(models.Model):
         self.ensure_one()
         return (
             self.country_code == 'IN'
-            and not self._context.get('l10n_in_edi_force_cancel')
+            and not self.env.context.get('l10n_in_edi_force_cancel')
             and self.is_sale_document()
             and self.l10n_in_edi_status == 'sent'
         )
@@ -139,18 +144,18 @@ class AccountMove(models.Model):
     def _l10n_in_check_einvoice_eligible(self):
         self.ensure_one()
         return (
-            self.country_code == 'IN'
-            and self.company_id.l10n_in_edi_feature
-            and self.is_sale_document(include_receipts=True)
+            self.company_id.l10n_in_edi_feature
             and self.journal_id.type == 'sale'
-            and self.l10n_in_gst_treatment in (
-                'regular',
-                'composition',
-                'overseas',
-                'special_economic_zone',
-                'deemed_export',
+            and any(
+                line.display_type == 'product'
+                and line.l10n_in_gstr_section in [
+                    'sale_b2b_rcm', 'sale_b2b_regular', 'sale_exp_wp', 'sale_exp_wop',
+                    'sale_sez_wp', 'sale_sez_wop', 'sale_deemed_export', 'sale_cdnr_rcm',
+                    'sale_cdnr_regular', 'sale_cdnr_deemed_export', 'sale_cdnr_sez_wp',
+                    'sale_cdnr_sez_wop', 'sale_cdnur_exp_wp', 'sale_cdnur_exp_wop',
+                ]
+                for line in self.line_ids
             )
-            and any(tag in self._get_l10n_in_gst_tags() for tag in self.line_ids.tax_tag_ids.ids)
         )
 
     def _get_l10n_in_edi_response_json(self):
@@ -220,7 +225,38 @@ class AccountMove(models.Model):
                         "doc_date": self.invoice_date and self.invoice_date.strftime("%d/%m/%Y"),
                     }
                 )
-                if not response.get("error"):
+                mismatch_error = []
+                decoded_response = {}
+                if jwt:
+                    try:
+                        if data := response.get('data'):
+                            signinvoice = data.get['SignedInvoice']
+                            decoded_response = jwt.decode(signinvoice, options={'verify_signature': False})
+                            decoded_response = json.loads(decoded_response['data'])
+                    except (json.JSONDecodeError, jwt.exceptions.DecodeError) as e:
+                        _logger.warning("Failed to decode SignedInvoice JWT payload: %s", str(e))
+                if decoded_response:
+                    received_gstin = decoded_response['BuyerDtls']['Gstin']
+                    expected_gstin = generate_json['BuyerDtls']['GSTIN']
+                    received_total_invoice_value = decoded_response['ValDtls']['TotInvVal']
+                    expected_total_invoice_value = generate_json['ValDtls']['TotInvVal']
+                    # Check for mismatch between decoded and expected e-invoice details:
+                    # - Buyer GSTIN must match
+                    # - Total Invoice Value must be within the allowed government tolerance range:
+                    #   For example, if the expected invoice value is 100,
+                    #   the valid range is from 99 (value - 1) to 101 (value + 1),
+                    #   i.e., 99.00 < received value < 101.00
+                    if (received_gstin != expected_gstin or
+                        not expected_total_invoice_value - 1 < received_total_invoice_value < expected_total_invoice_value + 1
+                    ):
+                        mismatch_error = [{
+                            'code': '2150',
+                            'message': _("Duplicate IRN found for this invoice, but the buyer details or invoice values do not match.")
+                        }]
+                # Handle the result based on mismatch or response error
+                if mismatch_error:
+                    error = mismatch_error
+                elif not response.get("error"):
                     error = []
                     link = Markup(
                         "<a href='https://einvoice1.gst.gov.in/Others/VSignedInvoice'>%s</a>"
@@ -334,7 +370,7 @@ class AccountMove(models.Model):
             self.l10n_in_edi_status = 'cancelled'
             self.button_cancel()
         if self._can_commit():
-            self._cr.commit()
+            self.env.cr.commit()
         return True
 
     @api.model
@@ -648,31 +684,6 @@ class AccountMove(models.Model):
                 'action': invalid_records._get_records_action(name=_("Check Invoices")),
             }
         return alerts
-
-    # ------Utils------
-    @api.model
-    def _get_l10n_in_gst_tags(self):
-        return [
-            self.env['ir.model.data']._xmlid_to_res_id(f'l10n_in.tax_tag_{xmlid}')
-            for xmlid in (
-                'base_sgst',
-                'base_cgst',
-                'base_igst',
-                'base_cess',
-                'zero_rated'
-            )
-        ]
-
-    @api.model
-    def _get_l10n_in_non_taxable_tags(self):
-        return [
-            self.env['ir.model.data']._xmlid_to_res_id(f'l10n_in.tax_tag_{xmlid}')
-            for xmlid in (
-                'exempt',
-                'nil_rated',
-                'non_gst_supplies'
-            )
-        ]
 
     # ================================ API methods ===========================
     def _l10n_in_edi_connect_to_server(self, url_end_point, json_payload=False, params=False):

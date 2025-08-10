@@ -263,6 +263,26 @@ class Keyword extends Component {
             suggestions: [],
         });
 
+        this.translatedStrings = {
+            usedInH1: _t('"%(keyword)s" is used in page first level heading', {
+                keyword: this.props.keyword,
+            }),
+            usedInH2: _t('"%(keyword)s" is used in page second level heading', {
+                keyword: this.props.keyword,
+            }),
+            usedInTitle: _t('"%(keyword)s" is used in page title', {
+                keyword: this.props.keyword,
+            }),
+            usedInDescription: _t('"%(keyword)s" is used in page description', {
+                keyword: this.props.keyword,
+            }),
+            usedInContent: _t('"%(keyword)s" is used in page content', {
+                keyword: this.props.keyword,
+            }),
+            suggestionTag: (suggestion) => _t('Add "%(suggestion)s"', { suggestion }),
+            removeBtn: _t('Remove "%(keyword)s"', { keyword: this.props.keyword }),
+        };
+
         onMounted(async () => {
             const suggestions = await rpc('/website/seo_suggest', {
                 lang: jsToPyLocale(this.props.language),
@@ -273,7 +293,7 @@ class Keyword extends Component {
                 "gi"
             );
             this.state.suggestions = [
-                ...new Set(JSON.parse(suggestions).map((word) => word.replace(regex, "").trim())),
+                ...new Set(JSON.parse(suggestions).map((word) => word.replace(regex, "").trim()).filter(Boolean)),
             ];
         });
     }
@@ -291,32 +311,6 @@ class Keyword extends Component {
 
     getBodyText() {
         return this.website.pageDocument.body.textContent;
-    }
-
-    get mentionedIn() {
-        return [
-            this.usedInH1 && "H1",
-            this.usedInH2 && "H2",
-            this.usedInTitle && "Title",
-            this.usedInDescription && "Description",
-            this.usedInContent && "Body",
-        ]
-            .filter(Boolean)
-            .join(", ");
-    }
-
-    get notMentionedIn() {
-        const res = [
-            !this.usedInH1 && "H1",
-            !this.usedInH2 && "H2",
-            !this.usedInTitle && "Title",
-            !this.usedInDescription && "Description",
-            !this.usedInContent && "Body",
-        ].filter(Boolean);
-        if (res.length === 5) {
-            return _t("Not in the page");
-        }
-        return _t(res.join(", "));
     }
 
     get usedInH1() {
@@ -507,6 +501,11 @@ class TitleDescription extends Component {
         this.maxRecommendedDescriptionSize = 160;
         this.minRecommendedDescriptionSize = 50;
 
+        this.titleTooltip = _t(
+            'Add your own title or leave empty to use "%(defaultTitle)s". Your page title should contain max 65 characters.',
+            { defaultTitle: this.props.defaultTitle }
+        );
+
         // Update the title when its input value changes
         useEffect(() => {
             document.title = this.title;
@@ -555,7 +554,7 @@ class TitleDescription extends Component {
     }
 
     get description() {
-        return this.seoContext.description || this.props.previewDescription;
+        return this.seoContext.description;
     }
 
     get descriptionWarning() {
@@ -563,9 +562,9 @@ class TitleDescription extends Component {
             return false;
         }
         if (this.seoContext.description.length < this.minRecommendedDescriptionSize) {
-            return _t("Your description looks too short.");
+            return _t("Your description is too short (min 50 characters).");
         } else if (this.seoContext.description.length > this.maxRecommendedDescriptionSize) {
-            return _t("Your description looks too long.");
+            return _t("Your description is too long (max 160 characters).");
         }
         return false;
     }
@@ -746,7 +745,7 @@ export class SeoChecks extends Component {
         this.state.checkingLinks = true;
         this.state.counterLinks = 0;
         const hrefEls =
-            this.website.pageDocument.documentElement.querySelectorAll("#wrapwrap a[href]");
+            this.website.pageDocument.documentElement.querySelectorAll("#wrapwrap a[href]:not(.oe_unremovable)");
         let links = Array.from(hrefEls)
             .filter((a) => {
                 const href = a.href;
@@ -867,7 +866,7 @@ export class OptimizeSEODialog extends Component {
             this.seoNameDefault = this.canEditUrl && this.data.seo_name_default;
 
             seoContext.description = this.getMeta({ name: 'description' });
-            this.previewDescription = _t("Your page description should contain max 160 characters.");
+            this.previewDescription = _t("Your page description should be between 50 and 160 characters long.");
             this.defaultTitle = this.getMeta({ name: "default_title" }) || "";
             seoContext.defaultTitle = this.defaultTitle;
             this.url = path;

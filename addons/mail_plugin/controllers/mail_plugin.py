@@ -356,7 +356,7 @@ class MailPluginController(http.Controller):
                 if response.ok:
                     new_company_info['image_1920'] = base64.b64encode(response.content)
             except Exception as e:
-                _logger.warning('Download of image for new company %s failed, error %s', new_company_info.name, e)
+                _logger.warning('Download of image for new company %s failed, error %s', new_company_info['name'], e)
 
         if iap_data.get('country_code'):
             country = request.env['res.country'].search([('code', '=', iap_data['country_code'].upper())])
@@ -454,8 +454,8 @@ class MailPluginController(http.Controller):
         return ['mail_plugin']
 
     def _prepare_translations(self):
-        lang = request.env['res.users'].browse(request.uid).lang
-        translations_per_module = request.env["ir.http"].get_translations_for_webclient(
+        lang = request.env['res.users'].browse(request.env.uid).lang
+        translations_per_module = request.env["ir.http"]._get_translations_for_webclient(
             self._translation_modules_whitelist(), lang)[0]
         translations_dict = {}
         for module in self._translation_modules_whitelist():

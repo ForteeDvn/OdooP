@@ -1,6 +1,9 @@
+import { DiscussSearch } from "@mail/core/public_web/discuss_search";
 import { MessagingMenu } from "@mail/core/public_web/messaging_menu";
 import { patch } from "@web/core/utils/patch";
 import { useService } from "@web/core/utils/hooks";
+
+Object.assign(MessagingMenu.components, { DiscussSearch });
 
 patch(MessagingMenu.prototype, {
     setup() {
@@ -26,7 +29,7 @@ patch(MessagingMenu.prototype, {
                 : Object.values(this.store.Thread.records).filter(
                       (thread) =>
                           thread.displayToSelf &&
-                          !thread.isMuted &&
+                          !thread.selfMember?.mute_until_dt &&
                           (thread.selfMember?.message_unread_counter ||
                               thread.message_needaction_counter)
                   ).length;

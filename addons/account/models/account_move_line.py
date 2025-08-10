@@ -4,10 +4,10 @@ from datetime import date
 import logging
 import re
 
-from odoo import api, fields, models, Command, _
+from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError, UserError, RedirectWarning
-from odoo.fields import Domain
-from odoo.tools import frozendict, float_compare, Query, SQL
+from odoo.fields import Command, Domain
+from odoo.tools import frozendict, float_compare, groupby, Query, SQL, OrderedSet
 from odoo.addons.web.controllers.utils import clean_action
 
 from odoo.addons.account.models.account_move import MAX_HASH_VERSION
@@ -35,7 +35,7 @@ class AccountMoveLine(models.Model):
         required=True,
         readonly=True,
         index=True,
-        auto_join=True,
+        bypass_search_access=True,
         ondelete="cascade",
         check_company=True,
     )
@@ -96,7 +96,7 @@ class AccountMoveLine(models.Model):
         compute='_compute_account_id', store=True, readonly=False, precompute=True,
         inverse='_inverse_account_id',
         index=False,  # covered by account_move_line_account_id_date_idx defined in init()
-        auto_join=True,
+        bypass_search_access=True,
         ondelete="cascade",
         domain="[('account_type', '!=', 'off_balance')]",
         check_company=True,
@@ -104,6 +104,8 @@ class AccountMoveLine(models.Model):
     )
     account_name = fields.Char(related='account_id.name') # Used for easy configuration of consolidation in the reports
     account_code = fields.Char(related='account_id.code') # Used for easy configuration of consolidation in the reports
+    # TODO: move the search method on the `account_id` field when it's possible to add a search on a stored field
+    search_account_id = fields.Many2one('account.account', search='_search_account_id', store=False)
     name = fields.Char(
         string='Label',
         compute='_compute_name', store=True, readonly=False, precompute=True,
@@ -166,19 +168,19 @@ class AccountMoveLine(models.Model):
         comodel_name='account.payment',
         string="Originator Payment",
         related='move_id.origin_payment_id', store=True,
-        auto_join=True,
+        bypass_search_access=True,
         index='btree_not_null',
         help="The payment that created this entry")
     statement_line_id = fields.Many2one(
         comodel_name='account.bank.statement.line',
         string="Originator Statement Line",
         related='move_id.statement_line_id', store=True,
-        auto_join=True,
+        bypass_search_access=True,
         index='btree_not_null',
         help="The statement line that created this entry")
     statement_id = fields.Many2one(
         related='statement_line_id.statement_id', store=True,
-        auto_join=True,
+        bypass_search_access=True,
         index='btree_not_null',
         copy=False,
         help="The bank statement used for bank reconciliation")
@@ -323,6 +325,7 @@ class AccountMoveLine(models.Model):
             ('rounding', "Rounding"),
             ('payment_term', 'Payment Term'),
             ('line_section', 'Section'),
+            ('line_subsection', 'Subsection'),
             ('line_note', 'Note'),
             ('epd', 'Early Payment Discount'),
             ('non_deductible_product_total', 'Non Deductible Products Total'),
@@ -332,6 +335,25 @@ class AccountMoveLine(models.Model):
         compute='_compute_display_type', store=True, readonly=False, precompute=True,
         required=True,
     )
+    # section related fields
+    collapse_composition = fields.Boolean(
+        string="Hide Composition",
+        help="If checked, the lines below this section will not be displayed in reports and portal.",
+        compute="_compute_section_visibility_fields", store=True, readonly=False,
+    )
+    collapse_prices = fields.Boolean(
+        string="Hide Prices",
+        help="If checked, the prices of the lines below this section will not be displayed in reports and portal.",
+        compute="_compute_section_visibility_fields", store=True, readonly=False,
+    )
+    parent_id = fields.Many2one(
+        'account.move.line',
+        string="Parent Section Line",
+        compute='_compute_parent_id',
+        search='_search_parent_id',
+        copy=False,
+    )
+    child_ids = fields.One2many(comodel_name='account.move.line', inverse_name='parent_id')
     product_id = fields.Many2one(
         comodel_name='product.product',
         string='Product',
@@ -361,6 +383,11 @@ class AccountMoveLine(models.Model):
         tracking=True,
         help="This field is used for payable and receivable journal entries. "
              "You can put the limit date for the payment of this line.",
+    )
+    section_line_id = fields.Many2one(
+        comodel_name='account.move.line',
+        compute='_compute_section_line_id',
+        store=True,
     )
 
     # === Price fields === #
@@ -439,19 +466,19 @@ class AccountMoveLine(models.Model):
     is_refund = fields.Boolean(compute='_compute_is_refund')
 
     _check_credit_debit = models.Constraint(
-        "CHECK(display_type IN ('line_section', 'line_note') OR credit * debit=0)",
+        "CHECK(display_type IN ('line_section', 'line_subsection', 'line_note') OR credit * debit=0)",
         'Wrong credit or debit value in accounting entry!',
     )
     _check_amount_currency_balance_sign = models.Constraint(
-        "CHECK(\n                display_type IN ('line_section', 'line_note')\n                OR (\n                    (balance <= 0 AND amount_currency <= 0)\n                    OR\n                    (balance >= 0 AND amount_currency >= 0)\n                )\n            )",
+        "CHECK(\n                display_type IN ('line_section', 'line_subsection', 'line_note')\n                OR (\n                    (balance <= 0 AND amount_currency <= 0)\n                    OR\n                    (balance >= 0 AND amount_currency >= 0)\n                )\n            )",
         'The amount expressed in the secondary currency must be positive when account is debited and negative when account is credited. If the currency is the same as the one from the company, this amount must strictly be equal to the balance.',
     )
     _check_accountable_required_fields = models.Constraint(
-        "CHECK(display_type IN ('line_section', 'line_note') OR account_id IS NOT NULL)",
+        "CHECK(display_type IN ('line_section', 'line_subsection', 'line_note') OR account_id IS NOT NULL)",
         'Missing required account on accountable line.',
     )
     _check_non_accountable_fields_null = models.Constraint(
-        "CHECK(display_type NOT IN ('line_section', 'line_note') OR (amount_currency = 0 AND debit = 0 AND credit = 0 AND account_id IS NULL))",
+        "CHECK(display_type NOT IN ('line_section', 'line_subsection', 'line_note') OR (amount_currency = 0 AND debit = 0 AND credit = 0 AND account_id IS NULL))",
         'Forbidden balance or account on non-accountable line',
     )
 
@@ -546,7 +573,7 @@ class AccountMoveLine(models.Model):
                     and line._origin.name == f'{line._origin.move_id.ref} - {line._origin.move_id.payment_reference}'
                 ):
                     line.name = name
-            if not line.product_id or line.display_type in ('line_section', 'line_note'):
+            if not line.product_id or line.display_type in ('line_section', 'line_subsection', 'line_note'):
                 continue
 
             if not line.name or line._origin.name == get_name(line._origin):
@@ -626,7 +653,7 @@ class AccountMoveLine(models.Model):
                 if account_id:
                     line.account_id = account_id
         for line in self:
-            if not line.account_id and line.display_type not in ('line_section', 'line_note'):
+            if not line.account_id and line.display_type not in ('line_section', 'line_subsection', 'line_note'):
                 previous_two_accounts = line.move_id.line_ids.filtered(
                     lambda l: l.account_id and l.display_type == line.display_type
                 )[-2:].account_id
@@ -635,10 +662,35 @@ class AccountMoveLine(models.Model):
                 else:
                     line.account_id = line.move_id.journal_id.default_account_id
 
+    @api.model
+    def _search_account_id(self, operator, value):
+        """
+        Search method that can be a drop-in replacement for searching on `account_id`.
+        Resolves the domain and inlines the resulting ids to yield better final queries
+        and avoids joining on the `account.account` model.
+        This should be a net positive on average, under the assertion that the cardinality of
+        `account.account` doesn't grow too large. (e.g. <10k rows)
+        """
+        if (
+            operator in ('in', 'not in', 'any', 'not any')
+            and not isinstance(value, (tuple, list, OrderedSet))
+        ):
+            if operator in ('any', 'not any'):
+                operator = {'any': 'in', 'not any': 'not in'}[operator]
+
+            if isinstance(value, (Query, SQL)):
+                query_value = value.select('id') if isinstance(value, Query) else value
+                value = [row[0] for row in self.env.execute_query(query_value)]
+            else:  # isinstance(value, Domain) is True
+                # sudo reason: ignore ir.rules, `account_id` is with `bypass_search_access=True`
+                value = self.env['account.account'].sudo()._search(value).get_result_ids()
+
+        return [('account_id', operator, value)]
+
     @api.depends('move_id')
     def _compute_balance(self):
         for line in self:
-            if line.display_type in ('line_section', 'line_note'):
+            if line.display_type in ('line_section', 'line_subsection', 'line_note'):
                 line.balance = False
             elif not line.move_id.is_invoice(include_receipts=True):
                 # Only act as a default value when none of balance/debit/credit is specified
@@ -700,7 +752,7 @@ class AccountMoveLine(models.Model):
             return
 
         # get the where clause
-        query = self._where_calc(list(self.env.context.get('domain_cumulated_balance') or []))
+        query = self._search(self.env.context.get('domain_cumulated_balance') or [], bypass_access=True)
         sql_order = self._order_to_sql(self.env.context.get('order_cumulated_balance'), query, reverse=True)
         result = dict(self.env.execute_query(query.select(
             SQL.identifier(query.table, "id"),
@@ -731,7 +783,7 @@ class AccountMoveLine(models.Model):
             self.env['res.currency'].flush_model(['decimal_places'])
 
             aml_ids = tuple(stored_lines.ids)
-            self._cr.execute('''
+            self.env.cr.execute('''
                 SELECT
                     part.debit_move_id AS line_id,
                     'debit' AS flag,
@@ -811,10 +863,11 @@ class AccountMoveLine(models.Model):
 
     @api.depends('product_id')
     def _compute_product_uom_id(self):
-        for line in self:
+        for line in self.filtered(lambda l: l.parent_state == 'draft'):
             # vendor bills should have the product purchase UOM
             if line.move_id.is_purchase_document():
-                line.product_uom_id = line.product_id.seller_ids.filtered(lambda s: s.partner_id == line.partner_id).product_uom_id or line.product_id.uom_id
+                seller_ids = line.product_id.seller_ids._get_filtered_supplier(line.company_id, line.product_id, False)
+                line.product_uom_id = seller_ids[:1].product_uom_id or line.product_id.uom_id
             else:
                 line.product_uom_id = line.product_id.uom_id
 
@@ -825,6 +878,17 @@ class AccountMoveLine(models.Model):
                 line.quantity = line.quantity if line.quantity else 1
             else:
                 line.quantity = False
+
+    @api.depends('move_id.line_ids.sequence')
+    def _compute_section_line_id(self):
+        for move, lines in self.grouped('move_id').items():
+            current_section_line = False
+            for line in lines.sorted('sequence'):
+                if line.display_type == 'line_section':
+                    current_section_line = line
+                    line.section_line_id = False
+                else:
+                    line.section_line_id = current_section_line
 
     @api.depends('display_type')
     def _compute_sequence(self):
@@ -856,7 +920,7 @@ class AccountMoveLine(models.Model):
     @api.depends('product_id', 'product_uom_id')
     def _compute_price_unit(self):
         for line in self:
-            if not line.product_id or line.display_type in ('line_section', 'line_note') or line.is_imported:
+            if not line.product_id or line.display_type in ('line_section', 'line_subsection', 'line_note') or line.is_imported:
                 continue
             if line.move_id.is_sale_document(include_receipts=True):
                 document_type = 'sale'
@@ -876,7 +940,7 @@ class AccountMoveLine(models.Model):
     @api.depends('product_id', 'product_uom_id')
     def _compute_tax_ids(self):
         for line in self:
-            if line.display_type in ('line_section', 'line_note', 'payment_term') or line.is_imported:
+            if line.display_type in ('line_section', 'line_subsection', 'line_note', 'payment_term') or line.is_imported:
                 continue
             # /!\ Don't remove existing taxes if there is no explicit taxes set on the account.
             if line.product_id or (line.display_type != 'discount' and (line.account_id.tax_ids or not line.tax_ids)):
@@ -886,18 +950,27 @@ class AccountMoveLine(models.Model):
         self.ensure_one()
 
         company_domain = self.env['account.tax']._check_company_domain(self.move_id.company_id)
-        if self.move_id.is_sale_document(include_receipts=True):
-            # Out invoice.
-            filtered_taxes_id = self.product_id.taxes_id.filtered_domain(company_domain)
-            tax_ids = filtered_taxes_id or self.account_id.tax_ids.filtered(lambda tax: tax.type_tax_use == 'sale')
+        tax_ids = self.env['account.tax']
 
-        elif self.move_id.is_purchase_document(include_receipts=True):
-            # In invoice.
-            filtered_supplier_taxes_id = self.product_id.supplier_taxes_id.filtered_domain(company_domain)
-            tax_ids = filtered_supplier_taxes_id or self.account_id.tax_ids.filtered(lambda tax: tax.type_tax_use == 'purchase')
+        if self.move_id.is_receipt():
+            tax_ids = self.company_id.account_purchase_receipt_tax_id if self.move_id.move_type == 'in_receipt' else self.company_id.account_sale_receipt_tax_id
 
-        else:
-            tax_ids = False if self.env.context.get('skip_computed_taxes') or self.move_id.is_entry() else self.account_id.tax_ids
+        if not tax_ids:
+            if self.move_id.is_sale_document(include_receipts=True):
+                # Out invoice.
+                filtered_taxes_id = self.product_id.taxes_id.filtered_domain(company_domain)
+                tax_ids = filtered_taxes_id or self.account_id.tax_ids.filtered(lambda tax: tax.type_tax_use == 'sale')
+
+            elif self.move_id.is_purchase_document(include_receipts=True):
+                # In invoice.
+                filtered_supplier_taxes_id = self.product_id.supplier_taxes_id.filtered_domain(company_domain)
+                tax_ids = filtered_supplier_taxes_id or self.account_id.tax_ids.filtered(lambda tax: tax.type_tax_use == 'purchase')
+
+            elif self.env.context.get('account_default_taxes'):
+                tax_ids = self.account_id.tax_ids
+
+            else:
+                tax_ids = False if self.env.context.get('skip_computed_taxes') or self.move_id.is_entry() else self.account_id.tax_ids
 
         if self.company_id and tax_ids:
             tax_ids = tax_ids._filter_taxes_by_company(self.company_id)
@@ -1079,6 +1152,11 @@ class AccountMoveLine(models.Model):
         cache = {}
         for line in self:
             if line.display_type == 'product' or not line.move_id.is_invoice(include_receipts=True):
+                related_distribution = line._related_analytic_distribution()
+                root_plans = self.env['account.analytic.account'].browse(
+                    list({int(account_id) for ids in related_distribution for account_id in ids.split(',')})
+                ).exists().root_plan_id
+
                 arguments = frozendict({
                     "product_id": line.product_id.id,
                     "product_categ_id": line.product_id.categ_id.id,
@@ -1086,10 +1164,11 @@ class AccountMoveLine(models.Model):
                     "partner_category_id": line.partner_id.category_id.ids,
                     "account_prefix": line.account_id.code,
                     "company_id": line.company_id.id,
+                    "related_root_plan_ids": root_plans,
                 })
                 if arguments not in cache:
                     cache[arguments] = self.env['account.analytic.distribution.model']._get_distribution(arguments)
-                line.analytic_distribution = cache[arguments] or line.analytic_distribution
+                line.analytic_distribution = related_distribution | cache[arguments] or line.analytic_distribution
 
     @api.depends('discount_date', 'date_maturity')
     def _compute_payment_date(self):
@@ -1110,6 +1189,36 @@ class AccountMoveLine(models.Model):
                 line.matched_credit_ids.exchange_move_id.line_ids
             )
             line.reconciled_lines_excluding_exchange_diff_ids = all_lines - excluded_ids
+
+    @api.depends('sequence', 'move_id')
+    def _compute_parent_id(self):
+        for _move, lines in self.grouped('move_id').items():
+            last_section = False
+            last_sub = False
+            for line in lines.sorted('sequence'):
+                if line.display_type == 'line_section':
+                    last_section = line
+                    line.parent_id = False
+                    last_sub = False
+                elif line.display_type == 'line_subsection':
+                    line.parent_id = last_section
+                    last_sub = line
+                elif line.display_type == 'product':
+                    line.parent_id = last_sub or last_section or False
+                else:
+                    line.parent_id = False
+
+    @api.depends('parent_id')
+    def _compute_section_visibility_fields(self):
+        for line in self:
+            if line.display_type in ('line_section', 'line_subsection'):
+                continue
+
+            line.collapse_prices = line.parent_id.collapse_prices
+            line.collapse_composition = line.parent_id.collapse_composition
+
+    def _search_parent_id(self, operator, value):
+        return [('id', operator, value)]
 
     def _search_payment_date(self, operator, value):
         if operator == 'in':
@@ -1204,9 +1313,11 @@ class AccountMoveLine(models.Model):
 
     def _inverse_analytic_distribution(self):
         """ Unlink and recreate analytic_lines when modifying the distribution."""
+        if self.env.context.get('skip_analytic_sync'):
+            return
         lines_to_modify = self.env['account.move.line'].browse([
             line.id for line in self if line.parent_state == "posted"
-        ])
+        ]).with_context(skip_analytic_sync=True)
         lines_to_modify.analytic_line_ids.unlink()
         lines_to_modify._create_analytic_lines()
 
@@ -1232,7 +1343,7 @@ class AccountMoveLine(models.Model):
         # Avoid using api.constrains for fields journal_id and account_id as in case of a write on
         # account move and account move line in the same operation, the check would be done
         # before all write are complete, causing a false positive
-        for line in self.filtered(lambda x: x.display_type not in ('line_section', 'line_note')):
+        for line in self.filtered(lambda x: x.display_type not in ('line_section', 'line_subsection', 'line_note')):
             account = line.account_id
             journal = line.move_id.journal_id
 
@@ -1430,13 +1541,16 @@ class AccountMoveLine(models.Model):
         )
         return super(AccountMoveLine, contextualized).search_fetch(domain, field_names, offset, limit, order)
 
-    def default_get(self, fields_list):
-        defaults = super().default_get(fields_list)
+    @api.model
+    def default_get(self, fields):
+        defaults = super().default_get(fields)
         quick_encode_suggestion = self.env.context.get('quick_encoding_vals')
-        if quick_encode_suggestion and self.env.context.get('default_display_type') not in ('line_section', 'line_note'):
+        if quick_encode_suggestion and self.env.context.get('default_display_type') not in ('line_section', 'line_subsection', 'line_note'):
             defaults['account_id'] = quick_encode_suggestion['account_id']
             defaults['price_unit'] = quick_encode_suggestion['price_unit']
             defaults['tax_ids'] = [Command.set(quick_encode_suggestion['tax_ids'])]
+        elif (journal := self.env['account.journal'].browse(self.env.context.get('journal_id'))) and journal.default_account_id:
+            defaults['account_id'] = journal.default_account_id
         return defaults
 
     def _sanitize_vals(self, vals):
@@ -1470,7 +1584,7 @@ class AccountMoveLine(models.Model):
                 res_vals.pop('debit', 0)
                 res_vals.pop('credit', 0)
 
-            if res_vals['display_type'] in ('line_section', 'line_note'):
+            if res_vals['display_type'] in ('line_section', 'line_subsection', 'line_note'):
                 res_vals.pop('account_id')
 
         return result_vals_list
@@ -1600,11 +1714,7 @@ class AccountMoveLine(models.Model):
                     if self.env['account.move']._field_will_change(line, vals, field_name)
                 })
             ):
-                matching2lines = dict(self.env['account.move.line'].sudo()._read_group(
-                    domain=[('matching_number', 'in', [n for n in self.mapped('matching_number') if n])],
-                    groupby=['matching_number'],
-                    aggregates=['id:recordset'],
-                )) if matching2lines is None else matching2lines
+                matching2lines = self._reconciled_by_number() if matching2lines is None else matching2lines
                 if (
                     # allow changing the account on all the lines of a reconciliation together
                     changing_fields - {'account_id'}
@@ -1689,7 +1799,7 @@ class AccountMoveLine(models.Model):
     @api.ondelete(at_uninstall=False)
     def _unlink_except_posted(self):
         # Prevent deleting lines on posted entries
-        if not self._context.get('force_delete') and any(m.state == 'posted' for m in self.move_id):
+        if not self.env.context.get('force_delete') and any(m.state == 'posted' for m in self.move_id):
             raise UserError(_("You can't delete a posted journal item. Don’t play games with your accounting records; reset the journal entry to draft before deleting it."))
 
     @api.ondelete(at_uninstall=False)
@@ -1719,8 +1829,7 @@ class AccountMoveLine(models.Model):
         if not self:
             return True
 
-        # Check the lines are not reconciled (partially or not).
-        self._check_reconciliation()
+        self.remove_move_reconcile()
 
         # Check the lock date. (Only relevant if the move is posted)
         self.move_id.filtered(lambda m: m.state == 'posted')._check_fiscal_lock_dates()
@@ -1783,28 +1892,28 @@ class AccountMoveLine(models.Model):
             if line.display_type == 'payment_term' and line.move_id.is_invoice(True):
                 del vals['name']
             # Don't copy restricted fields of notes
-            if line.display_type in ('line_section', 'line_note'):
+            if line.display_type in ('line_section', 'line_subsection', 'line_note'):
                 del vals['balance']
                 del vals['account_id']
             # Will be recomputed from the price_unit
             if line.display_type == 'product' and line.move_id.is_invoice(True):
                 del vals['balance']
-            if self._context.get('include_business_fields'):
+            if self.env.context.get('include_business_fields'):
                 line._copy_data_extend_business_fields(vals)
         return vals_list
 
-    def _field_to_sql(self, alias: str, field_expr: str, query: (Query | None) = None, flush: bool = True) -> SQL:
+    def _field_to_sql(self, alias: str, field_expr: str, query: (Query | None) = None) -> SQL:
         fname, property_name = fields.parse_field_expr(field_expr)
         if fname != 'payment_date':
-            return super()._field_to_sql(alias, field_expr, query, flush)
+            return super()._field_to_sql(alias, field_expr, query)
         sql = SQL("""
             CASE
                  WHEN %(discount_date)s >= %(today)s THEN %(discount_date)s
                  ELSE %(date_maturity)s
             END""",
             today=fields.Date.context_today(self),
-            discount_date=super()._field_to_sql(alias, "discount_date", query, flush),
-            date_maturity=super()._field_to_sql(alias, "date_maturity", query, flush),
+            discount_date=super()._field_to_sql(alias, "discount_date", query),
+            date_maturity=super()._field_to_sql(alias, "date_maturity", query),
         )
         if property_name:
             sql = self._field[fname].property_to_sql(sql, property_name, self, alias, query)
@@ -1872,7 +1981,7 @@ class AccountMoveLine(models.Model):
             return aml.move_id.origin_payment_id or aml.move_id.statement_line_id
 
         def get_odoo_rate(aml, other_aml, currency):
-            if forced_rate := self._context.get('forced_rate_from_register_payment'):
+            if forced_rate := self.env.context.get('forced_rate_from_register_payment'):
                 return forced_rate
             if other_aml and not is_payment(aml) and is_payment(other_aml):
                 return get_accounting_rate(other_aml, currency)
@@ -2142,7 +2251,7 @@ class AccountMoveLine(models.Model):
 
         # Computation of the partial exchange difference. You can skip this part using the
         # `no_exchange_difference` context key (when reconciling an exchange difference for example).
-        if not self._context.get('no_exchange_difference') and not self._context.get('no_exchange_difference_no_recursive'):
+        if not self.env.context.get('no_exchange_difference') and not self.env.context.get('no_exchange_difference_no_recursive'):
             exchange_lines_to_fix = self.env['account.move.line']
             amounts_list = []
             if recon_currency == company_currency:
@@ -2232,9 +2341,15 @@ class AccountMoveLine(models.Model):
         credit_values['amount_residual'] = remaining_credit_amount
         credit_values['amount_residual_currency'] = remaining_credit_amount_curr
 
-        if debit_fully_matched:
+        if (
+            debit_currency.is_zero(debit_values['amount_residual_currency'])
+            and company_currency.is_zero(debit_values['amount_residual'])
+        ):
             res['debit_values'] = None
-        if credit_fully_matched:
+        if (
+            credit_currency.is_zero(credit_values['amount_residual_currency'])
+            and company_currency.is_zero(credit_values['amount_residual'])
+        ):
             res['credit_values'] = None
         return res
 
@@ -2405,7 +2520,7 @@ class AccountMoveLine(models.Model):
         """
 
         def process_amls(amls):
-            if self._context.get('reduced_line_sorting'):
+            if self.env.context.get('reduced_line_sorting'):
                 sorted_amls = amls.sorted(key=lambda aml: (
                     aml._get_reconciliation_aml_field_value('date_maturity', shadowed_aml_values)
                         or aml._get_reconciliation_aml_field_value('date', shadowed_aml_values),
@@ -2548,8 +2663,8 @@ class AccountMoveLine(models.Model):
         for plan in plan_list:
             plan_results = self\
                 .with_context(
-                    no_exchange_difference=self._context.get('no_exchange_difference'),
-                    no_exchange_difference_no_recursive=self._context.get('no_exchange_difference_no_recursive', False),
+                    no_exchange_difference=self.env.context.get('no_exchange_difference'),
+                    no_exchange_difference_no_recursive=self.env.context.get('no_exchange_difference_no_recursive', False),
                 )\
                 ._prepare_reconciliation_plan(plan, aml_values_map)
             all_plan_results.append(plan_results)
@@ -2563,7 +2678,7 @@ class AccountMoveLine(models.Model):
         # ==== Create the partials ====
         # Link the newly created partials to the plan. There are needed later for caba exchange entries.
         partials = self.env['account.partial.reconcile'].create(partials_values_list)
-        if self._context.get('add_caba_vals'):
+        if self.env.context.get('add_caba_vals'):
             partials._set_draft_caba_move_vals()
         start_range = 0
         for plan_results, plan in zip(all_plan_results, plan_list):
@@ -2581,7 +2696,7 @@ class AccountMoveLine(models.Model):
             return any(amls.company_id.mapped('tax_exigibility')) \
                 and amls.account_id.account_type in ('asset_receivable', 'liability_payable')
 
-        if not self._context.get('move_reverse_cancel') and not self._context.get('no_cash_basis'):
+        if not self.env.context.get('move_reverse_cancel') and not self.env.context.get('no_cash_basis'):
             for plan in plan_list:
                 if is_cash_basis_needed(plan['amls']):
                     plan['partials'].with_context(no_exchange_difference_no_recursive=False)._create_tax_cash_basis_moves()
@@ -2835,7 +2950,7 @@ class AccountMoveLine(models.Model):
 
     def action_unreconcile_match_entries(self):
         """ This method will do the unreconcile action in the list view of the moves """
-        active_ids = self._context.get('active_ids')
+        active_ids = self.env.context.get('active_ids')
         if active_ids:
             move_lines = self.env['account.move.line'].browse(active_ids)._all_reconciled_lines()
             move_lines.remove_move_reconcile()
@@ -2910,6 +3025,7 @@ class AccountMoveLine(models.Model):
 
         context = dict(self.env.context)
         context.pop('default_account_id', None)
+        context['skip_analytic_sync'] = True
         self.env['account.analytic.line'].with_context(context).create(analytic_line_vals)
 
     def _prepare_analytic_lines(self):
@@ -2923,6 +3039,8 @@ class AccountMoveLine(models.Model):
                 line_values = self._prepare_analytic_distribution_line(float(distribution), account_ids, distribution_on_each_plan)
                 if not self.currency_id.is_zero(line_values.get('amount')):
                     analytic_line_vals.append(line_values)
+
+            self._round_analytic_distribution_line(analytic_line_vals)
         return analytic_line_vals
 
     def _prepare_analytic_distribution_line(self, distribution, account_ids, distribution_on_each_plan):
@@ -2954,10 +3072,49 @@ class AccountMoveLine(models.Model):
             'general_account_id': self.account_id.id,
             'ref': self.ref,
             'move_line_id': self.id,
-            'user_id': self.move_id.invoice_user_id.id or self._uid,
+            'user_id': self.move_id.invoice_user_id.id or self.env.uid,
             'company_id': self.company_id.id or self.env.company.id,
             'category': 'invoice' if self.move_id.is_sale_document() else 'vendor_bill' if self.move_id.is_purchase_document() else 'other',
         }
+
+    def _related_analytic_distribution(self):
+        """ Returns the analytic distribution set on the record which triggered the creation of this line. """
+        return {}
+
+    def _update_analytic_distribution(self):
+        if self.env.context.get('skip_analytic_sync'):
+            return
+        for line in self:
+            line.with_context(skip_analytic_sync=True).analytic_distribution = {
+                analytic_line._get_distribution_key(): -analytic_line.amount / line.balance * 100
+                for analytic_line in line.analytic_line_ids
+            }
+
+    def _round_analytic_distribution_line(self, analytic_lines_vals):
+        """ Round the analytic lines amount, and cancel the rounding error. """
+        if not analytic_lines_vals:
+            return
+
+        rounding_error = 0
+        for line in analytic_lines_vals:
+            rounded_amount = self.currency_id.round(line['amount'])
+            rounding_error += rounded_amount - line['amount']
+            line['amount'] = rounded_amount
+
+        # distributing the rounding error
+        for line in analytic_lines_vals:
+            if self.currency_id.is_zero(rounding_error):
+                break
+            amt = max(
+                self.currency_id.rounding,
+                abs(self.currency_id.round(rounding_error / len(analytic_lines_vals)))
+            )
+            if rounding_error < 0.0:
+                line['amount'] += amt
+                rounding_error += amt
+            else:
+                line['amount'] -= amt
+                rounding_error -= amt
 
     # -------------------------------------------------------------------------
     # INSTALLMENTS
@@ -3032,7 +3189,7 @@ class AccountMoveLine(models.Model):
 
     def _get_integrity_hash_fields(self):
         # Use the new hash version by default, but keep the old one for backward compatibility when generating the integrity report.
-        hash_version = self._context.get('hash_version', MAX_HASH_VERSION)
+        hash_version = self.env.context.get('hash_version', MAX_HASH_VERSION)
         if hash_version == 1:
             return ['debit', 'credit', 'account_id', 'partner_id']
         elif hash_version in (2, 3, 4):
@@ -3050,11 +3207,11 @@ class AccountMoveLine(models.Model):
         """Get the mapping of all the lines matched with the lines in self grouped by matching number."""
         matching_numbers = [n for n in set(self.mapped('matching_number')) if n]
         if matching_numbers:
-            return dict(self._read_group(
+            return {number: lines.with_env(self.env) for number, lines in self.sudo()._read_group(
                 domain=[('matching_number', 'in', matching_numbers)],
                 groupby=['matching_number'],
                 aggregates=['id:recordset'],
-            ))
+            )}
         return {}
 
     def _filter_reconciled_by_number(self, mapping: dict):
@@ -3094,7 +3251,7 @@ class AccountMoveLine(models.Model):
         """ Returns a domain to be used to identify the move lines that are allowed
         to be taken into account in the tax report.
         """
-        return [
+        return Domain([
             # Lines on moves without any payable or receivable line are always exigible
             '|', ('move_id.always_tax_exigible', '=', True),
 
@@ -3107,7 +3264,7 @@ class AccountMoveLine(models.Model):
             # Lines from non-CABA taxes are always exigible
             '|', ('tax_line_id.tax_exigibility', '!=', 'on_payment'),
             ('tax_ids.tax_exigibility', '!=', 'on_payment'), # So: exigible if at least one tax from tax_ids isn't on_payment
-        ]
+        ])
 
     def _get_invoiced_qty_per_product(self):
         qties = defaultdict(float)
@@ -3191,6 +3348,48 @@ class AccountMoveLine(models.Model):
             **kwargs,
         }
 
+    def _filter_aml_lot_valuation(self):
+        """ Method used to filter the aml taken into account when computing the invoiced lot value in get_invoiced_lot_values
+        Intended to be overriden in localization.
+        """
+        self.ensure_one()
+        return self.move_id.state == 'posted'
+
+    def get_lines_grouped_by_section(self):
+        """
+        Return a tax-wise summary of sale order lines linked to section.
+        Groups lines by their tax IDs and computes subtotal and total for each group.
+        """
+        self.ensure_one()
+
+        section_lines = self.child_ids + self.child_ids.child_ids
+        result = []
+        for taxes, lines in groupby(section_lines, key=lambda l: l.tax_ids):
+            tax_labels = [tax.tax_label for tax in taxes if tax.tax_label]
+            subtotal = sum(l.price_subtotal for l in lines)
+            price_total = sum(l.price_total for l in lines)
+
+            if subtotal or tax_labels:
+                result.append({
+                    'name': self.name,
+                    'taxes': tax_labels,
+                    'ids': [line.id for line in section_lines],
+                    'price_subtotal': subtotal,
+                    'price_total': price_total,
+                })
+
+        return result or [{
+            'name': self.name,
+            'taxes': [],
+            'ids': [],
+            'price_subtotal': 0.0,
+            'price_total': 0.0,
+        }]
+
+    def get_section_subtotal(self):
+        section_lines = self.child_ids + self.child_ids.child_ids
+        return sum(section_lines.mapped('price_subtotal'))
+
     # -------------------------------------------------------------------------
     # PUBLIC ACTIONS
     # -------------------------------------------------------------------------
@@ -3220,7 +3419,7 @@ class AccountMoveLine(models.Model):
     def action_add_from_catalog(self):
         """ Will open the catalog view """
         move = self.env['account.move'].browse(self.env.context.get('order_id'))
-        return move.action_add_from_catalog()
+        return move.with_context(child_field='line_ids').action_add_from_catalog()
 
     # -------------------------------------------------------------------------
     # Catalog

@@ -40,7 +40,7 @@ export class Thread extends Record {
                 request_list: fieldNames,
             });
             thread = this.get(data);
-            if (!thread.exists() || !thread.hasReadAccess) {
+            if (!thread?.exists()) {
                 return;
             }
         }
@@ -48,6 +48,7 @@ export class Thread extends Record {
     }
 
     autofocus = 0;
+    create_uid = fields.One("res.users");
     /** @type {number} */
     id;
     /** @type {string} */
@@ -82,7 +83,7 @@ export class Thread extends Record {
         return (
             this.allowedToLeaveChannelTypes.includes(this.channel_type) &&
             this.group_ids.length === 0 &&
-            this.store.self?.type === "partner"
+            this.store.self_partner
         );
     }
     get allowedToUnpinChannelTypes() {
@@ -114,8 +115,6 @@ export class Thread extends Record {
     });
     counter = 0;
     counter_bus_id = 0;
-    /** @type {string} */
-    custom_channel_name;
     /** @type {string} */
     description;
     /** @type {string} */
@@ -210,6 +209,12 @@ export class Thread extends Record {
      * Content should be fetched and inserted in a controlled way.
      */
     messages = fields.Many("mail.message");
+    /**
+     * Phantom messages is a snapshot of `messages` while the thread is being loaded.
+     * In other words: when thread is not loaded or loading, phantom messages are the
+     * messages before thread loading.
+     */
+    phantomMessages = fields.Many("mail.message");
     /** @type {string} */
     modelName;
     /** @type {string} */
@@ -224,6 +229,9 @@ export class Thread extends Record {
         inverse: "threadAsNeedaction",
         sort: (message1, message2) => message1.id - message2.id,
     });
+    // FIXME: should be in the portal/frontend bundle but live chat can be loaded
+    // before portal resulting in the field not being properly initialized.
+    portal_partner = fields.One("res.partner");
     status = "new";
     /**
      * Stored scoll position of thread from top in ASC order.
@@ -234,39 +242,19 @@ export class Thread extends Record {
     transientMessages = fields.Many("mail.message");
     /* The additional recipients are the recipients that are manually added
      * by the user by using the "To" field of the Chatter. */
-    additionalRecipients = fields.Attr([], {
-        onUpdate() {
-            for (const recipient of this.additionalRecipients) {
-                recipient.persona = recipient.partner_id
-                    ? { type: "partner", id: recipient.partner_id }
-                    : false;
-            }
-        },
-    });
+    additionalRecipients = fields.Attr([]);
     /* The suggested recipients are the recipients that are suggested by the
      * current model and includes the recipients of the last message. (e.g: for
      * a crm lead, the model will suggest the customer associated to the lead). */
-    suggestedRecipients = fields.Attr([], {
-        onUpdate() {
-            for (const recipient of this.suggestedRecipients) {
-                recipient.persona = recipient.partner_id
-                    ? { type: "partner", id: recipient.partner_id }
-                    : false;
-            }
-        },
-    });
+    suggestedRecipients = fields.Attr([]);
+    /** @type {String[]|undefined} */
+    partner_fields;
+    /** @type {String|undefined} */
+    primary_email_field;
     hasLoadingFailed = false;
     canPostOnReadonly;
     /** @type {Boolean} */
     is_editable;
-    /**
-     * This field is used for channels only.
-     * false means using the custom_notifications from user settings.
-     *
-     * @type {false|"all"|"mentions"|"no_notif"}
-     */
-    custom_notifications = false;
-    mute_until_dt = fields.Datetime();
     /** @type {Boolean} */
     isLocallyPinned = fields.Attr(false, {
         onUpdate() {
@@ -321,10 +309,6 @@ export class Thread extends Record {
 
     get isUnread() {
         return this.needactionMessages.length > 0;
-    }
-
-    get isMuted() {
-        return this.mute_until_dt || this.store.settings.mute_until_dt;
     }
 
     get typesAllowingCalls() {
@@ -454,6 +438,11 @@ export class Thread extends Record {
         return {};
     }
 
+    async checkReadAccess() {
+        await this.store.Thread.getOrFetch(this, ["hasReadAccess"]);
+        return this.hasReadAccess;
+    }
+
     executeCommand(command, body = "") {
         return this.store.env.services.orm.call(
             "discuss.channel",
@@ -549,6 +538,16 @@ export class Thread extends Record {
         }
         this._enrichMessagesWithTransient();
         this.pendingNewMessages = [];
+    }
+
+    /**
+     * Get the effective persona performing actions on this thread.
+     * Priority order: logged-in user, portal partner (token-authenticated), guest.
+     *
+     * @returns {import("models").Persona}
+     */
+    get effectiveSelf() {
+        return this.store.self_partner || this.store.self_guest;
     }
 
     async fetchNewMessages() {
@@ -657,7 +656,9 @@ export class Thread extends Record {
         this.isLoaded = false;
         this.scrollTop = undefined;
         try {
+            this.phantomMessages = this.messages;
             this.messages = await this.fetchMessages({ around: messageId });
+            this.phantomMessages = [];
         } catch {
             this.isLoaded = true;
             return;
@@ -733,8 +734,13 @@ export class Thread extends Record {
     /** @param {import("models").Message} message */
     onNewSelfMessage(message) {}
 
-    /** @param {Object} [options] */
-    open(options) {}
+    /**
+     * @param {Object} [options]
+     * @return {boolean} true if the thread was opened, false otherwise
+     */
+    open(options) {
+        return false;
+    }
 
     async openChatWindow({ focus = false, fromMessagingMenu, bypassCompact } = {}) {
         const thread = await this.store.Thread.getOrFetch(this);
@@ -755,19 +761,6 @@ export class Thread extends Record {
         await chatWindow?.close({ notifyState: false, ...options });
     }
 
-    pin() {
-        if (this.model !== "discuss.channel" || this.store.self.type !== "partner") {
-            return;
-        }
-        this.is_pinned = true;
-        return this.store.env.services.orm.silent.call(
-            "discuss.channel",
-            "channel_pin",
-            [this.id],
-            { pinned: true }
-        );
-    }
-
     /** @param {string} name */
     async rename(name) {
         const newName = name.trim();
@@ -784,7 +777,9 @@ export class Thread extends Record {
                     { name: newName }
                 );
             } else if (this.supportsCustomChannelName) {
-                this.custom_channel_name = newName;
+                if (this.selfMember) {
+                    this.selfMember.custom_channel_name = newName;
+                }
                 await this.store.env.services.orm.call(
                     "discuss.channel",
                     "channel_set_custom_name",
@@ -797,7 +792,7 @@ export class Thread extends Record {
 
     addOrReplaceMessage(message, tmpMsg) {
         // The message from other personas (not self) should not replace the tmpMsg
-        if (tmpMsg && tmpMsg.in(this.messages) && message.author.eq(this.store.self)) {
+        if (tmpMsg && tmpMsg.in(this.messages) && this.effectiveSelf.eq(message.author)) {
             this.messages.splice(this.messages.indexOf(tmpMsg), 1, message);
             return;
         }
@@ -829,11 +824,10 @@ export class Thread extends Record {
                 res_id: this.id,
                 model: "discuss.channel",
             };
-            if (this.store.self.type === "partner") {
-                tmpData.author_id = this.store.self;
-            }
-            if (this.store.self.type === "guest") {
-                tmpData.author_guest_id = this.store.self;
+            if (this.store.self_partner) {
+                tmpData.author_id = this.store.self_partner;
+            } else {
+                tmpData.author_guest_id = this.store.self_guest;
             }
             if (parentId) {
                 tmpData.parent_id = this.store["mail.message"].get(parentId);
@@ -902,7 +896,11 @@ export class Thread extends Record {
     }
 
     async leaveChannel({ force = false } = {}) {
-        if (this.channel_type !== "group" && this.create_uid === this.store.self.userId && !force) {
+        if (
+            this.channel_type !== "group" &&
+            this.create_uid?.eq(this.store.self.main_user_id) &&
+            !force
+        ) {
             await this.askLeaveConfirmation(
                 _t("You are the administrator of this channel. Are you sure you want to leave?")
             );

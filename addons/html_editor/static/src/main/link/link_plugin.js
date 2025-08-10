@@ -12,6 +12,7 @@ import { rpc } from "@web/core/network/rpc";
 import { memoize } from "@web/core/utils/functions";
 import { withSequence } from "@html_editor/utils/resource";
 import { isBlock, closestBlock } from "@html_editor/utils/blocks";
+import { isHtmlContentSupported } from "@html_editor/core/selection_plugin";
 
 /**
  * @typedef {import("@html_editor/core/selection_plugin").EditorSelection} EditorSelection
@@ -31,13 +32,6 @@ function isLinkActive(selection) {
     }
 
     return false;
-}
-
-/**
- * @param {EditorSelection} selection
- */
-function isSelectionHasLink(selection) {
-    return findInSelection(selection, "a") ? true : false;
 }
 
 /**
@@ -114,14 +108,11 @@ async function fetchAttachmentMetaData(url, ormService) {
     try {
         const urlParsed = new URL(url, window.location.origin);
         const attachementId = parseInt(urlParsed.pathname.split("/").pop());
-        const [{ name, mimetype }] = await ormService.read(
-            "ir.attachment",
-            [attachementId],
-            ["name", "mimetype"]
-        );
-        return { name, mimetype };
+        return (
+            await ormService.read("ir.attachment", [attachementId], ["name", "mimetype", "type"])
+        )[0];
     } catch {
-        return { name: url, mimetype: undefined };
+        return { name: url };
     }
 }
 
@@ -146,6 +137,9 @@ export class LinkPlugin extends Plugin {
         "baseContainer",
         "feff",
     ];
+    static defaultConfig = {
+        allowStripDomain: true,
+    };
     // @phoenix @todo: do we want to have createLink and insertLink methods in link plugin?
     static shared = ["createLink", "insertLink", "getPathAsUrlCommand"];
     resources = {
@@ -156,13 +150,27 @@ export class LinkPlugin extends Plugin {
                 description: _t("Add a link"),
                 icon: "fa-link",
                 run: ({ link, type } = {}) => this.openLinkTools(link, type),
+                isAvailable: (selection) => {
+                    const linkEl = findInSelection(selection, "a");
+                    return linkEl
+                        ? this.getResource("link_popovers").some((p) => p.isAvailable(linkEl))
+                        : isHtmlContentSupported(selection);
+                },
             },
             {
                 id: "removeLinkFromSelection",
                 title: _t("Remove Link"),
                 description: _t("Remove Link"),
                 icon: "fa-unlink",
-                isAvailable: isSelectionHasLink,
+                isAvailable: (selection) => {
+                    const linkEl = findInSelection(selection, "a");
+                    return (
+                        !!linkEl &&
+                        !this.isLinkImmutable(linkEl) &&
+                        !this.isUnremovable(linkEl) &&
+                        isHtmlContentSupported(selection)
+                    );
+                },
                 run: this.removeLinkFromSelection.bind(this),
             },
         ],
@@ -224,9 +232,18 @@ export class LinkPlugin extends Plugin {
             withSequence(50, {
                 //Default option
                 PopoverClass: LinkPopover,
-                isAvailable: () => true,
+                isAvailable: (linkEl) => !linkEl || !this.isLinkImmutable(linkEl),
                 getProps: (props) => props,
             }),
+        ],
+
+        immutable_link_selectors: [
+            '[data-bs-toggle="tab"]',
+            '[data-bs-toggle="collapse"]',
+            '[data-bs-toggle="dropdown"]',
+            ".dropdown-item",
+            "[data-oe-model]",
+            ":has(>[data-oe-model])",
         ],
 
         /** Handlers */
@@ -244,6 +261,7 @@ export class LinkPlugin extends Plugin {
         /** Overrides */
         split_element_block_overrides: this.handleSplitBlock.bind(this),
         insert_line_break_element_overrides: this.handleInsertLineBreak.bind(this),
+        delete_image_overrides: this.deleteImageLink.bind(this),
     };
 
     setup() {
@@ -289,8 +307,13 @@ export class LinkPlugin extends Plugin {
             {
                 hotkey: "control+k",
                 category: "shortcut_conflict",
-                isAvailable: () =>
-                    this.dependencies.selection.getSelectionData().documentSelectionIsInEditable,
+                isAvailable: () => {
+                    const selectionData = this.dependencies.selection.getSelectionData();
+                    return (
+                        selectionData.documentSelectionIsInEditable &&
+                        isHtmlContentSupported(selectionData.editableSelection)
+                    );
+                },
             }
         );
         this.ignoredClasses = new Set(this.getResource("system_classes"));
@@ -320,11 +343,14 @@ export class LinkPlugin extends Plugin {
      */
     createLink(url, label = "") {
         const link = this.document.createElement("a");
-        link.setAttribute("href", url);
+        if (url !== undefined) {
+            link.setAttribute("href", url);
+        }
         for (const [param, value] of Object.entries(this.config.defaultLinkAttributes || {})) {
             link.setAttribute(param, `${value}`);
         }
         link.innerText = label;
+        this.dispatchTo("create_link_handlers", link);
         return link;
     }
 
@@ -422,16 +448,13 @@ export class LinkPlugin extends Plugin {
         this.linkInDocument = linkElement;
         if (!linkElement) {
             // create a new link element
-            linkElement = this.document.createElement("a");
-            if (!selection.isCollapsed) {
-                linkElement.append(selection.textContent());
-            }
+            linkElement = this.createLink(undefined, selection.textContent());
         }
 
         const selectionTextContent = selection?.textContent();
         const isImage = !!findInSelection(selection, "img");
 
-        const applyCallback = (url, label, classes, customStyle, linkTarget) => {
+        const applyCallback = (url, label, classes, customStyle, linkTarget, attachmentId) => {
             if (this.linkInDocument) {
                 if (url) {
                     this.linkInDocument.href = url;
@@ -519,6 +542,9 @@ export class LinkPlugin extends Plugin {
                     this.dependencies.dom.insert(link);
                 }
             }
+            if (attachmentId) {
+                this.linkInDocument.dataset.attachmentId = attachmentId;
+            }
         };
 
         this.restoreSavePoint = this.dependencies.history.makeSavePoint();
@@ -538,6 +564,9 @@ export class LinkPlugin extends Plugin {
                 this.restoreSavePoint();
                 if (linkElement.isConnected) {
                     this.openLinkTools(linkElement);
+                } else {
+                    this.linkInDocument = null;
+                    this.currentOverlay.close();
                 }
                 this.dependencies.selection.focusEditable();
             },
@@ -550,11 +579,6 @@ export class LinkPlugin extends Plugin {
                 this.linkInDocument = null;
                 this.currentOverlay.close();
             },
-            onClose: () => {
-                this.linkInDocument = null;
-                this.currentOverlay.close();
-                this.dependencies.selection.focusEditable();
-            },
             onEdit: () => {
                 this.restoreSavePoint = this.dependencies.history.makeSavePoint();
             },
@@ -564,6 +588,7 @@ export class LinkPlugin extends Plugin {
             recordInfo: this.config.getRecordInfo?.() || {},
             canEdit:
                 !this.linkInDocument || !this.linkInDocument.classList.contains("o_link_readonly"),
+            canRemove: this.linkInDocument && !this.isUnremovable(this.linkInDocument),
             canUpload: this.config.allowFile,
             onUpload: this.config.onAttachmentChange,
             type: this.type || "",
@@ -571,17 +596,20 @@ export class LinkPlugin extends Plugin {
             showReplaceTitleBanner: this.newlyInsertedLinks.has(linkElement),
             allowCustomStyle: this.config.allowCustomStyle,
             allowTargetBlank: this.config.allowTargetBlank,
+            allowStripDomain: this.config.allowStripDomain,
         };
 
         const popover = this.getActivePopover(linkElement);
-        this.currentOverlay = popover.overlay;
-        if (!linkElement.href) {
-            this.LinkPopoverState.editing = true;
-        }
-        this.currentOverlay.open({ props: popover.getProps(props) });
-        if (this.linkInDocument) {
-            if (this.newlyInsertedLinks.has(this.linkInDocument)) {
-                this.newlyInsertedLinks.delete(this.linkInDocument);
+        if (popover) {
+            this.currentOverlay = popover.overlay;
+            if (!linkElement.href) {
+                this.LinkPopoverState.editing = true;
+            }
+            this.currentOverlay.open({ props: popover.getProps(props) });
+            if (this.linkInDocument) {
+                if (this.newlyInsertedLinks.has(this.linkInDocument)) {
+                    this.newlyInsertedLinks.delete(this.linkInDocument);
+                }
             }
         }
     }
@@ -658,6 +686,14 @@ export class LinkPlugin extends Plugin {
                 anchorEl.appendChild(newFont);
                 this.dependencies.color.colorElement(newFont, color, "color");
             }
+
+            // When a link contains unsupported element (like an iframe or a link),
+            // we remove the link. Cases can happen when a image link is replaced
+            // by a document or a video
+            const hasUnsupportedMedia = anchorEl.querySelector("a, iframe");
+            if (hasUnsupportedMedia) {
+                this.removeLinkInDocument(anchorEl);
+            }
         }
     }
 
@@ -713,10 +749,17 @@ export class LinkPlugin extends Plugin {
             this.linkInDocument = null;
             this.closeLinkTools();
         } else if (!selection.isCollapsed) {
-            // Open the link tool only if we have an image selected
+            // Open the link tool only if we have an image selected and the selection
+            // is fully contained in the image parent link.
             const imageNode = findInSelection(selection, "img");
+            const parentElement = imageNode?.parentElement;
             const linkContainingImage = imageNode && closestElement(imageNode, "a");
-            if (linkContainingImage && this.isLinkAllowedOnSelection()) {
+            if (
+                linkContainingImage &&
+                this.isLinkAllowedOnSelection() &&
+                parentElement.contains(selection.anchorNode) &&
+                parentElement.contains(selection.focusNode)
+            ) {
                 this.openLinkTools(linkContainingImage);
             } else {
                 this.linkInDocument = null;
@@ -724,16 +767,14 @@ export class LinkPlugin extends Plugin {
             }
         } else {
             const closestLinkElement = closestElement(selection.anchorNode, "A");
+            const isLinkEditable = this.delegateTo(
+                "is_link_editable_predicates",
+                closestLinkElement) || false;
             if (closestLinkElement && closestLinkElement.isContentEditable) {
-                if (closestLinkElement !== this.linkInDocument) {
+                if (closestLinkElement !== this.linkInDocument || !this.currentOverlay.isOpen) {
                     this.openLinkTools(closestLinkElement);
                 }
-            } else if (
-                closestLinkElement &&
-                (closestLinkElement.getAttribute("role") === "menuitem" ||
-                    closestLinkElement.classList.contains("nav-link")) &&
-                !closestLinkElement.dataset.bsToggle
-            ) {
+            } else if (isLinkEditable) {
                 this.openLinkTools(closestLinkElement);
             } else {
                 this.linkInDocument = null;
@@ -764,11 +805,17 @@ export class LinkPlugin extends Plugin {
         this.dependencies.selection.setCursorEnd(linkElement);
     }
 
+    isUnremovable(linkEl) {
+        return this.getResource("unremovable_node_predicates").some((p) => p(linkEl));
+    }
+
     /**
      * Remove the link from the collapsed selection
      */
-    removeLinkInDocument() {
-        const link = this.linkInDocument;
+    removeLinkInDocument(link = this.linkInDocument) {
+        if (this.isUnremovable(link)) {
+            return;
+        }
         const cursors = this.dependencies.selection.preserveSelection();
         if (link && link.isContentEditable) {
             cursors.update(callbacksForCursorUpdate.unwrap(link));
@@ -982,6 +1029,19 @@ export class LinkPlugin extends Plugin {
         this.onInputDeleteNormalizeLink();
     }
 
+    deleteImageLink(imageToDelete) {
+        if (imageToDelete.parentElement.tagName === "A") {
+            // If the link is empty after removing the image, remove it.
+            const cursors = this.dependencies.selection.preserveSelection();
+            cursors.update(callbacksForCursorUpdate.remove(imageToDelete));
+            imageToDelete.remove();
+            this.closeLinkTools(cursors);
+            this.dependencies.history.addStep();
+            return true;
+        }
+        return false;
+    }
+
     /**
      * Inserts a link in the editor. Called after pressing space or (shif +) enter.
      * Performs a regex check to determine if the url has correct syntax.
@@ -989,7 +1049,7 @@ export class LinkPlugin extends Plugin {
     handleAutomaticLinkInsertion() {
         let selection = this.dependencies.selection.getEditableSelection();
         if (
-            isHtmlContentSupported(selection.anchorNode) &&
+            isHtmlContentSupported(selection) &&
             !closestElement(selection.anchorNode, "a") &&
             selection.anchorNode.nodeType === Node.TEXT_NODE
         ) {
@@ -1093,9 +1153,11 @@ export class LinkPlugin extends Plugin {
                 overlay: this.dependencies.overlay.createOverlay(
                     link_popover.PopoverClass,
                     {
-                        closeOnPointerdown: false,
+                        closeOnPointerdown: true,
                     },
-                    { sequence: 50 }
+                    {
+                        sequence: 50,
+                    }
                 ),
                 isAvailable: link_popover.isAvailable,
                 getProps: link_popover.getProps,
@@ -1106,19 +1168,8 @@ export class LinkPlugin extends Plugin {
     getActivePopover(linkElement) {
         return this.overlays.find((overlay) => overlay.isAvailable(linkElement));
     }
-}
 
-// @phoenix @todo: duplicate from the clipboard plugin, should be moved to a shared location
-/**
- * Returns true if the provided node can suport html content.
- *
- * @param {Node} node
- * @returns {boolean}
- */
-export function isHtmlContentSupported(node) {
-    return !closestElement(
-        node,
-        '[data-oe-model]:not([data-oe-field="arch"]):not([data-oe-type="html"]),[data-oe-translation-id]',
-        true
-    );
+    isLinkImmutable(linkEl) {
+        return this.getResource("immutable_link_selectors").some((s) => linkEl.matches(s));
+    }
 }

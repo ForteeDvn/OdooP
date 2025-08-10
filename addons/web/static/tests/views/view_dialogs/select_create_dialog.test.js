@@ -82,7 +82,7 @@ beforeEach(() => onRpc("has_group", () => true));
 
 test.tags("desktop");
 test("SelectCreateDialog use domain, group_by and search default on desktop", async () => {
-    expect.assertions(3);
+    expect.assertions(4);
     Partner._views["list"] = /* xml */ `
         <list string="Partner">
             <field name="name"/>
@@ -99,45 +99,19 @@ test("SelectCreateDialog use domain, group_by and search default on desktop", as
     `;
     let search = 0;
     onRpc("web_read_group", ({ kwargs }) => {
-        expect(kwargs).toEqual(
-            {
-                context: {
-                    allowed_company_ids: [1],
-                    lang: "en",
-                    read_group_expand: true,
-                    tz: "taht",
-                    uid: 7,
-                }, // not part of the test, may change
-                domain: [
-                    "&",
-                    ["name", "like", "a"],
-                    "&",
-                    ["name", "ilike", "piou"],
-                    ["foo", "ilike", "piou"],
-                ],
-                aggregates: ["__count"],
-                groupby: ["bar"],
-                order: "",
-                limit: 80,
-                offset: 0,
-            },
-            {
-                message:
-                    "should search with the complete domain (domain + search), and group by 'bar'",
-            }
-        );
+        expect(kwargs.domain).toEqual([
+            "&",
+            ["name", "like", "a"],
+            "&",
+            ["name", "ilike", "piou"],
+            ["foo", "ilike", "piou"],
+        ]);
+        expect(kwargs.groupby).toEqual(["bar"]);
     });
     onRpc("web_search_read", ({ kwargs }) => {
         if (search === 0) {
-            expect(kwargs).toEqual(
+            expect(kwargs).toMatchObject(
                 {
-                    context: {
-                        allowed_company_ids: [1],
-                        bin_size: true,
-                        lang: "en",
-                        tz: "taht",
-                        uid: 7,
-                    }, // not part of the test, may change
                     domain: [
                         "&",
                         ["name", "like", "a"],
@@ -156,15 +130,8 @@ test("SelectCreateDialog use domain, group_by and search default on desktop", as
                 }
             );
         } else if (search === 1) {
-            expect(kwargs).toEqual(
+            expect(kwargs).toMatchObject(
                 {
-                    context: {
-                        allowed_company_ids: [1],
-                        bin_size: true,
-                        lang: "en",
-                        tz: "taht",
-                        uid: 7,
-                    }, // not part of the test, may change
                     domain: [["name", "like", "a"]],
                     specification: { name: {}, foo: {} },
                     limit: 80,
@@ -196,7 +163,7 @@ test("SelectCreateDialog use domain, group_by and search default on desktop", as
 
 test.tags("mobile");
 test("SelectCreateDialog use domain, group_by and search default on mobile", async () => {
-    expect.assertions(3);
+    expect.assertions(4);
     Partner._views["search"] = /* xml */ `
         <search>
             <field name="foo" filter_domain="[('name','ilike',self), ('foo','ilike',self)]"/>
@@ -210,44 +177,19 @@ test("SelectCreateDialog use domain, group_by and search default on mobile", asy
     ] = /* xml */ `<kanban><templates><t t-name="card"><field name="name"/><field name="foo"/></t></templates></kanban>`;
     let search = 0;
     onRpc("web_read_group", ({ kwargs }) => {
-        expect(kwargs).toEqual(
-            {
-                context: {
-                    allowed_company_ids: [1],
-                    lang: "en",
-                    tz: "taht",
-                    uid: 7,
-                    read_group_expand: true,
-                }, // not part of the test, may change
-                domain: [
-                    "&",
-                    ["name", "like", "a"],
-                    "&",
-                    ["name", "ilike", "piou"],
-                    ["foo", "ilike", "piou"],
-                ],
-                groupby: ["bar"],
-                aggregates: ["__count"],
-                offset: 0,
-                order: "",
-            },
-            {
-                message:
-                    "should search with the complete domain (domain + search), and group by 'bar'",
-            }
-        );
+        expect(kwargs.domain).toEqual([
+            "&",
+            ["name", "like", "a"],
+            "&",
+            ["name", "ilike", "piou"],
+            ["foo", "ilike", "piou"],
+        ]);
+        expect(kwargs.groupby).toEqual(["bar"]);
     });
     onRpc("web_search_read", ({ kwargs }) => {
         if (search === 0) {
-            expect(kwargs).toEqual(
+            expect(kwargs).toMatchObject(
                 {
-                    context: {
-                        allowed_company_ids: [1],
-                        bin_size: true,
-                        lang: "en",
-                        tz: "taht",
-                        uid: 7,
-                    }, // not part of the test, may change
                     domain: [
                         "&",
                         ["name", "like", "a"],
@@ -261,20 +203,11 @@ test("SelectCreateDialog use domain, group_by and search default on mobile", asy
                     order: "",
                     count_limit: 10001,
                 },
-                {
-                    message: "should search with the complete domain (domain + search)",
-                }
+                { message: "should search with the complete domain (domain + search)" }
             );
         } else if (search === 1) {
-            expect(kwargs).toEqual(
+            expect(kwargs).toMatchObject(
                 {
-                    context: {
-                        allowed_company_ids: [1],
-                        bin_size: true,
-                        lang: "en",
-                        tz: "taht",
-                        uid: 7,
-                    }, // not part of the test, may change
                     domain: [["name", "like", "a"]],
                     specification: { name: {}, foo: {} },
                     limit: 40,
@@ -282,9 +215,7 @@ test("SelectCreateDialog use domain, group_by and search default on mobile", asy
                     order: "",
                     count_limit: 10001,
                 },
-                {
-                    message: "should search with the domain",
-                }
+                { message: "should search with the domain" }
             );
         }
         search++;
@@ -335,7 +266,7 @@ test.tags("desktop");
 test("SelectCreateDialog list view is readonly", async () => {
     Partner._fields.sequence = fields.Integer();
     Partner._views["list"] = /* xml */ `
-        <list string="Partner" editable="bottom">
+        <list string="Partner" editable="bottom" multi_edit="1">
             <field name="sequence" widget="handle"/>
             <field name="name"/>
             <field name="foo"/>
@@ -348,9 +279,13 @@ test("SelectCreateDialog list view is readonly", async () => {
         resModel: "partner",
     });
     await animationFrame();
-
-    // click on the first row to see if the list is editable
+    // select first row
     await contains(".o_list_view tbody tr td:first").click();
+    expect(".o_data_row_selected").toHaveCount(1);
+    // click on it to see if the list is editable
+    await contains(".o_list_view tbody tr:first .o_list_char").click();
+    expect(".o_data_row_selected").toHaveCount(0);
+    expect(".o_selected_row").toHaveCount(0);
 
     expect(".o_list_view tbody tr td .o_field_char input").toHaveCount(0, {
         message: "list view should not be editable in a SelectCreateDialog",
@@ -359,6 +294,35 @@ test("SelectCreateDialog list view is readonly", async () => {
     expect(".o_row_handle.o_disabled").toHaveCount(3, {
         message: "handles should be disabled in readonly",
     });
+});
+
+test.tags("desktop");
+test("SelectCreateDialog list view is readonly (grouped by m2o)", async () => {
+    Partner._views.search = /* xml */ `
+        <search>
+            <group expand="0" string="Group By">
+                <filter name="groupby_instrument" context="{'group_by' : 'instrument'}"/>
+            </group>
+        </search>
+    `;
+    Partner._views.list = /* xml */ `
+        <list string="Partner">
+            <field name="name"/>
+            <field name="foo"/>
+        </list>
+    `;
+
+    await mountWithCleanup(WebClient);
+
+    getService("dialog").add(SelectCreateDialog, {
+        resModel: "partner",
+        context: {
+            search_default_groupby_instrument: true,
+        },
+    });
+    await animationFrame();
+    expect(".o_group_header").toHaveCount(1);
+    expect(".o_list_footer .o_list_group_add").toHaveCount(0);
 });
 
 test.tags("desktop");
@@ -384,22 +348,15 @@ test("SelectCreateDialog cascade x2many in create mode on desktop", async () => 
     Badassery._views["list"] = /* xml */ `<list><field name="level"/></list>`;
     Badassery._views["search"] = /* xml */ `<search><field name="level"/></search>`;
 
-    onRpc(async ({ route, args }) => {
-        if (route === "/web/dataset/call_kw/partner/get_formview_id") {
-            return false;
-        }
-        if (route === "/web/dataset/call_kw/instrument/get_formview_id") {
-            return false;
-        }
-        if (route === "/web/dataset/call_kw/instrument/web_save") {
-            expect(args[1]).toEqual(
-                { badassery: [[4, 1]], name: "ABC" },
-                {
-                    message: "The method create should have been called with the right arguments",
-                }
-            );
-            return [{ id: 90 }];
-        }
+    onRpc(["partner", "instrument"], "get_formview_id", () => false);
+    onRpc("instrument", "web_save", ({ args }) => {
+        expect(args[1]).toEqual(
+            { badassery: [[4, 1]], name: "ABC" },
+            {
+                message: "The method create should have been called with the right arguments",
+            }
+        );
+        return [{ id: 90 }];
     });
 
     await mountView({
@@ -471,24 +428,14 @@ test("SelectCreateDialog cascade x2many in create mode on mobile", async () => {
         "kanban"
     ] = /* xml */ `<kanban><templates><t t-name="card"><field name="level"/></t></templates></kanban>`;
 
-    onRpc(async ({ route, args }) => {
-        if (route === "/web/dataset/call_kw/partner/get_formview_id") {
-            return false;
-        }
-        if (route === "/web/dataset/call_kw/instrument/get_formview_id") {
-            return false;
-        }
-        if (route === "/web/dataset/call_kw/instrument/web_save") {
-            expect(args[1]).toEqual(
-                { badassery: [[4, 1]], name: "ABC" },
-                {
-                    message: "The method create should have been called with the right arguments",
-                }
-            );
-            return [{ id: 90 }];
-        }
+    onRpc(["partner", "instrument"], "get_formview_id", () => false);
+    onRpc("instrument", "web_save", ({ args }) => {
+        expect(args[1]).toEqual(
+            { badassery: [[4, 1]], name: "ABC" },
+            { message: "The method create should have been called with the right arguments" }
+        );
+        return [{ id: 90 }];
     });
-
     await mountView({
         type: "form",
         resModel: "product",
@@ -758,7 +705,7 @@ test("SelectCreateDialog: default props, create a record on desktop", async () =
 
 test.tags("desktop");
 test("SelectCreateDialog: click on row once in selection", async () => {
-    Partner._views["list"] = `<list><field name="name"/></list>`;
+    Partner._views["list"] = `<list multi_edit="1"><field name="name"/></list>`;
     Partner._views["search"] = `
         <search>
             <filter name="bar" help="Bar" domain="[('bar', '=', True)]"/>
@@ -778,6 +725,10 @@ test("SelectCreateDialog: click on row once in selection", async () => {
     await contains(".o_data_row .o_list_record_selector").click();
     expect(".o_dialog .o_data_row_selected").toHaveCount(1);
 
+    await contains(".o_data_row:eq(1) .o_data_cell").click();
+    expect(".o_dialog .o_data_row_selected").toHaveCount(2);
+    await contains(".o_data_row:eq(1) .o_data_cell").click();
+    expect(".o_dialog .o_data_row_selected").toHaveCount(1);
     await contains(".o_data_row:eq(1) .o_data_cell").click();
     expect(".o_dialog .o_data_row_selected").toHaveCount(2);
 
@@ -840,7 +791,10 @@ test("SelectCreateDialog empty list, default no content helper", async () => {
     expect(".o_dialog .o_list_view .o_data_row").toHaveCount(0);
     expect(".o_dialog .o_list_view .o_view_nocontent").toHaveCount(1);
     expect(queryOne(".o_dialog .o_list_view .o_view_nocontent")).toHaveInnerHTML(
-        `<div class="o_nocontent_help"><p>No record found</p><p>Adjust your filters or create a new record.</p></div>`
+        `<div class="o_nocontent_help">
+            <p>No record found</p>
+            <p>Adjust your filters or create a new record.</p>
+        </div>`
     );
 });
 test.tags("mobile");
@@ -857,7 +811,10 @@ test("SelectCreateDialog empty kanban, default no content helper", async () => {
     expect(".o_dialog .o_kanban_view .o_kanban_record[data-id]").toHaveCount(0);
     expect(".o_dialog .o_kanban_view .o_view_nocontent").toHaveCount(1);
     expect(queryOne(".o_dialog .o_kanban_view .o_view_nocontent")).toHaveInnerHTML(
-        `<div class="o_nocontent_help"><p>No record found</p><p>Adjust your filters or create a new record.</p></div>`
+        `<div class="o_nocontent_help">
+            <p>No record found</p>
+            <p>Adjust your filters or create a new record.</p>
+        </div>`
     );
 });
 
@@ -886,7 +843,10 @@ test("SelectCreateDialog empty list, noContentHelp props", async () => {
     expect(".o_dialog .o_list_view .o_data_row").toHaveCount(0);
     expect(".o_dialog .o_list_view .o_view_nocontent").toHaveCount(1);
     expect(queryOne(".o_dialog .o_list_view .o_view_nocontent")).toHaveInnerHTML(
-        `<div class="o_nocontent_help"><p class="custom_classname">Hello</p><p>I'm an helper</p></div>`
+        `<div class="o_nocontent_help">
+            <p class="custom_classname">Hello</p>
+            <p>I'm an helper</p>
+        </div>`
     );
 });
 

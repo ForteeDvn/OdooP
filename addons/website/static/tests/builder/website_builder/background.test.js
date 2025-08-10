@@ -1,12 +1,14 @@
 import { expect, test } from "@odoo/hoot";
 import { contains } from "@web/../tests/web_test_helpers";
 import { defineWebsiteModels, setupWebsiteBuilder } from "../website_helpers";
+import { waitFor } from "@odoo/hoot-dom";
 
 defineWebsiteModels();
 
 test("test parallax zoom", async () => {
     await setupWebsiteAndOpenParallaxOptions();
-    await contains("[data-action-value='zoom_in']").click();
+    await contains("[data-action-value='zoomOut']").click();
+    await waitFor("[data-label='Intensity'] input");
     expect(":iframe section").not.toHaveStyle("background-image", { inline: true });
     expect("[data-label='Intensity'] input").toBeVisible();
 });
@@ -31,19 +33,40 @@ test("remove parallax changes editing element", async () => {
             <span class='s_parallax_bg oe_img_bg o_bg_img_center' style="background-image: ${backgroundImageUrl} !important;">aaa</span>
         </section>`);
     await contains(":iframe section").click();
-    await contains("[data-label='Parallax'] button.o-dropdown").click();
+    await contains("[data-label='Scroll Effect'] button.o-dropdown").click();
     await contains("[data-action-value='none']").click();
     await contains("[data-label='Position'] .dropdown-toggle").click();
     await contains("[data-action-value='repeat-pattern']").click();
     expect(":iframe section").toHaveClass("o_bg_img_opt_repeat");
 });
 
+test("remove parallax from block containing an inner block with parallax", async () => {
+    const backgroundImageUrl = "url('/web/image/123/transparent.png')";
+    await setupWebsiteBuilder(`
+        <section id="section_a" style="background-image: ${backgroundImageUrl} !important;">
+            <section id="section_b">
+                <span class='s_parallax_bg oe_img_bg o_bg_img_center' style="background-image: ${backgroundImageUrl} !important;">aaa</span>
+            </section>
+        </section>`);
+    await contains(":iframe section#section_a").click();
+    await contains("[data-label='Scroll Effect'] button.o-dropdown").click();
+    await contains("[data-action-value='top']").click();
+    expect(":iframe section#section_a").toHaveClass("parallax");
+    expect(":iframe section#section_a > .s_parallax_bg").toHaveCount();
+    await contains("[data-label='Scroll Effect'] button.o-dropdown").click();
+    await contains("[data-action-value='none']").click();
+    expect(":iframe section#section_a > .s_parallax_bg").not.toHaveCount();
+    expect(":iframe section#section_b > .s_parallax_bg").toHaveCount();
+
+});
+
 async function setupWebsiteAndOpenParallaxOptions({ editingElClasses = "" } = {}) {
     const backgroundImageUrl = "url('/web/image/123/transparent.png')";
     const editingElClass = editingElClasses ? `class=${editingElClasses}` : "";
-    await setupWebsiteBuilder(`
+    const websiteBuilder = await setupWebsiteBuilder(`
         <section ${editingElClass} style="background-image: ${backgroundImageUrl}; width: 500px; height:500px">
         </section>`);
     await contains(":iframe section").click();
-    await contains("[data-label='Parallax'] button.o-dropdown").click();
+    await contains("[data-label='Scroll Effect'] button.o-dropdown").click();
+    return websiteBuilder;
 }

@@ -302,6 +302,11 @@ patch(PosOrder.prototype, {
             ) {
                 continue;
             }
+
+            //If there is only one possible reward we try to claim the most possible out of it
+            if (claimedReward.reward.reward_product_ids?.length === 1) {
+                delete claimedReward.args["quantity"];
+            }
             this._applyReward(claimedReward.reward, claimedReward.coupon_id, claimedReward.args);
         }
     },
@@ -495,7 +500,8 @@ patch(PosOrder.prototype, {
             (dp) => dp.name === "Product Price"
         );
         pointsForProgramsCountedRules = {};
-        const orderLines = this.getOrderlines();
+        const orderLines = this.getOrderlines().filter((line) => !line.combo_parent_id);
+
         const linesPerRule = {};
         for (const line of orderLines) {
             const reward = line.reward_id;
@@ -538,11 +544,19 @@ patch(PosOrder.prototype, {
                 }
                 const linesForRule = linesPerRule[rule.id] ? linesPerRule[rule.id] : [];
                 const amountWithTax = linesForRule.reduce(
-                    (sum, line) => sum + line.getPriceWithTax(),
+                    (sum, line) =>
+                        sum +
+                        (line.combo_line_ids.length > 0
+                            ? line.getComboTotalPrice()
+                            : line.getPriceWithTax()),
                     0
                 );
                 const amountWithoutTax = linesForRule.reduce(
-                    (sum, line) => sum + line.getPriceWithoutTax(),
+                    (sum, line) =>
+                        sum +
+                        (line.combo_line_ids.length > 0
+                            ? line.getComboTotalPriceWithoutTax()
+                            : line.getPriceWithoutTax()),
                     0
                 );
                 const amountCheck =
@@ -583,7 +597,10 @@ patch(PosOrder.prototype, {
                             qtyPerProduct[line._reward_product_id?.id || line.getProduct().id] =
                                 lineQty;
                         }
-                        orderedProductPaid += line.getPriceWithTax();
+                        orderedProductPaid +=
+                            line.combo_line_ids.length > 0
+                                ? line.getComboTotalPrice()
+                                : line.getPriceWithTax();
                         if (!line.is_reward_line) {
                             totalProductQty += lineQty;
                         }
@@ -882,7 +899,9 @@ patch(PosOrder.prototype, {
     processGiftCard(newGiftCardCode, points, expirationDate) {
         const partner_id = this.partner_id?.id || false;
         const product_id = this.getSelectedOrderline().product_id.id;
-        const program = this.models["loyalty.program"].find((p) => p.program_type === "gift_card");
+        const program =
+            this.getSelectedOrderline()._e_wallet_program_id ||
+            this.models["loyalty.program"].find((p) => p.program_type === "gift_card");
 
         let couponId;
         const couponData = {
@@ -1146,7 +1165,7 @@ patch(PosOrder.prototype, {
                 discountProduct.taxes_id,
                 -Math.min(maxDiscount, discountable),
                 discountProduct,
-                this.config._product_default_values,
+                {},
                 this.company,
                 this.currency,
                 this.models

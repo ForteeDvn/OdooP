@@ -21,14 +21,20 @@ class HrEmployeePublic(models.Model):
     department_id = fields.Many2one('hr.department', readonly=True)
     member_of_department = fields.Boolean(compute='_compute_member_of_department', search='_search_part_of_department')
     job_id = fields.Many2one('hr.job', readonly=True)
+    job_title = fields.Char(related='employee_id.job_title')
     company_id = fields.Many2one('res.company', readonly=True)
     address_id = fields.Many2one('res.partner', readonly=True)
     mobile_phone = fields.Char(readonly=True)
     work_phone = fields.Char(readonly=True)
     work_email = fields.Char(readonly=True)
+    share = fields.Boolean(related='employee_id.share')
+    phone = fields.Char(related='employee_id.phone')
+    im_status = fields.Char(related='employee_id.im_status')
+    email = fields.Char(related='employee_id.email')
     work_contact_id = fields.Many2one('res.partner', readonly=True)
     work_location_id = fields.Many2one('hr.work.location', readonly=True)
     work_location_name = fields.Char(compute="_compute_work_location_name")
+    work_location_type = fields.Selection(related='employee_id.work_location_type')
     user_id = fields.Many2one('res.users', readonly=True)
     resource_id = fields.Many2one('resource.resource', readonly=True)
     tz = fields.Selection(related='resource_id.tz')
@@ -52,6 +58,7 @@ class HrEmployeePublic(models.Model):
 
     # Manager-only fields
     is_manager = fields.Boolean(compute='_compute_is_manager')
+    is_user = fields.Boolean(compute='_compute_is_user')
 
     employee_id = fields.Many2one('hr.employee', 'Employee', compute="_compute_employee_id", search="_search_employee_id", compute_sudo=True)
     # hr.employee.public specific fields
@@ -109,6 +116,12 @@ class HrEmployeePublic(models.Model):
         all_reports = self.env['hr.employee.public'].search([('id', 'child_of', self.env.user.employee_id.id)]).ids
         for employee in self:
             employee.is_manager = employee.id in all_reports
+
+    @api.depends_context('uid')
+    def _compute_is_user(self):
+        user_employee_id = self.env.user.employee_id.id
+        for employee in self:
+            employee.is_user = employee.id == user_employee_id
 
     def _compute_presence_state(self):
         self._compute_from_employee('hr_presence_state')
@@ -181,10 +194,10 @@ class HrEmployeePublic(models.Model):
 
     @api.model
     def _get_fields(self):
-        return 'e.id AS id,e.name AS name,' + ','.join(
+        return 'e.id AS id,e.name AS name,e.active AS active,' + ','.join(
             ('v.%s' if name in self.env['hr.version']._fields and self.env['hr.version']._fields[name].store else 'e.%s') % name
             for name, field in self._fields.items()
-            if field.store and field.type not in ['many2many', 'one2many'] and name not in ['id', 'name'])
+            if field.store and field.type not in ['many2many', 'one2many'] and name not in ['id', 'name', 'active'])
 
     def init(self):
         tools.drop_view_if_exists(self.env.cr, self._table)
@@ -198,3 +211,6 @@ class HrEmployeePublic(models.Model):
                 ORDER BY employee_id, date_version DESC
             ) v ON v.employee_id = e.id
         )""" % (self._table, self._get_fields()))
+
+    def get_avatar_card_data(self, fields):
+        return self.read(fields)

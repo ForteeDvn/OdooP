@@ -17,16 +17,13 @@ registry.category("web_tour.tours").add('shop_wishlist', {
             content: "go to wishlist",
             trigger: 'a[href="/shop/wishlist"]',
             run: "click",
+            expectUnloadPage: true,
         },
         {
             content: "remove first item in whishlist",
             trigger: '.o_wish_rm:first',
             run: "click",
-        },
-        {
-            content: "go back to the store",
-            trigger: "a[href='/shop']",
-            run: "click",
+            expectUnloadPage: true,
         },
         {
             content: "hover card && click on add to wishlist",
@@ -40,6 +37,7 @@ registry.category("web_tour.tours").add('shop_wishlist', {
             content: "check value of wishlist and go to login",
             trigger: 'a[href="/web/login"]',
             run: "click",
+            expectUnloadPage: true,
         },
         {
             content: "submit login",
@@ -50,6 +48,7 @@ registry.category("web_tour.tours").add('shop_wishlist', {
                 document.querySelector('.oe_login_form input[name="redirect"]').value = "/shop?search=Customizable Desk";
                 document.querySelector(".oe_login_form").submit();
             },
+            expectUnloadPage: true,
         },
         {
             content: "check that logged in",
@@ -59,6 +58,7 @@ registry.category("web_tour.tours").add('shop_wishlist', {
             content: "click on Customizable Desk (TEST)",
             trigger: '.oe_product_cart a:contains("Customizable Desk")',
             run: "click",
+            expectUnloadPage: true,
         },
         {
             content: "check the first variant is already in wishlist",
@@ -87,6 +87,7 @@ registry.category("web_tour.tours").add('shop_wishlist', {
             content: "check that wishlist contains 2 items and go to wishlist",
             trigger: 'a[href="/shop/wishlist"]',
             run: "click",
+            expectUnloadPage: true,
         },
         {
             content: "remove Customizable Desk (TEST)",
@@ -126,7 +127,12 @@ registry.category("web_tour.tours").add('shop_wishlist', {
             trigger: '.o_wish_add:eq(1)',
             run: "click",
         },
-        clickOnElement('Continue Shopping', 'button:contains("Continue Shopping")'),
+        {
+            content: "Clicking on the Continue Shopping",
+            trigger: "button:contains(\"Continue Shopping\")",
+            run: "click",
+            expectUnloadPage: true,
+        },
         {
             content: "check that user is redirect - wishlist is empty",
             trigger: "#wrap #cart_products",
@@ -184,6 +190,7 @@ registry.category("web_tour.tours").add('shop_wishlist', {
                     window.location.href = '/web/session/logout?redirect=/shop?search=Bottle';
                 });
             },
+            expectUnloadPage: true,
         },
         {
             trigger: '.oe_product_cart:contains("Bottle")',
@@ -204,6 +211,7 @@ registry.category("web_tour.tours").add('shop_wishlist', {
             content: "Click on product",
             trigger: '.oe_product_cart a:contains("Bottle")',
             run: "click",
+            expectUnloadPage: true,
         },
         {
             content: "Select Bottle with second variant from /product",
@@ -237,6 +245,7 @@ registry.category("web_tour.tours").add('shop_wishlist', {
             run: function () {
                 window.location.href = '/shop/wishlist';
             },
+            expectUnloadPage: true,
         },
         {
             content: "Check wishlist contains first variant",
@@ -252,6 +261,7 @@ registry.category("web_tour.tours").add('shop_wishlist', {
             run: function () {
                 window.location.href = "/web/login";
             },
+            expectUnloadPage: true,
         },
         {
             content: "Submit login as admin",
@@ -262,6 +272,7 @@ registry.category("web_tour.tours").add('shop_wishlist', {
                 document.querySelector('.oe_login_form input[name="redirect"]').value = "/";
                 document.querySelector(".oe_login_form").submit();
             },
+            expectUnloadPage: true,
         },
         // Test one impossible combination while other combinations are possible
         {
@@ -286,6 +297,7 @@ registry.category("web_tour.tours").add('shop_wishlist', {
                     window.location.href = '/web/session/logout?redirect=/shop?search=Bottle';
                 });
             },
+            expectUnloadPage: true,
         },
         {
             trigger: ".js_sale",
@@ -298,6 +310,7 @@ registry.category("web_tour.tours").add('shop_wishlist', {
             content: "Click on product",
             trigger: '.oe_product_cart a:contains("Bottle")',
             run: "click",
+            expectUnloadPage: true,
         },
         {
             content: "Select Bottle with first variant (red) from /product",
@@ -324,6 +337,7 @@ registry.category("web_tour.tours").add('shop_wishlist', {
             run: function () {
                 window.location.href = "/web/login";
             },
+            expectUnloadPage: true,
         },
         {
             content: "Submit login",
@@ -334,6 +348,7 @@ registry.category("web_tour.tours").add('shop_wishlist', {
                 document.querySelector('.oe_login_form input[name="redirect"]').value = "/";
                 document.querySelector(".oe_login_form").submit();
             },
+            expectUnloadPage: true,
         },
         // test when all combinations are impossible
         {
@@ -357,7 +372,8 @@ registry.category("web_tour.tours").add('shop_wishlist', {
                 .then(function () {
                     window.location.href = '/web/session/logout?redirect=/shop?search=Bottle';
                 });
-            }
+            },
+            expectUnloadPage: true,
         },
         {
             trigger: ".js_sale",
@@ -370,6 +386,7 @@ registry.category("web_tour.tours").add('shop_wishlist', {
             content: "Click on product",
             trigger: '.oe_product_cart a:contains("Bottle")',
             run: "click",
+            expectUnloadPage: true,
         },
         {
             content: "Check that there is no wishlist button from /product",
@@ -382,11 +399,13 @@ registry.category("web_tour.tours").add('shop_wishlist', {
             run: function () {
                 window.location.href = '/shop?search=Customizable Desk '
             },
+            expectUnloadPage: true,
         },
         {
             content: "Click on the product",
             trigger: '.oe_product_image_link img',
             run: "click",
+            expectUnloadPage: true,
         },
         {
             content: "Add the product in the wishlist",
@@ -401,6 +420,7 @@ registry.category("web_tour.tours").add('shop_wishlist', {
             content: "Go to '/shop",
             trigger: 'header#top a[href="/shop"]',
             run: "click",
+            expectUnloadPage: true,
         },
         {
             content: "Search the product Customizable Desk'",
@@ -411,25 +431,23 @@ registry.category("web_tour.tours").add('shop_wishlist', {
                 ).value = "Customizable Desk";
                 document.querySelector("form.o_wsale_products_searchbar_form button").click();
             },
+            expectUnloadPage: true,
         },
         {
             content: "The product is in the wishlist",
-            trigger: '.oe_product_cart .o_wsale_product_information:has(.o_add_wishlist[disabled])',
+            trigger: '.oe_product_cart .o_wsale_product_btn:has(.o_add_wishlist[disabled]):not(:visible)',
         },
         {
             content: "Go to the wishlist",
             trigger: 'a[href="/shop/wishlist"]',
             run: "click",
+            expectUnloadPage: true,
         },
         {
             content: "Remove the product from the wishlist",
             trigger: '.o_wish_rm',
             run: "click",
-        },
-        {
-            content: "Go to '/shop",
-            trigger: 'header#top a[href="/shop"]',
-            run: "click",
+            expectUnloadPage: true,
         },
         {
             content: "Search the product Customizable Desk'",
@@ -440,10 +458,11 @@ registry.category("web_tour.tours").add('shop_wishlist', {
                 ).value = "Customizable Desk";
                 document.querySelector("form.o_wsale_products_searchbar_form button").click();
             },
+            expectUnloadPage: true,
         },
         {
             content: "The product is not in the wishlist",
-            trigger: '.oe_product_cart .o_wsale_product_information:not(:has(.o_add_wishlist[disabled]))',
+            trigger: '.oe_product_cart .o_wsale_product_btn:not(:has(.o_add_wishlist[disabled])):not(:visible)',
         },
     ]
 });

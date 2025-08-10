@@ -12,10 +12,10 @@ import requests
 import threading
 import uuid
 
+from collections import defaultdict
 from lxml import etree, html
 from urllib.parse import urlparse
 from werkzeug import urls
-from werkzeug.exceptions import NotFound
 
 from odoo import api, fields, models, tools, release
 from odoo.addons.website.models.ir_http import sitemap_qs2dom
@@ -23,11 +23,12 @@ from odoo.addons.website.tools import similarity_score, text_from_html, get_base
 from odoo.addons.portal.controllers.portal import pager
 from odoo.addons.iap.tools import iap_tools
 from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.fields import Domain
 from odoo.http import request
 from odoo.modules.module import get_manifest
-from odoo.osv.expression import AND, OR, FALSE_DOMAIN
-from odoo.tools import SQL, Query, sql as sqltools
+from odoo.tools import SQL, Query
 from odoo.tools.image import image_process
+from odoo.tools.sql import escape_psql
 from odoo.tools.translate import _, xml_translate
 
 logger = logging.getLogger(__name__)
@@ -99,9 +100,8 @@ class Website(models.Model):
     _description = "Website"
     _order = "sequence, id"
 
-    @api.model
-    def website_domain(self, website_id=False):
-        return [('website_id', 'in', (False, website_id or self.id))]
+    def website_domain(self):
+        return Domain('website_id', 'in', [False, *self.ids])
 
     def _active_languages(self):
         return self.env['res.lang'].search([]).ids
@@ -331,9 +331,10 @@ class Website(models.Model):
 
         return websites
 
-    def write(self, values):
+    def write(self, vals):
         public_user_to_change_websites = self.env['website']
         original_company = self.company_id
+        values = vals
         self._handle_create_write(values)
 
         self.env.registry.clear_cache()
@@ -532,7 +533,7 @@ class Website(models.Model):
     def configurator_recommended_themes(self, industry_id, palette, result_nbr_max=3):
         Module = request.env['ir.module.module']
         domain = Module.get_themes_domain()
-        domain = AND([[('name', '!=', 'theme_default')], domain])
+        domain = Domain.AND([[('name', '!=', 'theme_default')], domain])
         client_themes = Module.search(domain).mapped('name')
         client_themes_img = {t: get_manifest(t).get('images_preview_theme', {}) for t in client_themes if get_manifest(t)}
         themes_suggested = self._website_api_rpc(
@@ -704,20 +705,24 @@ class Website(models.Model):
             'website.template_footer_minimalist',
         ]
         for footer_id in footer_ids:
-            try:
-                view_id = self.env['website'].viewref(footer_id)
-                if view_id:
-                    # Deliberately hardcode dynamic code inside the view arch,
-                    # it will be transformed into static nodes after a save/edit
-                    # thanks to the t-ignore in parents node.
+            view_id = self.env['website'].viewref(footer_id)
+            if view_id:
+                # Deliberately hardcode dynamic code inside the view arch,
+                # it will be transformed into static nodes after a save/edit
+                # thanks to the t-ignore in parents node.
+                try:
                     arch_string = etree.fromstring(view_id.arch_db)
-                    el = arch_string.xpath("//t[@t-set='configurator_footer_links']")[0]
-                    el.attrib['t-value'] = json.dumps(footer_links)
+                except etree.XMLSyntaxError as e:
+                    # The xml view could have been modified in the backend, we don't
+                    # want the xpath error to break the configurator feature
+                    logger.warning("Failed to update footer links in view %s: %s", footer_id, e)
+                else:
+                    el = arch_string.xpath("//t[@t-set='configurator_footer_links']")
+                    if not el:
+                        logger.warning("No 'configurator_footer_links' found in view %s", footer_id)
+                        continue
+                    el[0].attrib['t-value'] = json.dumps(footer_links)
                     view_id.with_context(website_id=website.id).write({'arch_db': etree.tostring(arch_string)})
-            except Exception as e:
-                # The xml view could have been modified in the backend, we don't
-                # want the xpath error to break the configurator feature
-                logger.warning(e)
 
         # Load suggestion from iap for selected pages
         industry_id = kwargs['industry_id']
@@ -1183,7 +1188,7 @@ class Website(models.Model):
             for section in html.fromstring(f'<wrap>{sections_arch}</wrap>'):
                 wrap.append(section)
             arch = etree.tostring(tree, encoding="unicode")
-        website_id = self._context.get('website_id')
+        website_id = self.env.context.get('website_id')
         key = self.get_unique_key(page_key, template_module)
         view = template_record.copy({'website_id': website_id, 'key': key})
 
@@ -1257,7 +1262,7 @@ class Website(models.Model):
 
     def _get_plausible_share_url(self):
         embed_url = f'/share/{self.plausible_site}?auth={self.plausible_shared_key}&embed=true&theme=system'
-        return self.plausible_shared_key and urls.url_join(self._get_plausible_server(), embed_url) or ''
+        return self.plausible_shared_key and tools.urls.urljoin(self._get_plausible_server(), embed_url) or ''
 
     def get_unique_key(self, string, template_module=False):
         """ Given a string, return an unique key including module prefix.
@@ -1324,12 +1329,12 @@ class Website(models.Model):
             # Generate the exact domain to search for the URL in this field
             domains = []
             for url, website_domain in search_criteria:
-                domains.append(AND([
+                domains.append(Domain.AND([
                     [(field_name, 'ilike', url)],
                     website_domain if hasattr(Model, 'website_id') else [],
                 ]))
 
-            dependency_records = Model.search(OR(domains))
+            dependency_records = Model.search(Domain.OR(domains))
             if model_name == 'ir.ui.view':
                 dependency_records = _handle_views_and_pages(dependency_records)
             if dependency_records:
@@ -1394,8 +1399,8 @@ class Website(models.Model):
         website_id = self.sudo()._get_current_website_id(domain_name, fallback=fallback)
         return self.browse(website_id)
 
-    @tools.ormcache('domain_name', 'fallback')
     @api.model
+    @tools.ormcache('domain_name', 'fallback')
     def _get_current_website_id(self, domain_name, fallback=True):
         """Get the current website id.
 
@@ -1476,60 +1481,29 @@ class Website(models.Model):
         ''' Given an xml_id or a view_id, return the corresponding view record.
             In case of website context, return the most specific one.
 
-            If no website_id is in the context, it will return the generic view,
-            instead of a random one like `_get_view_id`.
-
             Look also for archived views, no matter the context.
 
             :param view_id: either a string xml_id or an integer view_id
             :param raise_if_not_found: should the method raise an error if no view found
             :return: The view record or empty recordset
         '''
-        View = self.env['ir.ui.view'].sudo()
-        view = View
-        if isinstance(view_id, str):
-            if 'website_id' in self._context:
-                domain = [('key', '=', view_id)] + self.env['website'].website_domain(self._context.get('website_id'))
-                order = 'website_id'
-            else:
-                domain = [('key', '=', view_id)]
-                order = View._order
-            views = View.with_context(active_test=False).search(domain, order=order)
-            if views:
-                view = views.filter_duplicate()
-            else:
-                # we handle the raise below
-                view = self.env.ref(view_id, raise_if_not_found=False)
-                # self.env.ref might return something else than an ir.ui.view (eg: a theme.ir.ui.view)
-                if not view or view._name != 'ir.ui.view':
-                    # make sure we always return a recordset
-                    view = View
-        elif isinstance(view_id, int):
-            view = View.browse(view_id)
-        else:
+        if not isinstance(view_id, (int, str)):
             raise ValueError('Expecting a string or an integer, not a %s.' % (type(view_id)))
 
-        if not view and raise_if_not_found:
-            raise ValueError('No record found for unique ID %s. It may have been deleted.' % (view_id))
-        return view
+        return self.env['ir.ui.view'].sudo().with_context(active_test=False)._get_template_view(view_id, raise_if_not_found=raise_if_not_found)
 
     @api.model
-    @tools.ormcache('key', 'self._context.get("website_id")', cache='templates')
     def is_view_active(self, key):
         """
             Return True if active, False if not active, None if not found
         """
-        view = self.viewref(key, raise_if_not_found=False)
-        return view.active if view else None
+        return self.env['ir.ui.view'].with_context(active_test=False)._get_cached_template_info(key).get('active')
 
     @api.model
     def get_template(self, template):
         if isinstance(template, str) and '.' not in template:
             template = 'website.%s' % template
-        view = self.env['ir.ui.view']._get(template).sudo()
-        if not view:
-            raise NotFound
-        return view
+        return self.env['ir.ui.view']._get_template_view(template).sudo()
 
     @api.model
     def pager(self, url, total, page=1, step=30, scope=5, url_args=None):
@@ -1594,7 +1568,7 @@ class Website(models.Model):
             record = {'loc': page['url'], 'id': page['id'], 'name': page['name']}
             if page.view_id.priority != 16:
                 record['priority'] = min(round(page.view_id.priority / 32.0, 1), 1)
-            record['lastmod'] = max(page.write_date, page.view_id.write_date).date()
+            record['lastmod'] = max(page.write_date, page.view_write_date).date()
             yield record
 
         # ==== CONTROLLERS ====
@@ -1646,7 +1620,7 @@ class Website(models.Model):
                     if query:
                         r = "".join([x[1] for x in rule._trace[1:] if not x[0]])  # remove model converter from route
                         query = sitemap_qs2dom(query, r, self.env[converter.model]._rec_name)
-                        if query == FALSE_DOMAIN:
+                        if query.is_false():
                             continue
 
                     for rec in converter.generate(self.env, args=val, dom=query):
@@ -1666,6 +1640,16 @@ class Website(models.Model):
                     yield page
 
     def get_website_page_ids(self):
+        """
+        Returns website page IDs grouped by website.
+
+        If called with an empty or non-existent recordset, returns all pages
+        under the None key.
+        Else, returns a mapping of website IDs to their respective page IDs.
+
+        :returns: Dict mapping website ID (or None) to list of website.page IDs.
+        :rtype: dict[int | None, list[int]]
+        """
         if not self.env.user.has_group('website.group_website_restricted_editor'):
             # Note that `website.pages` have `0,0,0,0` ACL rights by default for
             # everyone except for the website designer which receive `1,0,0,0`.
@@ -1676,19 +1660,25 @@ class Website(models.Model):
             # custos granting them read and/or write access on page.
             raise AccessError(_("Access Denied"))
 
-        domain = [('url', '!=', False)]
-        if self:
-            domain = AND([domain, self.website_domain()])
-        pages = self.env['website.page'].sudo().search(domain)
-        if self:
-            pages = pages.with_context(website_id=self.id)._get_most_specific_pages()
-        return pages.ids
+        domain = Domain('url', '!=', False)
+        pages_sudo = self.env['website.page'].sudo()
+
+        if not self or not self.exists():
+            pages = pages_sudo.search(domain)
+            return {None: pages.ids}
+
+        pages_by_website = {}
+        for website in self:
+            website_domain = Domain.AND((domain, website.website_domain()))
+            pages = pages_sudo.search(website_domain)
+            pages_for_website = pages.with_context(website_id=website.id)._get_most_specific_pages()
+            pages_by_website[website.id] = pages_for_website.ids
+
+        return pages_by_website
 
     def _get_website_pages(self, domain=None, order='name', limit=None):
         website = self.get_current_website()
-        if domain is None:
-            domain = []
-        domain += website.website_domain()
+        domain = Domain(domain or Domain.TRUE) & website.website_domain()
         pages = self.env['website.page'].sudo().search(domain, order=order, limit=limit)
         pages = pages.with_context(website_id=website.id)._get_most_specific_pages()
         return pages
@@ -1729,7 +1719,7 @@ class Website(models.Model):
         cdn_filters = (self.cdn_filters or '').splitlines()
         for flt in cdn_filters:
             if flt and re.match(flt, uri):
-                return urls.url_join(cdn_url, uri)
+                return tools.urls.urljoin(cdn_url, uri)
         return uri
 
     @api.model
@@ -1749,12 +1739,10 @@ class Website(models.Model):
 
     def get_client_action(self, url, mode_edit=False, website_id=False):
         action = self.env["ir.actions.actions"]._for_xml_id("website.website_preview")
-        action['context'] = {
-            'params': {
-                'path': url,
-                'enable_editor': mode_edit,
-                'website_id': website_id,
-            }
+        action['params'] = {
+            'path': url,
+            'enable_editor': mode_edit,
+            'website_id': website_id,
         }
         return action
 
@@ -1919,7 +1907,7 @@ class Website(models.Model):
                             old_blockquote_asset.active = True
         self.env['ir.asset'].flush_model()
 
-    def _search_build_domain(self, domain, search, fields, extra=None):
+    def _search_build_domain(self, domain_list, search, fields, extra=None):
         """
         Builds a search domain AND-combining a base domain with partial matches of each term in
         the search expression in any of the fields.
@@ -1931,16 +1919,15 @@ class Website(models.Model):
 
         :return: domain limited to the matches of the search expression
         """
-        domains = domain.copy()
+        # just like website.searchable.mixin
+        domain = Domain.AND(domain_list)
         if search:
             for search_term in search.split(' '):
-                subdomains = []
-                for field in fields:
-                    subdomains.append([(field, 'ilike', sqltools.escape_psql(search_term))])
+                subdomains = [Domain(field, 'ilike', escape_psql(search_term)) for field in fields]
                 if extra:
                     subdomains.append(extra(self.env, search_term))
-                domains.append(OR(subdomains))
-        return AND(domains)
+                domain &= Domain.OR(subdomains)
+        return domain
 
     def _search_text_from_html(self, html_fragment):
         """
@@ -2127,80 +2114,99 @@ class Website(models.Model):
         :param limit: maximum number of records fetched per model to build the word list
         :return: yields words
         """
+        def get_similarity_subquery(model, fields, id_column, rel_table='', rel_joinkey=''):
+            """ Build a subquery retrieving the greatest word_similarity between search and fields.
+            It adds joins/left joins to the subquery when needed.
+
+            :param model: current model used to retrieve the subquery table
+            :param fields: sequence of fields used in similarity computation
+            :id_column: name of the column used to get the correct ids.
+                E.g. id for model=product_template, product_tmpl_id for model=product_product)
+            :rel_table: name of the rel table when search_fields in search_details contains a Many2many.
+            :rel_joinkey: name of the column used to join model._table with rel_table.
+            """
+            subquery = Query(self.env.cr, model._table, model._table_query)
+            unaccent = self.env.registry.unaccent
+            similarity = SQL(
+                "GREATEST(%(similarities)s) as similarity",
+                similarities=SQL(", ").join(
+                    SQL("word_similarity(%(search)s, %(field)s)",
+                        search=unaccent(SQL("%s", search)),
+                        field=unaccent(model._field_to_sql(model._table, field, subquery)),
+                    )
+                    for field in fields
+                ),
+            )
+            where_clauses = []
+            for field_name in fields:
+                field = model._fields[field_name]
+                if field.translate:
+                    alias = model._table
+                    if field.related and not field.store:
+                        _, field, alias = model._traverse_related_sql(model._table, field, subquery)
+                    where_clauses.append(SQL("(%(search)s <%% %(jsonb_path)s AND %(search)s <%% (%(field)s))",
+                        search=unaccent(SQL("%s", search)),
+                        jsonb_path=unaccent(SQL("jsonb_path_query_array(%s, '$.*')::text", SQL.identifier(alias, field.name))),
+                        field=unaccent(model._field_to_sql(model._table, field_name, subquery)),
+                    ))
+                else:
+                    where_clauses.append(SQL("%(search)s <%% %(field)s",
+                        search=unaccent(SQL("%s", search)),
+                        field=unaccent(model._field_to_sql(model._table, field_name, subquery)),
+                    ))
+            subquery.add_where(SQL(' OR ').join(where_clauses))
+            tbl_alias = model._table
+            if rel_table:
+                rel_alias = subquery.make_alias(rel_table, rel_joinkey)
+                subquery.add_join("JOIN", rel_alias, rel_table, SQL("%s = %s",
+                        SQL.identifier(rel_alias, rel_joinkey),
+                        SQL.identifier(model._table, "id"),
+                    ),
+                )
+                tbl_alias = rel_alias
+            return subquery.select(SQL("%s as id", SQL.identifier(tbl_alias, id_column)), similarity)
+
         match_pattern = r'[\w./-]{%s,}' % min(4, len(search) - 3)
-        similarity_threshold = 0.3
+        # SET the `<%` similarity threshold to 0.3 for the current transaction (cluster default is 0.6)
+        self.env.cr.execute("SET LOCAL pg_trgm.word_similarity_threshold to 0.3;")
         for search_detail in search_details:
             model_name, fields = search_detail['model'], search_detail['search_fields']
             model = self.env[model_name]
             if search_detail.get('requires_sudo'):
                 model = model.sudo()
-            domain = search_detail['base_domain'].copy()
+            domain = Domain.AND(search_detail['base_domain'])
             direct_fields = set(fields).intersection(model._fields)
             indirect_fields = self._search_get_indirect_fields(fields, model)
-
-            query = Query(self.env.cr, model._table, model._table_query)
-
-            unaccent = self.env.registry.unaccent
-            similarities = [
-                SQL("word_similarity(%(search)s, %(field)s)",
-                    search=unaccent(SQL('%s', search)),
-                    field=unaccent(model._field_to_sql(model._table, field, query)),
-                    )
-                for field in direct_fields
-            ]
-            indirect_similarities = []
-            for field_info in indirect_fields.values():
-                direct = field_info['direct']
-                direct_field = model._fields[direct]
-                comodel = field_info['comodel']
-                coalias = query.make_alias(model._table, direct)
-                cofield = field_info['cofield']
-                if cofield:
-                    # One2many's comodel references the model's id.
-                    query.add_join('LEFT JOIN', coalias, comodel._table, SQL("%s = %s",
-                        SQL.identifier(model._table, 'id'),
-                        SQL.identifier(coalias, cofield),
-                    ))
-                elif 'relation' in dir(direct_field):
-                    # Many2many's relation holds the model's id in column1 and
-                    # the comodel's record id in column2.
-                    rel_alias = coalias
-                    query.add_join('LEFT JOIN', rel_alias, direct_field.relation, SQL("%s = %s",
-                        SQL.identifier(model._table, 'id'),
-                        SQL.identifier(rel_alias, direct_field.column1),
-                    ))
-                    coalias = query.make_alias(coalias, direct_field.column2)
-                    query.add_join('LEFT JOIN', coalias, comodel._table, SQL("%s = %s",
-                        SQL.identifier(rel_alias, direct_field.column2),
-                        SQL.identifier(coalias, 'id'),
-                    ))
-                indirect_similarities.append(SQL("word_similarity(%(search)s, %(field)s)",
-                    search=unaccent(SQL('%s', search)),
-                    field=unaccent(comodel._field_to_sql(coalias, field_info['indirect'], query)),
-                ))
-            similarities.extend(indirect_similarities)
-            best_similarity = SQL('GREATEST(%(similarities)s)', similarities=SQL(', ').join(similarities))
-
-            # Filter unpublished records for portal and public user for
-            # performance.
-            # TODO: Same for `active` field?
-            filter_is_published = (
-                'is_published' in model._fields
-                and model._fields['is_published'].base_field.model_name == model_name
-                and not self.env.user._is_internal()
-            )
-            if filter_is_published:
-                query.add_where('is_published')
-
-            query.order = '_best_similarity desc'
-            query.limit = 1000
-            self.env.cr.execute(query.select(
-                SQL.identifier(model._table, 'id'),
-                SQL('%s AS _best_similarity', best_similarity),
-            ))
-            ids = {row[0] for row in self.env.cr.fetchall() if row[1] and row[1] >= similarity_threshold}
-            domain.append([('id', 'in', list(ids))])
-            domain = AND(domain)
+            # Group indirect_fields by comodel
+            indirect_fields_info = defaultdict(dict)  # {comodel: {field_name: field_info}}
+            for name, indirect_field in indirect_fields.items():
+                indirect_fields_info[indirect_field['comodel']][name] = indirect_field
+            subqueries = [get_similarity_subquery(model, direct_fields, 'id')]
+            for comodel in indirect_fields_info:
+                comodel_similarity_fields = set()
+                id_column = rel_table = rel_joinkey = ''
+                for indirect_field_info in indirect_fields_info[comodel].values():
+                    direct_field = model._fields[indirect_field_info['direct']]
+                    if direct_field.type == 'one2many':
+                        comodel_similarity_fields.add(indirect_field_info['indirect'])
+                        id_column = indirect_field_info['cofield']
+                    elif direct_field.type == 'many2many':
+                        comodel_similarity_fields.add(indirect_field_info['indirect'])
+                        id_column = direct_field.column1
+                        rel_table = direct_field.relation
+                        rel_joinkey = direct_field.column2
+                subqueries.append(get_similarity_subquery(comodel, comodel_similarity_fields, id_column, rel_table, rel_joinkey))
+            query = SQL("""
+                SELECT id,
+                    MAX(similarity) as _best_similarity
+                FROM (%s) sub
+                GROUP BY id
+                ORDER BY _best_similarity DESC
+                LIMIT 1000
+            """, SQL("\nUNION ALL\n").join(subqueries))  # UNION ALL allows to hit GIST indexes in subplans.
+            self.env.cr.execute(query)
+            ids = {row[0] for row in self.env.cr.fetchall()}
+            domain = Domain.AND([domain, Domain([('id', 'in', list(ids))])])
             records = model.search_read(domain, direct_fields, limit=limit)
             for record in records:
                 for value in record.values():
@@ -2226,23 +2232,26 @@ class Website(models.Model):
         :return: yields words
         """
         match_pattern = r'[\w./-]{%s,}' % min(4, len(search) - 3)
-        first = sqltools.escape_psql(search[0])
+        first = escape_psql(search[0])
         for search_detail in search_details:
             model_name, fields = search_detail['model'], search_detail['search_fields']
             model = self.env[model_name]
             if search_detail.get('requires_sudo'):
                 model = model.sudo()
-            domain = search_detail['base_domain'].copy()
-            fields_domain = []
+            domain = Domain.AND(search_detail['base_domain'])
             direct_fields = set(fields).intersection(model._fields)
             indirect_fields = self._search_get_indirect_fields(fields, model)
             fields = direct_fields.union(indirect_fields)
-            for field in fields:
-                fields_domain.append([(field, '=ilike', '%s%%' % first)])
-                fields_domain.append([(field, '=ilike', '%% %s%%' % first)])
-                fields_domain.append([(field, '=ilike', '%%>%s%%' % first)])  # HTML
-            domain.append(OR(fields_domain))
-            domain = AND(domain)
+            fields_domain = Domain.OR(
+                Domain(field, '=ilike', pattern)
+                for field in fields
+                for pattern in (
+                    '%s%%' % first,
+                    '%% %s%%' % first,
+                    '%%>%s%%' % first,  # HTML
+                )
+            )
+            domain &= fields_domain
             perf_limit = 1000
             records = model.search_read(domain, direct_fields, limit=perf_limit)
             if len(records) == perf_limit:

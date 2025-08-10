@@ -6,7 +6,7 @@ from odoo.addons.mail.controllers.thread import ThreadController
 from odoo.addons.mail.tools.discuss import add_guest_to_context, Store
 
 
-class WebclientController(http.Controller):
+class WebclientController(ThreadController):
     """Routes for the web client."""
 
     @http.route("/mail/action", methods=["POST"], type="jsonrpc", auth="public")
@@ -56,7 +56,7 @@ class WebclientController(http.Controller):
                 user = request.env.user.sudo(False)
                 user._init_messaging(store)
         if name == "mail.thread":
-            thread = ThreadController._get_thread_with_access(
+            thread = self._get_thread_with_access(
                 params["thread_model"],
                 params["thread_id"],
                 mode="read",
@@ -104,3 +104,10 @@ class WebclientController(http.Controller):
                 ("group_ids", "in", request.env.user.all_group_ids.ids),
             ]
             store.add(request.env["mail.canned.response"].search(domain))
+        if name == "avatar_card":
+            if (
+                user := request.env["res.users"]
+                .with_context(active_test=False)
+                .search([("id", "=", params["user_id"])])
+            ):
+                store.add(user, user._get_store_avatar_card_fields(store.target))

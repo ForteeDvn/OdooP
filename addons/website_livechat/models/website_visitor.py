@@ -23,11 +23,11 @@ class WebsiteVisitor(models.Model):
             create_column(self.env.cr, "website_visitor", "livechat_operator_id", "int4")
         return super()._auto_init()
 
-    @api.depends('discuss_channel_ids.livechat_active', 'discuss_channel_ids.livechat_operator_id')
+    @api.depends('discuss_channel_ids.livechat_end_dt', 'discuss_channel_ids.livechat_operator_id')
     def _compute_livechat_operator_id(self):
-        results = self.env['discuss.channel'].search_read(
-            [('livechat_visitor_id', 'in', self.ids), ('livechat_active', '=', True)],
-            ['livechat_visitor_id', 'livechat_operator_id']
+        results = self.env["discuss.channel"].search_read(
+            [("livechat_visitor_id", "in", self.ids), ("livechat_end_dt", "=", False)],
+            ["livechat_visitor_id", "livechat_operator_id"],
         )
         visitor_operator_map = {int(result['livechat_visitor_id'][0]): int(result['livechat_operator_id'][0]) for result in results}
         for visitor in self:
@@ -49,7 +49,9 @@ class WebsiteVisitor(models.Model):
         The visitor will receive the chat request the next time he navigates to a website page.
         (see _handle_webpage_dispatch for next step)"""
         # check if visitor is available
-        unavailable_visitors_count = self.env['discuss.channel'].search_count([('livechat_visitor_id', 'in', self.ids), ('livechat_active', '=', True)])
+        unavailable_visitors_count = self.env["discuss.channel"].search_count(
+            [("livechat_visitor_id", "in", self.ids), ("livechat_end_dt", "=", False)]
+        )
         if unavailable_visitors_count:
             raise UserError(_('Recipients are not available. Please refresh the page to get latest visitors status.'))
         # check if user is available as operator
@@ -73,10 +75,8 @@ class WebsiteVisitor(models.Model):
                 'livechat_operator_id': self.env.user.partner_id.id,
                 'channel_type': 'livechat',
                 'country_id': country.id,
-                'anonymous_name': visitor_name,
                 'name': ', '.join([visitor_name, operator.livechat_username if operator.livechat_username else operator.name]),
                 'livechat_visitor_id': visitor.id,
-                'livechat_active': True,
             })
         discuss_channels = self.env['discuss.channel'].create(discuss_channel_vals_list)
         for channel in discuss_channels:
@@ -92,7 +92,10 @@ class WebsiteVisitor(models.Model):
                 )
                 channel._add_members(guests=guest, post_joined_message=False)
         # Open empty channel to allow the operator to start chatting with the visitor
-        operator._bus_send_store(discuss_channels, extra_fields={"open_chat_window": True})
+        Store(bus_channel=self.env.user).add(
+            discuss_channels,
+            extra_fields={"open_chat_window": True},
+        ).bus_send()
 
     def _merge_visitor(self, target):
         """ Copy sessions of the secondary visitors to the main partner visitor. """
@@ -108,13 +111,10 @@ class WebsiteVisitor(models.Model):
         if upsert == 'inserted':
             visitor_sudo = self.sudo().browse(visitor_id)
             if guest := self.env["mail.guest"]._get_guest_from_context():
-                guest_livechats = guest.channel_ids.filtered(lambda c: c.channel_type == "livechat")
-                guest_livechats.channel_ids.livechat_visitor_id = visitor_sudo.id
-                guest_livechats.channel_ids.anonymous_name = (
-                    "Visitor #%d (%s)" % (visitor_sudo.id, visitor_sudo.country_id.name)
-                    if visitor_sudo.country_id
-                    else f"Visitor #{visitor_sudo.id}"
-                )
+                # sudo: mail.guest - guest can read their own channels
+                guest_livechats = guest.sudo().channel_ids.filtered(lambda c: c.channel_type == "livechat")
+                guest_livechats.livechat_visitor_id = visitor_sudo.id
+                guest_livechats.country_id = visitor_sudo.country_id
         return visitor_id, upsert
 
     def _field_store_repr(self, field_name):

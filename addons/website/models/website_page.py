@@ -4,7 +4,7 @@ import re
 
 from odoo.addons.website.tools import text_from_html
 from odoo import api, fields, models
-from odoo.osv import expression
+from odoo.fields import Domain
 from odoo.tools import escape_psql, SQL
 from odoo.tools.translate import _
 
@@ -22,6 +22,12 @@ class WebsitePage(models.Model):
 
     url = fields.Char('Page URL', required=True)
     view_id = fields.Many2one('ir.ui.view', string='View', required=True, index=True, ondelete="cascade")
+
+    view_write_uid = fields.Many2one('res.users', "Last Content Update by",
+        related='view_id.write_uid')
+    view_write_date = fields.Datetime("Last Content Update on",
+        related='view_id.write_date')
+
     website_indexed = fields.Boolean('Is Indexed', default=True)
     date_publish = fields.Datetime('Publishing Date')
     menu_ids = fields.One2many('website.menu', 'page_id', 'Related Menus')
@@ -59,6 +65,8 @@ class WebsitePage(models.Model):
 
     @api.depends_context('uid')
     def _compute_can_publish(self):
+        # Note: this `if`'s purpose it to optimize the way this is computed for
+        # multiple records.
         if self.env.user.has_group('website.group_website_designer'):
             for record in self:
                 record.can_publish = True
@@ -70,7 +78,7 @@ class WebsitePage(models.Model):
         ids = []
         previous_page = None
         page_keys = self.sudo().search(
-            self.env['website'].website_domain(website_id=self._context.get('website_id'))
+            self.env['website'].browse(self.env.context.get('website_id')).website_domain()
         ).mapped('key')
         # Iterate a single time on the whole list sorted on specific-website first.
         for page in self.sorted(key=lambda p: (p.url, not p.website_id)):
@@ -204,10 +212,10 @@ class WebsitePage(models.Model):
         # Cannot rely on the super's _search_fetch because the search must be
         # performed among the most specific pages only.
         fields = search_detail['search_fields']
-        base_domain = search_detail['base_domain']
-        domain = self._search_build_domain(base_domain, search, fields, search_detail.get('search_extra'))
+        base_domain = Domain.AND(search_detail['base_domain'])
+        domain = self._search_build_domain([base_domain], search, fields, search_detail.get('search_extra'))
         most_specific_pages = self.env['website']._get_website_pages(
-            domain=expression.AND(base_domain), order=order
+            domain=base_domain, order=order
         )
         results = most_specific_pages.filtered_domain(domain)  # already sudo
         v_arch_db = self.env['ir.ui.view']._field_to_sql('v', 'arch_db')
@@ -215,7 +223,7 @@ class WebsitePage(models.Model):
         if with_description and search and most_specific_pages:
             # Perform search in translations
             # TODO Remove when domains will support xml_translate fields
-            self.env.cr.execute(SQL(
+            rows = self.env.execute_query(SQL(
                 """
                 SELECT DISTINCT %(table)s.id
                 FROM %(table)s
@@ -231,12 +239,10 @@ class WebsitePage(models.Model):
                 ids=tuple(most_specific_pages.ids),
                 limit=len(most_specific_pages.ids),
             ))
-            ids = {row[0] for row in self.env.cr.fetchall()}
+            ids = {row[0] for row in rows}
             if ids:
                 ids.update(results.ids)
-                domains = search_detail['base_domain'].copy()
-                domains.append([('id', 'in', list(ids))])
-                domain = expression.AND(domains)
+                domain = base_domain & Domain('id', 'in', ids)
                 model = self.sudo() if search_detail.get('requires_sudo') else self
                 results = model.search(
                     domain,
@@ -262,8 +268,3 @@ class WebsitePage(models.Model):
             'view_mode': 'form',
             'view_id': self.env.ref('website.view_view_form_extend').id,
         }
-
-
-# this is just a dummy function to be used as ormcache key
-def _cached_response():
-    pass

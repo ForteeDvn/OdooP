@@ -18,6 +18,8 @@ import { mergeClasses } from "@web/core/utils/classname";
 import { useChildRef, useService } from "@web/core/utils/hooks";
 import { deepMerge } from "@web/core/utils/objects";
 import { effect } from "@web/core/utils/reactive";
+import { utils } from "@web/core/ui/ui_service";
+import { hasTouch } from "@web/core/browser/feature_detection";
 
 function getFirstElementOfNode(node) {
     if (!node) {
@@ -106,6 +108,7 @@ export class Dropdown extends Component {
          * @type {import("@web/core/navigation/navigation").NavigationOptions}
          */
         navigationOptions: { type: Object, optional: true },
+        bottomSheet: { type: Boolean, optional: true },
     };
     static defaultProps = {
         disabled: false,
@@ -115,6 +118,7 @@ export class Dropdown extends Component {
         state: undefined,
         noClasses: false,
         navigationOptions: {},
+        bottomSheet: true,
     };
 
     setup() {
@@ -139,23 +143,13 @@ export class Dropdown extends Component {
             ...deepMerge(this.nesting.navigationOptions, this.props.navigationOptions),
         });
 
-        // Set up UI active element related behavior ---------------------------
-        let activeEl;
         this.uiService = useService("ui");
-        useEffect(
-            () => {
-                Promise.resolve().then(() => {
-                    activeEl = this.uiService.activeElement;
-                });
-            },
-            () => []
-        );
 
         const getPosition = () => this.position;
-        this.popover = usePopover(DropdownPopover, {
+        const options = {
             animation: false,
             arrow: false,
-            closeOnClickAway: (target) => this.popoverCloseOnClickAway(target, activeEl),
+            closeOnClickAway: (target) => this.popoverCloseOnClickAway(target),
             closeOnEscape: false, // Handled via navigation and prevents closing root of nested dropdown
             env: this.__owl__.childEnv,
             holdOnHover: this.props.holdOnHover,
@@ -166,13 +160,20 @@ export class Dropdown extends Component {
                 { "o-dropdown--menu-submenu": this.hasParent },
                 this.props.menuClass
             ),
-            popoverRole: "menu",
+            role: "menu",
             get position() {
                 return getPosition();
             },
             ref: this.menuRef,
             setActiveElement: false,
-        });
+        };
+        if (this.isBottomSheet) {
+            Object.assign(options, {
+                useBottomSheet: true,
+                class: mergeClasses("o-dropdown--menu dropdown-menu show", this.props.menuClass),
+            });
+        }
+        this.popover = usePopover(DropdownPopover, options);
 
         // As the popover is in another context we need to force
         // its re-rendering when the dropdown re-renders
@@ -191,6 +192,10 @@ export class Dropdown extends Component {
                 this.closePopover();
             }
         });
+    }
+
+    get isBottomSheet() {
+        return utils.isSmall() && hasTouch() && this.props.bottomSheet;
     }
 
     /** @type {string} */
@@ -245,12 +250,12 @@ export class Dropdown extends Component {
         }
     }
 
-    popoverCloseOnClickAway(target, activeEl) {
+    popoverCloseOnClickAway(target) {
         const rootNode = target.getRootNode();
         if (rootNode instanceof ShadowRoot) {
             target = rootNode.host;
         }
-        return this.uiService.getActiveElementOf(target) === activeEl;
+        return this.uiService.getActiveElementOf(target) === this.activeEl;
     }
 
     setTargetElement(target) {
@@ -344,6 +349,7 @@ export class Dropdown extends Component {
 
     onOpened() {
         this._focusedElBeforeOpen = document.activeElement;
+        this.activeEl = this.uiService.activeElement;
         this.navigation.update();
         this.props.onOpened?.();
         this.props.onStateChanged?.(true);
@@ -363,6 +369,7 @@ export class Dropdown extends Component {
     onClosed() {
         this.navigation.update();
         this.props.onStateChanged?.(false);
+        delete this.activeEl;
 
         if (this.target) {
             this.target.ariaExpanded = false;

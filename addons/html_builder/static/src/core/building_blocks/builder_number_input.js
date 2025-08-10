@@ -4,6 +4,7 @@ import {
     basicContainerBuilderComponentProps,
     useInputBuilderComponent,
     useBuilderComponent,
+    useInputDebouncedCommit,
 } from "../utils";
 import { BuilderComponent } from "./builder_component";
 import {
@@ -12,14 +13,13 @@ import {
 } from "@html_builder/core/building_blocks/builder_text_input_base";
 import { useChildRef } from "@web/core/utils/hooks";
 import { pick } from "@web/core/utils/objects";
-import { useDebounced } from "@web/core/utils/timing";
 
 export class BuilderNumberInput extends Component {
     static template = "html_builder.BuilderNumberInput";
     static props = {
         ...basicContainerBuilderComponentProps,
         ...textInputBasePassthroughProps,
-        default: { type: Number, optional: true },
+        default: { type: [Number, { value: null }], optional: true },
         unit: { type: String, optional: true },
         saveUnit: { type: String, optional: true },
         step: { type: Number, optional: true },
@@ -32,6 +32,7 @@ export class BuilderNumberInput extends Component {
     static defaultProps = {
         composable: false,
         applyWithUnit: true,
+        default: 0,
     };
 
     setup() {
@@ -42,7 +43,7 @@ export class BuilderNumberInput extends Component {
         useBuilderComponent();
         const { state, commit, preview } = useInputBuilderComponent({
             id: this.props.id,
-            defaultValue: this.props.default?.toString(),
+            defaultValue: this.props.default === null ? null : this.props.default?.toString(),
             formatRawValue: this.formatRawValue.bind(this),
             parseDisplayValue: this.parseDisplayValue.bind(this),
         });
@@ -51,14 +52,7 @@ export class BuilderNumberInput extends Component {
         this.state = state;
 
         this.inputRef = useChildRef();
-        this.debouncedCommitValue = useDebounced(() => {
-            const normalizedDisplayValue = this.commit(this.inputRef.el.value);
-            this.inputRef.el.value = normalizedDisplayValue;
-        }, 550);
-        // ↑ 500 is the delay when holding keydown between the 1st and 2nd event
-        // fired. Some additional delay by the browser may add another ~5-10ms.
-        // We debounce above that threshold to keep a single history step when
-        // holding up/down on a number input.
+        this.debouncedCommitValue = useInputDebouncedCommit(this.inputRef);
     }
 
     /**
@@ -69,6 +63,9 @@ export class BuilderNumberInput extends Component {
         if (typeof values === "number") {
             return convertSingleValueFn(values.toString());
         }
+        if (values === null) {
+            return values;
+        }
         if (!values) {
             return "";
         }
@@ -78,14 +75,14 @@ export class BuilderNumberInput extends Component {
     formatRawValue(rawValue) {
         return this.convertSpaceSplitValues(rawValue, (value) => {
             const unit = this.props.unit;
-            const saveUnit = this.props.saveUnit;
-            // Remove the unit
-            value = value.match(/[\d.e+-]+/g)[0];
-            if (saveUnit) {
+            const { savedValue, savedUnit } = value.match(
+                /(?<savedValue>[\d.e+-]+)(?<savedUnit>\w*)/
+            ).groups;
+            if (savedUnit || this.props.saveUnit) {
                 // Convert value from saveUnit to unit
                 value = convertNumericToUnit(
-                    value,
-                    saveUnit,
+                    savedValue,
+                    savedUnit || this.props.saveUnit,
                     unit,
                     getHtmlStyle(this.env.getEditingElement().ownerDocument)
                 );
@@ -105,15 +102,27 @@ export class BuilderNumberInput extends Component {
     }
 
     parseDisplayValue(displayValue) {
+        if (!displayValue) {
+            return displayValue;
+        }
         displayValue = displayValue.replace(/,/g, ".");
         // Only accept 0-9, dot, - sign and space if multiple values are allowed
         if (this.props.composable) {
-            displayValue = displayValue.replace(/[^0-9.-\s]/g, "");
+            displayValue = displayValue
+                .trim()
+                .replace(/[^0-9.-\s]/g, "")
+                .replace(/(?<!^|\s)-/g, "");
         } else {
             displayValue = displayValue
                 .trim()
+                // Remove any space after a "-" to accept "- 10" as "-10"
+                .replace(/-\s*/g, "-")
                 .split(" ")[0]
-                .replace(/[^0-9.-]/g, "");
+                .replace(/[^0-9.-]/g, "")
+                // Only keep "-" if it is at the start
+                .replace(/(?<!^)-/g, "")
+                // Only keep the first "."
+                .replace(/^([^.]*)\.?(.*)/, (_, a, b) => a + (b ? '.' + b.replace(/\./g, '') : ''));
         }
         displayValue = displayValue.split(" ").map(this.clampValue.bind(this)).join(" ");
 

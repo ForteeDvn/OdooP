@@ -10,6 +10,7 @@ import {
     clickSave,
     contains,
     defineModels,
+    editSelectMenu,
     fieldInput,
     fields,
     models,
@@ -18,6 +19,7 @@ import {
     patchWithCleanup,
     serverState,
     stepAllNetworkCalls,
+    mockService,
 } from "@web/../tests/web_test_helpers";
 import { registry } from "@web/core/registry";
 import { X2ManyField, x2ManyField } from "@web/views/fields/x2many/x2many_field";
@@ -473,7 +475,7 @@ test("many2many kanban: conditional create/delete actions", async () => {
     await contains(".modal .modal-footer .o_form_button_cancel:eq(0)").click();
 
     // set color to black
-    await contains('div[name="color"] select').select('"black"');
+    await editSelectMenu(".o_field_widget[name='color'] input", { value: "Black" });
     expect(".o-kanban-button-new").toHaveCount(1, {
         message: '"Add" button should still be available even after color field changed',
     });
@@ -851,12 +853,11 @@ test("fieldmany2many list comodel not writable", async () => {
             </list>`,
         search: '<search><field name="name"/></search>',
     };
-    onRpc((args) => {
-        if (args.route === "/web/dataset/call_kw/partner/web_save" && args.args[0].length === 0) {
-            expect(args.args[1]).toEqual({ timmy: [[4, 1]] });
-        }
-        if (args.route === "/web/dataset/call_kw/partner/web_save" && args.args[0].length !== 0) {
-            expect(args.args[1]).toEqual({ timmy: [[3, 1]] });
+    onRpc("partner", "web_save", ({ args }) => {
+        if (args[0].length === 0) {
+            expect(args[1]).toEqual({ timmy: [[4, 1]] });
+        } else {
+            expect(args[1]).toEqual({ timmy: [[3, 1]] });
         }
     });
     await mountView({
@@ -925,7 +926,7 @@ test("many2many list: conditional create/delete actions", async () => {
     await contains(".modal .modal-footer .o_form_button_cancel:eq(0)").click();
 
     // set color to black -> create and delete actions are no longer available
-    await contains('div[name="color"] select').select('"black"');
+    await editSelectMenu(".o_field_widget[name='color'] input", { value: "Black" });
 
     // add a line and remove icon should still be there as they don't create/delete records,
     // but rather add/remove links
@@ -968,7 +969,7 @@ test("many2many field with link/unlink options (list)", async () => {
     await contains(".modal .modal-footer .o_form_button_cancel:eq(0)").click();
 
     // set color to black -> link and unlink actions are no longer available
-    await contains('div[name="color"] select').select('"black"');
+    await editSelectMenu(".o_field_widget[name='color'] input", { value: "Black" });
 
     expect(".o_field_x2many_list_row_add").toHaveCount(0);
     expect(".o_list_record_remove").toHaveCount(0);
@@ -1006,7 +1007,7 @@ test('many2many field with link/unlink options (list, create="0")', async () => 
     await contains(".modal .modal-footer .o_form_button_cancel:eq(0)").click();
 
     // set color to black -> link and unlink actions are no longer available
-    await contains('div[name="color"] select').select('"black"');
+    await editSelectMenu(".o_field_widget[name='color'] input", { value: "Black" });
 
     expect(".o_field_x2many_list_row_add").toHaveCount(0);
     expect(".o_list_record_remove").toHaveCount(0);
@@ -1048,7 +1049,7 @@ test("many2many field with link option (kanban)", async () => {
     await contains(".modal .modal-footer .o_form_button_cancel:eq(0)").click();
 
     // set color to black -> link and unlink actions are no longer available
-    await contains('div[name="color"] select').select('"black"');
+    await editSelectMenu(".o_field_widget[name='color'] input", { value: "Black" });
 
     expect(".o-kanban-button-new").toHaveCount(0);
 });
@@ -1088,7 +1089,7 @@ test('many2many field with link option (kanban, create="0")', async () => {
     await contains(".modal .modal-footer .o_form_button_cancel:eq(0)").click();
 
     // set color to black -> link and unlink actions are no longer available
-    await contains('div[name="color"] select').select('"black"');
+    await editSelectMenu(".o_field_widget[name='color'] input", { value: "Black" });
 
     expect(".o-kanban-button-new").toHaveCount(0);
 });
@@ -1948,17 +1949,53 @@ test("highlight search in many2many", async () => {
     await runAllTimers();
     expect(`.o-autocomplete.dropdown li a > span`).toHaveCount(2);
     expect(`.o-autocomplete.dropdown li:eq(0) a > span`).toHaveInnerHTML(`
+    <span>
         first
         <span class="text-primary fw-bold">
             rec
         </span>
         ord
-    `);
+    </span>`);
     expect(`.o-autocomplete.dropdown li:eq(1) a > span`).toHaveInnerHTML(`
+    <span>
         second
         <span class="text-primary fw-bold">
             rec
         </span>
         ord
+    </span>
     `);
+});
+
+test("test view button warning on opening unsaved record", async () => {
+    // Making the field required so that we get a sticky notification
+    Turtle._fields.name.required = true;
+
+    mockService("notification", {
+        add(message, options) {
+            expect.step("notification");
+            expect(message).toBe("Please save your changes first");
+            expect(options).toEqual({ type: "danger" });
+        },
+    });
+
+    await mountView({
+        type: "form",
+        resModel: "partner",
+        arch: `
+            <form>
+                <field name="turtles" context="{'default_turtle_trululu': id}" >
+                    <list editable="bottom" open_form_view="True">
+                        <field name="name"/>
+                        <field name="turtle_foo"/>
+                    </list>
+                </field>
+            </form>
+        `,
+    });
+
+    await contains(".o_field_x2many_list_row_add a").click();
+    await contains(".o_list_record_open_form_view button").click();
+
+    expect.verifySteps(["notification"]);
 });

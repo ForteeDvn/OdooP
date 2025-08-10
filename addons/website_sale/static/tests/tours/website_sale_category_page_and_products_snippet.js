@@ -7,7 +7,7 @@ registerWebsitePreviewTour('category_page_and_products_snippet_edition', {
 }, () => [
     {
         content: "Navigate to category",
-        trigger: ':iframe .o_wsale_filmstip > li:contains("Test Category") > a',
+        trigger: ':iframe .o_wsale_filmstrip > li:contains("Test Category") > a',
         run: "click",
     },
     {
@@ -20,7 +20,7 @@ registerWebsitePreviewTour('category_page_and_products_snippet_edition', {
     },
     {
         content: "Drag and drop the Products snippet group inside the category area.",
-        trigger: ".o-website-builder_sidebar .o_snippet[name='Products'] .o_snippet_thumbnail:not(.o_we_ongoing_insertion)",
+        trigger: ".o_block_tab:not(.o_we_ongoing_insertion) .o_snippet[name='Catalog'] .o_snippet_thumbnail",
         run: "drag_and_drop :iframe #category_header",
     },
     {
@@ -54,22 +54,23 @@ registry.category("web_tour.tours").add('category_page_and_products_snippet_use'
     steps: () => [
     {
         content: "Navigate to category",
-        trigger: '.o_wsale_filmstip > li:contains("Test Category") > a',
+        trigger: '.o_wsale_filmstrip > li:contains("Test Category") > a',
         run: "click",
+        expectUnloadPage: true,
     },
     {
         content: "Check that the snippet displays the right products",
         // Wait for at least one shown product
-        trigger: '#category_header .s_dynamic_snippet_products:has(.o_carousel_product_img_link)',
+        trigger: '#category_header .s_dynamic_snippet_products:has(.oe_product_image_link)',
         run() {
             // Fetch the category's id from the url.
-            const productCategoryId = window.location.href.match('/shop/category/test-category-(\\d+)')[1]
-            const productGridEl = this.anchor.closest('#products_grid');
+            const productCategoryId = window.location.href.match('/shop/category/test-category-(\\d+)')[1];
+            const productGridEl = document.getElementById('o_wsale_products_grid');
             const regex = new RegExp(`^/shop/test-category-${productCategoryId}/[\\w-/]+-(\\d+)$`);
             const allPageProductIDs = [...productGridEl.querySelectorAll('.oe_product_image_link')]
                 .map(el => el.getAttribute('href').match(regex)[1]);
 
-            const $shownProductLinks = this.anchor.querySelectorAll(".o_carousel_product_img_link");
+            const $shownProductLinks = this.anchor.querySelectorAll(".s_dynamic_snippet_products .oe_product_image_link");
             const regex2 = new RegExp(`^/shop/[\\w-/]+-(\\d+)(?:#attribute_values=\\d*)?$`);
             for (const shownProductLinkEl of $shownProductLinks) {
                 const productID = shownProductLinkEl.getAttribute('href').match(regex2)[1];

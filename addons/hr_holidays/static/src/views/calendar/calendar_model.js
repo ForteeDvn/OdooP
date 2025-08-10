@@ -40,7 +40,10 @@ export class TimeOffCalendarModel extends CalendarModel {
 
     makeContextDefaults(record) {
         const context = super.makeContextDefaults(record);
-        const default_employee_id = context.active_id || this.employeeId
+        let default_employee_id = this.employeeId;
+        if(context['active_model'] === 'hr.employee') {
+            default_employee_id = context.active_id
+        }
         if (default_employee_id) {
             context["default_employee_id"] = default_employee_id
         }
@@ -113,7 +116,7 @@ export class TimeOffCalendarModel extends CalendarModel {
         if (!this.employeeId) {
             context["short_name"] = 1;
         }
-        const fieldNamesToAdd = resModel === "hr.leave" ? ["request_unit_half", "request_date_from_period"] : [];
+        const fieldNamesToAdd = resModel === "hr.leave" ? ["request_unit_half", "request_date_from_period", "request_unit_hours"] : [];
         return this.orm.searchRead(resModel, this.computeDomain(data), [...fieldNames, ...fieldNamesToAdd], { context });
     }
 

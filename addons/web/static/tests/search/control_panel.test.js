@@ -1,5 +1,5 @@
 import { expect, test, getFixture } from "@odoo/hoot";
-import { click, press, queryAll } from "@odoo/hoot-dom";
+import { click, press, keyDown, keyUp, queryAll, queryFirst } from "@odoo/hoot-dom";
 import { animationFrame } from "@odoo/hoot-mock";
 import { reactive } from "@odoo/owl";
 import {
@@ -206,6 +206,35 @@ test("view switcher hotkey cycles through views", async () => {
 });
 
 test.tags("desktop");
+test("hotkey overlay not overlapped by active view button", async () => {
+    onRpc("has_group", () => true);
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction({
+        res_model: "foo",
+        type: "ir.actions.act_window",
+        views: [
+            [false, "list"],
+            [false, "kanban"],
+        ],
+    });
+
+    await keyDown("alt");
+    expect(`.o_cp_switch_buttons .o_web_hotkey_overlay`).toHaveCount(1);
+    expect(`.o_switch_view.active`).toHaveCount(1);
+
+    const hotkeyZIndex = Number(
+        getComputedStyle(queryFirst(`.o_cp_switch_buttons .o_web_hotkey_overlay`)).zIndex
+    );
+    const buttonZIndex = Number(getComputedStyle(queryFirst(`.o_switch_view.active`)).zIndex);
+
+    expect(hotkeyZIndex).toBeGreaterThan(buttonZIndex);
+
+    await keyUp("alt");
+    expect(`.o_cp_switch_buttons .o_web_hotkey_overlay`).toHaveCount(0);
+});
+
+test.tags("desktop");
 test("control panel layout buttons in dialog", async () => {
     onRpc("has_group", () => true);
     Foo._fields.char = fields.Char();
@@ -228,8 +257,8 @@ test("control panel layout buttons in dialog", async () => {
     });
     expect(`.o_list_view`).toHaveCount(1);
     await contains(".o_data_cell").click();
-    expect(".modal-footer .o_list_buttons button").toHaveCount(2);
-    expect(".o_control_panel .o_list_buttons button").toHaveCount(0, {
+    expect(".modal-footer button:visible").toHaveCount(2);
+    expect(".o_control_panel_main_buttons button").toHaveCount(0, {
         message: "layout buttons are not replicated in the control panel when inside a dialog",
     });
 });

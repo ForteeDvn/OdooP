@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 
@@ -37,6 +36,7 @@ up a management by affair.
         'report/report_timesheet_templates.xml',
         'views/hr_department_views.xml',
         'views/hr_employee_views.xml',
+        'views/hr_employee_public_views.xml',
         'data/hr_timesheet_data.xml',
         'views/project_task_sharing_views.xml',
         'views/project_update_views.xml',
@@ -52,10 +52,14 @@ up a management by affair.
     'assets': {
         'web.assets_backend': [
             'hr_timesheet/static/src/**/*',
-            ('remove', 'hr_timesheet/static/src/views/**'),
+            ('remove', 'hr_timesheet/static/src/views/project_task_analysis_graph/**/*'),
+            ('remove', 'hr_timesheet/static/src/views/project_task_graph/**/*'),
+            ('remove', 'hr_timesheet/static/src/views/timesheet_graph/**/*'),
         ],
         'web.assets_backend_lazy': [
-            'hr_timesheet/static/src/views/**',
+            'hr_timesheet/static/src/views/project_task_analysis_graph/**/*',
+            'hr_timesheet/static/src/views/project_task_graph/**/*',
+            'hr_timesheet/static/src/views/timesheet_graph/**/*',
         ],
         'web.assets_unit_tests': [
             'hr_timesheet/static/tests/hr_timesheet_models.js',

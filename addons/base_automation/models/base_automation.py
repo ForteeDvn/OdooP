@@ -583,7 +583,7 @@ class BaseAutomation(models.Model):
         defaults = {
             'name': _("Webhook Log"),
             'type': 'server',
-            'dbname': self._cr.dbname,
+            'dbname': self.env.cr.dbname,
             'level': 'INFO',
             'path': "base_automation(%s)" % self.id,
             'func': '',
@@ -650,10 +650,11 @@ class BaseAutomation(models.Model):
             except LockError:
                 return
             automations = self.with_context(active_test=True).search([('trigger', 'in', TIME_TRIGGERS)])
+            interval_number, interval_type = self._get_cron_interval(automations)
             cron.write({
                 'active': bool(automations),
-                'interval_type': 'minutes',
-                'interval_number': self._get_cron_interval(automations),
+                'interval_type': interval_type,
+                'interval_number': interval_number,
             })
 
     def _update_registry(self):
@@ -670,7 +671,7 @@ class BaseAutomation(models.Model):
         """
         # Note: we keep the old action naming for the method and context variable
         # to avoid breaking existing code/downstream modules
-        if '__action_done' not in self._context:
+        if '__action_done' not in self.env.context:
             self = self.with_context(__action_done={})
         domain = [('model_name', '=', records._name), ('trigger', 'in', triggers)]
         automations = self.with_context(active_test=True).sudo().search(domain)
@@ -695,7 +696,7 @@ class BaseAutomation(models.Model):
         return eval_context
 
     def _get_cron_interval(self, automations=None):
-        """ Return the expected time interval used by the cron, in minutes. """
+        """Return the expected time interval used by the cron, in minutes or hours."""
         def get_delay(rec):
             return abs(rec.trg_date_range) * DATE_RANGE_FACTOR[rec.trg_date_range_type]
 
@@ -704,7 +705,12 @@ class BaseAutomation(models.Model):
 
         # Minimum 1 minute, maximum 4 hours, 10% tolerance, ignore automations with no delay
         delays = [d for d in automations.mapped(get_delay) if d]
-        return min(max(1, min(delays) // 10), 4 * 60) if delays else 4 * 60
+        interval = min(max(1, min(delays) // 10), 4 * 60) if delays else 4 * 60
+        interval_type = 'minutes'
+        if interval % 60 == 0:
+            interval //= 60
+            interval_type = 'hours'
+        return interval, interval_type
 
     def _filter_pre(self, records, feedback=False):
         """ Filter the records that satisfy the precondition of automation ``self``. """
@@ -748,7 +754,7 @@ class BaseAutomation(models.Model):
     def _process(self, records, domain_post=None):
         """ Process automation ``self`` on the ``records`` that have not been done yet. """
         # filter out the records on which self has already been done
-        automation_done = self._context.get('__action_done', {})
+        automation_done = self.env.context.get('__action_done', {})
         records_done = automation_done.get(self, records.browse())
         records -= records_done
         if not records:
@@ -801,12 +807,12 @@ class BaseAutomation(models.Model):
             # all fields are implicit triggers
             return True
 
-        if self._context.get('old_values') is None:
+        if self.env.context.get('old_values') is None:
             # this is a create: all fields are considered modified
             return True
 
         # note: old_vals are in the record format
-        old_vals = self._context['old_values'].get(record.id, {})
+        old_vals = self.env.context['old_values'].get(record.id, {})
 
         def differ(name):
             return name in old_vals and record[name] != old_vals[name]
@@ -1139,7 +1145,7 @@ class BaseAutomation(models.Model):
     @api.model
     def _cron_process_time_based_actions(self):
         """ Execute the time-based automations. """
-        if '__action_done' not in self._context:
+        if '__action_done' not in self.env.context:
             self = self.with_context(__action_done={})
 
         # retrieve all the automation rules to run based on a timed condition

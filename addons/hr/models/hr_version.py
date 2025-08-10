@@ -3,13 +3,22 @@
 from collections import defaultdict
 from datetime import date
 from dateutil.relativedelta import relativedelta
+from babel.dates import format_date, get_date_format
 
 from odoo import _, api, fields, models
 from odoo.fields import Domain
 from odoo.exceptions import ValidationError
+from odoo.tools import get_lang, babel_locale_parse
 
 import logging
 _logger = logging.getLogger(__name__)
+
+
+def format_date_abbr(env, date):
+    lang = get_lang(env)
+    locale = babel_locale_parse(lang.code)
+    date_format = get_date_format('medium', locale=locale).pattern
+    return format_date(date, date_format, locale=locale)
 
 
 class HrVersion(models.Model):
@@ -58,18 +67,18 @@ class HrVersion(models.Model):
         ('male', 'Male'),
         ('female', 'Female'),
         ('other', 'Other'),
-    ], groups="hr.group_hr_user", tracking=True, help="This is the legal sex recognized by the state.")
+    ], groups="hr.group_hr_user", tracking=True, help="This is the legal sex recognized by the state.", string='Gender')
 
-    private_street = fields.Char(string="Private Street", groups="hr.group_hr_user")
-    private_street2 = fields.Char(string="Private Street2", groups="hr.group_hr_user")
-    private_city = fields.Char(string="Private City", groups="hr.group_hr_user")
+    private_street = fields.Char(string="Private Street", groups="hr.group_hr_user", tracking=True)
+    private_street2 = fields.Char(string="Private Street2", groups="hr.group_hr_user", tracking=True)
+    private_city = fields.Char(string="Private City", groups="hr.group_hr_user", tracking=True)
     private_state_id = fields.Many2one(
         "res.country.state", string="Private State",
         domain="[('country_id', '=?', private_country_id)]",
-        groups="hr.group_hr_user")
-    private_zip = fields.Char(string="Private Zip", groups="hr.group_hr_user")
+        groups="hr.group_hr_user", tracking=True)
+    private_zip = fields.Char(string="Private Zip", groups="hr.group_hr_user", tracking=True)
     private_country_id = fields.Many2one("res.country", string="Private Country",
-                                         groups="hr.group_hr_user")
+                                         groups="hr.group_hr_user", tracking=True)
 
     distance_home_work = fields.Integer(string="Home-Work Distance", groups="hr.group_hr_user", tracking=True)
     km_home_work = fields.Integer(string="Home-Work Distance in Km", groups="hr.group_hr_user",
@@ -98,26 +107,29 @@ class HrVersion(models.Model):
             ('trainee', 'Trainee'),
             ('contractor', 'Contractor'),
             ('freelance', 'Freelancer'),
-        ], string='Employee Type', default='employee', required=True, groups="hr.group_hr_user")
+        ], string='Employee Type', default='employee', required=True, groups="hr.group_hr_user", tracking=True)
     department_id = fields.Many2one('hr.department', check_company=True, tracking=True)
     member_of_department = fields.Boolean("Member of department", compute='_compute_part_of_department', search='_search_part_of_department',
         help="Whether the employee is a member of the active user's department or one of it's child department.")
     job_id = fields.Many2one('hr.job', check_company=True, tracking=True)
-    job_title = fields.Char(related='job_id.name', readonly=False, string="Job Title", groups="hr.group_hr_user")
+    job_title = fields.Char(compute="_compute_job_title", inverse="_inverse_job_title", store=True, readonly=False,
+        string="Job Title", tracking=True)
+    is_custom_job_title = fields.Boolean(compute='_compute_is_custom_job_title', store=True, default=False, groups="hr.group_hr_user")
     address_id = fields.Many2one(
         'res.partner',
         string='Work Address',
         default=_get_default_address_id,
         store=True,
         readonly=False,
-        check_company=True)
+        check_company=True,
+        tracking=True)
     work_location_id = fields.Many2one('hr.work.location', 'Work Location',
-                                       domain="[('address_id', '=', address_id)]")
+                                       domain="[('address_id', '=', address_id)]", tracking=True)
     work_location_name = fields.Char("Work Location Name", compute="_compute_work_location_name_type")
     work_location_type = fields.Selection([
         ("home", "Home"),
         ("office", "Office"),
-        ("other", "Other")], compute="_compute_work_location_name_type", groups="hr.group_hr_user")
+        ("other", "Other")], compute="_compute_work_location_name_type", tracking=True)
 
     departure_reason_id = fields.Many2one("hr.departure.reason", string="Departure Reason",
                                           groups="hr.group_hr_user", copy=False, ondelete='restrict', tracking=True)
@@ -138,14 +150,14 @@ class HrVersion(models.Model):
                                  groups="hr.group_hr_user")
     date_start = fields.Date(compute='_compute_dates', groups="hr.group_hr_user")
     date_end = fields.Date(compute='_compute_dates', groups="hr.group_hr_user")
-    is_current = fields.Boolean(compute='_compute_state', groups="hr.group_hr_user")
-    is_past = fields.Boolean(compute='_compute_state', groups="hr.group_hr_user")
-    is_future = fields.Boolean(compute='_compute_state', groups="hr.group_hr_user")
-    is_in_contract = fields.Boolean(compute='_compute_state', groups="hr.group_hr_user")
+    is_current = fields.Boolean(compute='_compute_is_current', groups="hr.group_hr_user")
+    is_past = fields.Boolean(compute='_compute_is_past', groups="hr.group_hr_user")
+    is_future = fields.Boolean(compute='_compute_is_future', groups="hr.group_hr_user")
+    is_in_contract = fields.Boolean(compute='_compute_is_in_contract', groups="hr.group_hr_user")
 
     contract_template_id = fields.Many2one(
         'hr.version', string="Contract Template", groups="hr.group_hr_user",
-        domain="[('company_id', '=', company_id), ('employee_id', '=', False)]",
+        domain="[('company_id', '=', company_id), ('employee_id', '=', False)]", tracking=True,
         help="Select a contract template to auto-fill the contract form with predefined values. You can still edit the fields as needed after applying the template.")
     structure_type_id = fields.Many2one('hr.payroll.structure.type', string="Salary Structure Type",
                                         compute="_compute_structure_type_id", readonly=False, store=True, tracking=True,
@@ -155,12 +167,12 @@ class HrVersion(models.Model):
     wage = fields.Monetary('Wage', tracking=True, help="Employee's monthly gross wage.", aggregator="avg",
                            groups="hr.group_hr_user")
     contract_wage = fields.Monetary('Contract Wage', compute='_compute_contract_wage', groups="hr.group_hr_user")
-    notes = fields.Html('Notes', groups="hr.group_hr_user")
     company_country_id = fields.Many2one('res.country', string="Company country",
                                          related='company_id.country_id', readonly=True)
     country_code = fields.Char(related='company_country_id.code', depends=['company_country_id'], readonly=True)
     contract_type_id = fields.Many2one('hr.contract.type', "Contract Type", tracking=True,
                                        groups="hr.group_hr_user")
+    additional_note = fields.Text(string='Additional Note', groups="hr.group_hr_user", tracking=True)
 
     def _get_hr_responsible_domain(self):
         return "[('share', '=', False), ('company_ids', 'in', company_id), ('all_group_ids', 'in', %s)]" % self.env.ref('hr.group_hr_user').id
@@ -185,6 +197,22 @@ class HrVersion(models.Model):
         for version in self:
             if version.employee_id:
                 version.company_id = version.employee_id.company_id
+
+    @api.depends('job_id.name')
+    def _compute_job_title(self):
+        for version in self.filtered('job_id'):
+            if version._origin.job_id != version.job_id or not version.is_custom_job_title:
+                version.job_title = version.job_id.name
+
+    def _inverse_job_title(self):
+        for version in self:
+            version.is_custom_job_title = version.job_title != version.job_id.name
+
+    @api.depends('job_id')
+    def _compute_is_custom_job_title(self):
+        for version in self.filtered('job_id'):
+            if version._origin.job_id != version.job_id:
+                version.is_custom_job_title = False
 
     @api.constrains('employee_id', 'contract_date_start', 'contract_date_end')
     def _check_dates(self):
@@ -219,11 +247,13 @@ class HrVersion(models.Model):
                     continue
                 if date_start <= contract_date_end and version.contract_date_start <= date_to:
                     raise ValidationError(_(
-                        'You have some overlapping contracts for %(employee)s:\n%(overlaps)s',
+                        'Overlapping contracts for %(employee)s:\n%(overlaps)s',
                         employee=version.employee_id.display_name,
                         overlaps='\n'.join(
-                            [f'Version ({version.display_name}): {version.contract_date_start} - {version.contract_date_end}'] +
-                            [f'Version ({version.display_name}): {date_start} - {date_end}' for version in versions])))
+                            [self.env._('Version') + f' ({format_date_abbr(v.env, v.date_version)}): '
+                             f'{format_date_abbr(v.env, v.contract_date_start)} '
+                             f'- {format_date_abbr(v.env, v.contract_date_end) if v.contract_date_end else self.env._("Indefinite")}'
+                             for v in (versions | version)])))
             if not contract_period_exists:
                 dates_per_employee[version.employee_id].append((version.contract_date_start, version.contract_date_end, version))
 
@@ -239,10 +269,14 @@ class HrVersion(models.Model):
 
     @api.ondelete(at_uninstall=False)
     def _unlink_except_last_version(self):
-        if self.employee_id.versions_count == len(self):
-            raise ValidationError(_('An employee must always have at least one version.'))
+        for employee_id, versions in self.grouped('employee_id').items():
+            if employee_id.versions_count == len(versions):
+                raise ValidationError(
+                    self.env._('Employee %s must always have at least one active version.') % employee_id.name
+                )
 
-    def write(self, values):
+    def write(self, vals):
+        values = vals
         # Employee Versions Validation
         # ARPI TODO: what if mass edit ?
         if 'employee_id' in values:
@@ -308,26 +342,30 @@ class HrVersion(models.Model):
                     version.with_context(sync_contract_dates=True).write(dates_vals)
         return super().write(new_vals)
 
+    @api.depends_context('lang')
     @api.depends('date_version')
     def _compute_display_name(self):
         for version in self:
-            version.display_name = version.name if not version.employee_id else date.strftime(version.date_version, '%-d %b %Y')
+            version.display_name = version.name if not version.employee_id else format_date_abbr(version.env, version.date_version)
 
-    def _compute_state(self):
+    def _compute_is_current(self):
+        today = fields.Date.today()
         for version in self:
-            version.is_current = version._is_current()
-            version.is_past = version._is_past()
-            version.is_future = version._is_future()
+            version.is_current = version.date_start <= today and (not version.date_end or version.date_end >= today)
+
+    def _compute_is_past(self):
+        today = fields.Date.today()
+        for version in self:
+            version.is_past = version.date_end and version.date_end < today
+
+    def _compute_is_future(self):
+        today = fields.Date.today()
+        for version in self:
+            version.is_future = version.date_start > today
+
+    def _compute_is_in_contract(self):
+        for version in self:
             version.is_in_contract = version._is_in_contract()
-
-    def _is_current(self, date=fields.Date.today()):
-        return self.date_start <= date and (not self.date_end or self.date_end >= date)
-
-    def _is_past(self, date=fields.Date.today()):
-        return self.date_end and self.date_end < date
-
-    def _is_future(self, date=fields.Date.today()):
-        return self.date_start > date
 
     def _is_in_contract(self, date=fields.Date.today()):
         # Return True if the employee is in contract on a given date
@@ -526,3 +564,17 @@ class HrVersion(models.Model):
         self.ensure_one()
         self_sudo = self.sudo()
         return self_sudo.structure_type_id and self_sudo.structure_type_id.country_id.code == country_code
+
+    def action_open_version(self):
+        self.ensure_one()
+
+        return {
+            'type': "ir.actions.act_window",
+            'res_model': "hr.employee",
+            'res_id': self.employee_id.id,
+            'views': [[False, "form"]],
+            'target': "current",
+            'context': {
+                'version_id': self.id,
+            },
+        }

@@ -18,17 +18,17 @@ class MailActivitySchedule(models.TransientModel):
     _batch_size = 500
 
     @api.model
-    def default_get(self, fields_list):
-        res = super().default_get(fields_list)
+    def default_get(self, fields):
+        res = super().default_get(fields)
         context = self.env.context
         active_res_ids = parse_res_ids(context.get('active_ids'), self.env)
-        if 'res_ids' in fields_list:
+        if 'res_ids' in fields:
             if active_res_ids and len(active_res_ids) <= self._batch_size:
                 res['res_ids'] = f"{context['active_ids']}"
             elif not active_res_ids and context.get('active_id'):
                 res['res_ids'] = f"{[context['active_id']]}"
         res_model = context.get('active_model') or context.get('params', {}).get('active_model', False)
-        if 'res_model' in fields_list:
+        if 'res_model' in fields:
             res['res_model'] = res_model
         return res
 
@@ -176,6 +176,12 @@ class MailActivitySchedule(models.TransientModel):
             else:
                 scheduler.plan_id = False
 
+    @api.onchange('plan_id')
+    def _onchange_plan_id(self):
+        """ Reset UX """
+        if self.plan_id:
+            self.activity_type_id = False
+
     @api.depends('res_model', 'res_ids')
     def _compute_plan_date(self):
         self.plan_date = fields.Date.context_today(self)
@@ -252,6 +258,12 @@ class MailActivitySchedule(models.TransientModel):
                 scheduler.activity_type_id.res_model and scheduler.res_model and scheduler.activity_type_id.res_model != scheduler.res_model
             ):
                 scheduler.activity_type_id = scheduler.env['mail.activity']._default_activity_type_for_model(scheduler.res_model)
+
+    @api.onchange('activity_type_id')
+    def _onchange_activity_type_id(self):
+        """ Reset UX """
+        if self.activity_type_id:
+            self.plan_id = False
 
     @api.depends('activity_type_id')
     def _compute_date_deadline(self):

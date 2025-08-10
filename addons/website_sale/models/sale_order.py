@@ -1,22 +1,20 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 import random
-
 from datetime import datetime
 
 from dateutil.relativedelta import relativedelta
 
 from odoo import SUPERUSER_ID, _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
-from odoo.fields import Command
+from odoo.fields import Command, Domain
 from odoo.http import request
-from odoo.osv import expression
 from odoo.tools import float_is_zero
 
 from odoo.addons.website_sale.models.website import (
     FISCAL_POSITION_SESSION_CACHE_KEY,
-    PRICELIST_SESSION_CACHE_KEY,
     PRICELIST_SELECTED_SESSION_CACHE_KEY,
+    PRICELIST_SESSION_CACHE_KEY,
 )
 
 
@@ -117,17 +115,18 @@ class SaleOrder(models.Model):
         if operator != 'in':
             return NotImplemented
         website_ids = self.env['website'].search_read(fields=['id', 'cart_abandoned_delay', 'partner_id'])
-        deadlines = [[
-            '&', '&',
-            ('website_id', '=', website_id['id']),
-            ('date_order', '<=', fields.Datetime.to_string(fields.Datetime.now() - relativedelta(hours=website_id['cart_abandoned_delay'] or 1.0))),
-            ('partner_id', '!=', website_id['partner_id'][0])
-        ] for website_id in website_ids]
-        return [
-            ('state', '=', 'draft'),
-            ('order_line', '!=', False),
-            *expression.OR(deadlines),
-        ]
+        return Domain.AND((
+            Domain('state', '=', 'draft'),
+            Domain('order_line', '!=', False),
+            Domain.OR(
+                [
+                    ('website_id', '=', website_id['id']),
+                    ('date_order', '<=', fields.Datetime.to_string(fields.Datetime.now() - relativedelta(hours=website_id['cart_abandoned_delay'] or 1.0))),
+                    ('partner_id', '!=', website_id['partner_id'][0]),
+                ]
+                for website_id in website_ids
+            ),
+        ))
 
     def _compute_user_id(self):
         """Do not assign self.env.user as salesman for e-commerce orders.
@@ -241,7 +240,7 @@ class SaleOrder(models.Model):
 
     @api.model
     def _get_note_url(self):
-        website_id = self._context.get('website_id')
+        website_id = self.env.context.get('website_id')
         if website_id:
             return self.env['website'].browse(website_id).get_base_url()
         return super()._get_note_url()
@@ -303,7 +302,7 @@ class SaleOrder(models.Model):
             delivery_method = self._get_preferred_delivery_method(delivery_methods)
             self._set_delivery_method(delivery_method)
 
-    def _cart_add(self, product_id: int, quantity: float = 1.0, **kwargs) -> dict:
+    def _cart_add(self, product_id: int, quantity: float = 1.0, *, uom_id: int | None = None, **kwargs) -> dict:
         """Add quantity of the given product to the current sales order.
 
         :param product_id: product id, as a `product.product` id.
@@ -314,10 +313,12 @@ class SaleOrder(models.Model):
         self.ensure_one()
         self = self.with_company(self.company_id)
 
-        if existing_sol := self._cart_find_product_line(product_id, **kwargs)[:1]:
+        if not uom_id:
+            uom_id = self.env['product.product'].browse(product_id).uom_id.id  # type: ignore
+        if existing_sol := self._cart_find_product_line(product_id, uom_id=uom_id, **kwargs)[:1]:
             # If a matching line is found, update the existing line instead.
             return self._cart_update_line_quantity(
-                line_id=existing_sol.id,
+                line_id=existing_sol.id,  # type: ignore
                 quantity=existing_sol.product_uom_qty + quantity,
                 **kwargs,
             )
@@ -326,10 +327,11 @@ class SaleOrder(models.Model):
             self.env['sale.order.line'],
             product_id,
             quantity,
+            uom_id=uom_id,
             **kwargs,
         )
 
-        order_line = self._create_new_cart_line(product_id, quantity, **kwargs)
+        order_line = self._create_new_cart_line(product_id, quantity, uom_id, **kwargs)
 
         # NOTE: the provided product_id should not be given after `_create_new_cart_line` call as it
         # could be different from the line's product_id (see variant generation logic in
@@ -337,13 +339,14 @@ class SaleOrder(models.Model):
         self._verify_cart_after_update()
 
         return {
+            'added_qty': quantity,
             'line_id': order_line.id,
             'quantity': quantity,
             'warning': warning,
         }
 
     def _cart_find_product_line(
-        self, product_id, *, linked_line_id=False, no_variant_attribute_value_ids=None, **kwargs
+        self, product_id, uom_id, linked_line_id=False, no_variant_attribute_value_ids=None, **kwargs
     ):
         """Find the cart line matching the given parameters.
 
@@ -371,6 +374,7 @@ class SaleOrder(models.Model):
 
         domain = [
             ('product_id', '=', product_id),
+            ('product_uom_id', '=', uom_id),
             ('product_custom_attribute_value_ids', '=', False),
             ('linked_line_id', '=', linked_line_id),
             ('combo_item_id', '=', False),
@@ -396,17 +400,29 @@ class SaleOrder(models.Model):
         :param kwargs: Additional parameters given to deeper method calls.
         :return: values used by the cart service to give feedback to the customer.
         """
-        self.ensure_one()
-        self = self.with_company(self.company_id)
+        if self:
+            self.ensure_one()
+
+        self = self.with_company(self.company_id)  # noqa: PLW0642
 
         if not (order_line := self.order_line.filtered(lambda sol: sol.id == line_id)):
-            raise UserError(_("This line doesn't belong to your order."))
+            # If the line isn't found because of wrong parameters, or because the user updated
+            # the cart in other tabs, a warning will be returned.
+            # Note that if the cart is empty, the zero cart_quantity will trigger a page reload
+            # and this warning won't be shown.
+            return {
+                'warning': _(
+                    "We weren't able to update your cart. Please refresh your page before trying"
+                    " again."
+                )
+            }
 
         if quantity > 0:
             quantity, warning = self._verify_updated_quantity(
                 order_line,
                 order_line.product_id.id,
                 quantity,
+                uom_id=order_line.product_uom_id.id,
                 **kwargs,
             )
         else:
@@ -414,18 +430,20 @@ class SaleOrder(models.Model):
             # the requested quantity update.
             warning = ''
 
+        added_qty = quantity - order_line.product_uom_qty  # new_qty - old_qty
         order_line = self._cart_update_order_line(order_line, quantity, **kwargs)
         if not self.env.context.get('skip_cart_verification'):
             self._verify_cart_after_update()
 
         return {
+            'added_qty': added_qty,
             'line_id': order_line.id,
             'quantity': quantity,
             'warning': warning,
         }
 
     # hook to be overridden
-    def _verify_updated_quantity(self, order_line, product_id, new_qty, **kwargs):
+    def _verify_updated_quantity(self, order_line, product_id, new_qty, uom_id, **kwargs):
         return new_qty, ''
 
     def _cart_update_order_line(self, order_line, quantity, **kwargs):
@@ -454,7 +472,11 @@ class SaleOrder(models.Model):
                 for item_line in combo_item_lines:
                     if quantity != item_line.product_uom_qty:
                         combo_item_quantity, _warning = self._verify_updated_quantity(
-                            item_line, item_line.product_id.id, quantity, **kwargs
+                            item_line,
+                            item_line.product_id.id,
+                            quantity,
+                            uom_id=item_line.product_uom_id.id,
+                            **kwargs
                         )
                         combo_quantity = min(combo_quantity, combo_item_quantity)
                 for item_line in combo_item_lines:
@@ -479,12 +501,12 @@ class SaleOrder(models.Model):
 
         return values
 
-    def _create_new_cart_line(self, product_id, quantity, **kwargs):
+    def _create_new_cart_line(self, product_id, quantity, uom_id, **kwargs):
         if quantity <= 0.0:
             return self.env['sale.order.line']
 
         line = self.env['sale.order.line'].create(
-            self._prepare_order_line_values(product_id, quantity, **kwargs)
+            self._prepare_order_line_values(product_id, quantity, uom_id, **kwargs)
         )
 
         # The validity of a combo product line can only be checked after creating all of its combo
@@ -497,6 +519,7 @@ class SaleOrder(models.Model):
         self,
         product_id,
         quantity,
+        uom_id,
         *,
         linked_line_id=False,
         no_variant_attribute_value_ids=None,
@@ -525,6 +548,7 @@ class SaleOrder(models.Model):
         values = {
             'product_id': product.id,
             'product_uom_qty': quantity,
+            'product_uom_id': uom_id or product.uom_id.id,
             'order_id': self.id,
             'linked_line_id': linked_line_id,
             'combo_item_id': combo_item_id,
@@ -651,7 +675,7 @@ class SaleOrder(models.Model):
         customer_portal_group = next((group for group in groups if group[0] == 'portal_customer'), None)
         if customer_portal_group:
             access_opt = customer_portal_group[2].setdefault('button_access', {})
-            if self._context.get('website_sale_send_recovery_email'):
+            if self.env.context.get('website_sale_send_recovery_email'):
                 access_opt['title'] = _('Resume Order')
                 access_opt['url'] = f'{self.get_base_url()}/shop/cart?id={self.id}&access_token={self.access_token}'
         return groups
@@ -762,6 +786,7 @@ class SaleOrder(models.Model):
         # searching on website_published will also search for available website (_search method on computed field)
         return self.env['delivery.carrier'].sudo().search([
             ('website_published', '=', True),
+            *self.env['delivery.carrier']._check_company_domain(self.company_id),
         ]).filtered(lambda carrier: carrier._is_available_for_order(self))
 
     #=== TOOLING ===#
@@ -798,7 +823,7 @@ class SaleOrder(models.Model):
 
         :rtype: bool
         """
-        return True
+        return bool(self)
 
     def _check_cart_is_ready_to_be_paid(self):
         """ Whether the cart is valid and the user can proceed to the payment
@@ -812,3 +837,8 @@ class SaleOrder(models.Model):
 
         if not self.only_services and not self.carrier_id:
             raise ValidationError(_("No shipping method is selected."))
+
+    def _recompute_cart(self):
+        """Recompute taxes and prices for the current cart."""
+        self._recompute_taxes()
+        self._recompute_prices()

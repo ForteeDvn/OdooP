@@ -13,14 +13,22 @@ export class ChannelMember extends Record {
 
     /** @type {string} */
     create_date;
+    /** @type {string} */
+    custom_channel_name;
+    /**
+     * false means using the custom_notifications from user settings.
+     *
+     * @type {false|"all"|"mentions"|"no_notif"}
+     */
+    custom_notifications;
     /** @type {number} */
     id;
     last_interest_dt = fields.Datetime();
     last_seen_dt = fields.Datetime();
-    guest_id = fields.One("Persona");
-    partner_id = fields.One("Persona");
+    guest_id = fields.One("mail.guest");
+    partner_id = fields.One("res.partner");
     get persona() {
-        return this.guest_id || this.partner_id;
+        return this.partner_id || this.guest_id;
     }
     channel_id = fields.One("Thread", { inverse: "channel_member_ids" });
     threadAsSelf = fields.One("Thread", {
@@ -49,6 +57,7 @@ export class ChannelMember extends Record {
     });
     message_unread_counter_ui = 0;
     message_unread_counter_bus_id = 0;
+    mute_until_dt = fields.Datetime();
     new_message_separator = fields.Attr(null, {
         /** @this {import("models").ChannelMember} */
         onUpdate() {
@@ -90,6 +99,14 @@ export class ChannelMember extends Record {
 
     get name() {
         return this.channel_id.getPersonaName(this.persona);
+    }
+
+    get avatarUrl() {
+        return this.partner_id?.avatarUrl || this.guest_id?.avatarUrl;
+    }
+
+    get im_status() {
+        return this.partner_id?.im_status || this.guest_id?.im_status;
     }
 
     /**

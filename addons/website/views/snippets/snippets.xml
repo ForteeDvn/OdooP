@@ -30,8 +30,8 @@
                     t-thumbnail="/website/static/src/img/snippets_thumbs/s_instagram_page.svg"/>
                 <t t-if="debug" snippet-group="debug" t-snippet="website.s_snippet_group" string="Debug"
                     t-thumbnail="/website/static/src/img/snippets_thumbs/s_debug_group.png"/>
-                <t snippet-group="products" t-snippet="website.s_snippet_group" string="Products"
-                    t-thumbnail="/website/static/src/img/snippets_thumbs/s_dynamic_products.svg"/>
+                <t snippet-group="catalog" t-snippet="website.s_snippet_group" string="Catalog"
+                    t-thumbnail="/website/static/src/img/snippets_thumbs/s_catalog.svg"/>
                 <t id="installed_snippets_hook"/>
                 <t snippet-group="blogs" string="Blogs" t-install="website_blog"
                     t-thumbnail="/website/static/src/img/snippets_thumbs/s_blog_posts.svg"/>
@@ -398,12 +398,27 @@
                     <keywords>contact, collect, submission, input, fields, questionnaire, survey, registration, request, image, picture, photo, illustration, media, visual, get-in-touch</keywords>
                 </t>
 
-                <!-- Products group -->
-                <t t-snippet="website.s_floating_blocks" string="Floating Cards" group="products">
+                <!-- Catalog group -->
+                <t t-snippet="website.s_floating_blocks" string="Floating Cards" group="catalog">
                     <keywords>hero, animation, animated, cards, float, stacked, promo, categories, ecommerce, shop</keywords>
                 </t>
-                <t t-snippet="website.s_attributes_horizontal" string="Horizontal Attributes" group="products">
+                <t t-snippet="website.s_attributes_horizontal" string="Horizontal Attributes" group="catalog">
                     <keywords>services, icons, features, characteristic, specs, advantages, functionalities, exhibit, details, capabilities, attributes, promotion, overview, specifications</keywords>
+                </t>
+                <t t-snippet="website.s_bento_grid" string="Bento Grid" group="catalog">
+                    <keywords>cards, shop, grid, column, cart, product, ecommerce, categories, hightlights, pictures, photos, illustration, media, visuals, intro, home, coupon, code, description, rounded, card, call to action, cta, marketing, showcase, mosaic, collage, arrangement, collection, visual-grid</keywords>
+                </t>
+                <t t-snippet="website.s_bento_banner" string="Bento Banner" group="catalog">
+                    <keywords>hero, jumbotron, headline, header, introduction, banner, call to action, cta, button, highlight, showcase, spotlight, sober, trendy, design, picture, photo, illustration, visual, description, containers, layouts, product, buy</keywords>
+                </t>
+                <t t-snippet="website.s_banner_product" string="Collection Banner" group="catalog" label="Parallax">
+                    <keywords>hero, jumbotron, headline, header, shop, cart, product, ecommerce, picture, photo, illustration, media, visual, intro, home, content, description, call to action, cta, minimalist, marketing</keywords>
+                </t>
+                <t t-snippet="website.s_bento_block" string="Bento Block" group="catalog">
+                    <keywords>hero, jumbotron, headline, header, shop, cart, product, ecommerce, picture, photo, illustration, media, visual, intro, home, content, description, rounded, card, call to action, cta, minimalist, marketing</keywords>
+                </t>
+                <t t-snippet="website.s_ecomm_categories_showcase" string="Categories Showcase" group="catalog">
+                    <keywords>shop, cart, product, categories, ecommerce, e-commerce, cards, trendy, column, layouts, picture, photo, illustration, media, visual</keywords>
                 </t>
                 <t id="sale_products_hook"/>
 
@@ -426,7 +441,7 @@
 
                 <!-- Social group -->
                 <t t-snippet="website.s_instagram_page" string="Instagram Page" group="social"
-                    t-image-preview="/website/static/src/img/snippets_previews/s_instagram_preview.jpg">
+                    t-image-preview="/website/static/src/img/snippets_previews/s_instagram_preview.webp">
                     <keywords>social media, ig, feed</keywords>
                 </t>
                 <!-- TODO: remove 'snippet_google_map_hook', it does not seem to be used -->
@@ -486,6 +501,7 @@
                 <t id="snippet_donation_button_hook"/>
                 <t id="snippet_add_to_cart_hook"/>
                 <t id="snippet_rental_search_hook"/>
+                <t id="snippet_supported_payment_methods_hook"/>
             </snippets>
         </t>
     </xpath>
@@ -516,8 +532,8 @@
             t-image-preview="/website/static/src/img/snippets_previews/s_newsletter_sms_notifications_preview.png"/>
         <t t-install="website_payment" string="Donation" group="contact_and_forms"
             t-image-preview="/website/static/src/img/snippets_previews/s_donation_preview.png"/>
-        <t t-install="website_sale" string="Products Carousel" group="products"
-            t-image-preview="/website/static/src/img/snippets_previews/s_dynamic_snippet_products_preview.jpg"/>
+        <t t-install="website_sale" string="Products Carousel" group="catalog"
+            t-image-preview="/website/static/src/img/snippets_previews/s_dynamic_snippet_products_preview.webp"/>
     </xpath>
     <xpath expr="//snippets[@id='snippet_content']" position="inside">
         <t id="newsletter_snippet" t-install="mass_mailing" string="Newsletter" t-thumbnail="/website/static/src/img/snippets_thumbs/s_newsletter_subscribe_form.svg"/>
@@ -1380,7 +1396,7 @@
                        data-select-class="o_header_standard"
                        data-customize-website-views="website.header_visibility_standard"
                        data-img="/website/static/src/img/snippets_options/header_effect_standard.png">
-                <span t-esc='header_effect_standard_label'/>
+                <span t-out='header_effect_standard_label'/>
             </we-button>
             <we-button id="option_header_effect_scroll"
                        t-att-data-select-label="header_effect_scroll_label"
@@ -1390,7 +1406,7 @@
                        data-select-class=""
                        data-customize-website-views=""
                        data-img="/website/static/src/img/snippets_options/header_effect_scroll.png">
-                <span t-esc='header_effect_scroll_label'/>
+                <span t-out='header_effect_scroll_label'/>
             </we-button>
             <we-button id="option_header_effect_fixed"
                        t-att-data-select-label="header_effect_fixed_label"
@@ -1400,7 +1416,7 @@
                        data-select-class="o_header_fixed"
                        data-customize-website-views="website.header_visibility_fixed"
                        data-img="/website/static/src/img/snippets_options/header_effect_fixed.png">
-                <span t-esc='header_effect_fixed_label'/>
+                <span t-out='header_effect_fixed_label'/>
             </we-button>
             <we-button id="option_header_effect_disappears"
                        t-att-data-select-label="header_effect_disappears_label"
@@ -1410,7 +1426,7 @@
                        data-select-class="o_header_disappears"
                        data-customize-website-views="website.header_visibility_disappears"
                        data-img="/website/static/src/img/snippets_options/header_effect_disappears.png">
-                <span t-esc="header_effect_disappears_label" />
+                <span t-out="header_effect_disappears_label" />
             </we-button>
             <we-button id="option_header_effect_fade_out"
                        t-att-data-select-label="header_effect_fadeout_label"
@@ -1420,7 +1436,7 @@
                        data-select-class="o_header_fade_out"
                        data-customize-website-views="website.header_visibility_fade_out"
                        data-img="/website/static/src/img/snippets_options/header_effect_fade_out.png">
-               <span t-esc='header_effect_fadeout_label'/>
+               <span t-out='header_effect_fadeout_label'/>
             </we-button>
         </we-select>
     </div>

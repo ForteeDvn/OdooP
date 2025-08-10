@@ -8,6 +8,7 @@ import {
     defineWebsiteModels,
     setupWebsiteBuilder,
 } from "../../website_helpers";
+import { BuilderAction } from "@html_builder/core/builder_action";
 
 class Test extends models.Model {
     _name = "test";
@@ -25,23 +26,26 @@ defineModels([Test]);
 test("many2one: async load", async () => {
     const defWillLoad = new Deferred();
     const defDidApply = new Deferred();
-    onRpc("/web/dataset/call_kw/test/name_search", async (args) => [
+    onRpc("test", "name_search", () => [
         [1, "First"],
         [2, "Second"],
         [3, "Third"],
     ]);
     addActionOption({
-        testAction: {
-            load: async ({ value }) => {
+        testAction: class extends BuilderAction {
+            static id = "testAction";
+            async load({ value }) {
                 expect.step("load");
                 await defWillLoad;
                 return value;
-            },
-            apply: ({ editingElement, value }) => {
+            }
+            apply({ editingElement, value }) {
                 editingElement.dataset.test = value;
                 defDidApply.resolve();
-            },
-            getValue: ({ editingElement }) => editingElement.dataset.test,
+            }
+            getValue({ editingElement }) {
+                return editingElement.dataset.test;
+            }
         },
     });
     addOption({

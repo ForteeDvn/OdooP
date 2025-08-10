@@ -18,7 +18,7 @@ export class MessageReactionList extends Component {
         this.store = useService("mail.store");
         this.ui = useService("ui");
         this.preview = useDropdownState();
-        this.hover = useHover(["reactionButton", "reactionList*"], {
+        this.hover = useHover(["reactionButton", "reactionList"], {
             onHover: () => (this.preview.isOpen = true),
             onAway: () => (this.preview.isOpen = false),
             stateObserver: () => [this.preview?.isOpen],
@@ -77,7 +77,7 @@ export class MessageReactionList extends Component {
     }
 
     hasSelfReacted(reaction) {
-        return this.store.self.in(reaction.personas);
+        return this.props.message.effectiveSelf.in(reaction.personas);
     }
 
     onClickReaction(reaction) {

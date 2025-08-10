@@ -362,7 +362,7 @@ test("group year/quarter/month filters to a single filter type", () => {
             id: "1",
             type: "relation",
             label: "a relational filter",
-            defaultValue: [2],
+            defaultValue: { operator: "in", ids: [2] },
             defaultValueDisplayNames: ["Mitchell Admin"],
             modelName: "res.users",
         },
@@ -370,29 +370,25 @@ test("group year/quarter/month filters to a single filter type", () => {
             id: "2",
             type: "date",
             label: "a year relational filter",
-            rangeType: "fixedPeriod",
             defaultValue: "this_year",
         },
         {
             id: "3",
             type: "date",
             label: "a quarter relational filter",
-            rangeType: "fixedPeriod",
             defaultValue: "this_quarter",
         },
         {
             id: "4",
             type: "date",
             label: "a month relational filter",
-            rangeType: "fixedPeriod",
             defaultValue: "this_month",
         },
         {
             id: "5",
             type: "date",
             label: "a relative date filter",
-            rangeType: "relative",
-            defaultValue: "last_week",
+            defaultValue: "last_7_days",
         },
     ]);
 });
@@ -617,15 +613,81 @@ test("text global filter default value is now an array of strings", () => {
                 id: "2",
                 type: "text",
             },
+            {
+                id: "3",
+                type: "text",
+                defaultValue: "",
+            },
         ],
     };
     const migratedData = load(data);
-    expect(migratedData.globalFilters[0].defaultValue).toEqual(["foo"]);
+    expect(migratedData.globalFilters[0].defaultValue).toEqual({
+        operator: "ilike",
+        strings: ["foo"],
+    });
     expect(migratedData.globalFilters[0].rangeOfAllowedValues).toBe(undefined);
     expect(migratedData.globalFilters[0].rangesOfAllowedValues).toEqual(["Sheet1!A1:A2"]);
     expect(migratedData.globalFilters[1].defaultValue).toBe(undefined);
     expect(migratedData.globalFilters[1].rangeOfAllowedValues).toBe(undefined);
     expect(migratedData.globalFilters[1].rangesOfAllowedValues).toBe(undefined);
+    expect(migratedData.globalFilters[2].defaultValue).toBe(undefined);
+});
+
+test("global filter default value have operators", () => {
+    const data = {
+        version: "18.4.14",
+        globalFilters: [
+            {
+                id: "1",
+                type: "text",
+                defaultValue: ["foo"],
+            },
+            {
+                id: "2",
+                type: "relation",
+                modelName: "res.partner",
+                defaultValue: [1],
+            },
+            {
+                id: "3",
+                type: "relation",
+                modelName: "res.company",
+                defaultValue: [2],
+                includeChildren: true,
+            },
+            {
+                id: "4",
+                type: "boolean",
+                defaultValue: [true],
+            },
+            {
+                id: "5",
+                type: "boolean",
+                defaultValue: [false],
+            },
+            {
+                id: "6",
+                type: "boolean",
+                defaultValue: [true, false],
+            },
+        ],
+    };
+    const migratedData = load(data);
+    expect(migratedData.globalFilters[0].defaultValue).toEqual({
+        operator: "ilike",
+        strings: ["foo"],
+    });
+    expect(migratedData.globalFilters[1].defaultValue).toEqual({
+        operator: "in",
+        ids: [1],
+    });
+    expect(migratedData.globalFilters[2].defaultValue).toEqual({
+        operator: "child_of",
+        ids: [2],
+    });
+    expect(migratedData.globalFilters[3].defaultValue).toEqual({ operator: "set" });
+    expect(migratedData.globalFilters[4].defaultValue).toEqual({ operator: "not set" });
+    expect(migratedData.globalFilters[5].defaultValue).toBe(undefined);
 });
 
 test("Date with antepenultimate_year is not supported anymore", () => {
@@ -658,4 +720,98 @@ test("Default value is now undefined", () => {
     };
     const migratedData = load(data);
     expect(migratedData.globalFilters[0].defaultValue).toBe(undefined);
+});
+
+test("period values are correctly renamed/removed", () => {
+    const data = {
+        version: 14,
+        odooVersion: 5,
+        globalFilters: [
+            {
+                id: "1",
+                type: "date",
+                label: "My label",
+                rangeType: "relative",
+                defaultValue: "last_six_month",
+            },
+            {
+                id: "2",
+                type: "date",
+                label: "My label",
+                rangeType: "relative",
+                defaultValue: "last_three_years",
+            },
+            {
+                id: "3",
+                type: "date",
+                label: "My label",
+                rangeType: "relative",
+                defaultValue: "last_month",
+            },
+            {
+                id: "4",
+                type: "date",
+                label: "My label",
+                rangeType: "relative",
+                defaultValue: "last_week",
+            },
+            {
+                id: "5",
+                type: "date",
+                label: "My label",
+                rangeType: "relative",
+                defaultValue: "last_three_months",
+            },
+            {
+                id: "6",
+                type: "date",
+                label: "My label",
+                rangeType: "relative",
+                defaultValue: "last_year",
+            },
+        ],
+    };
+    const migratedData = load(data);
+    const filters = migratedData.globalFilters;
+    expect(filters[0].defaultValue).toBe(undefined);
+    expect(filters[1].defaultValue).toBe(undefined);
+    expect(filters[2].defaultValue).toBe("last_30_days");
+    expect(filters[3].defaultValue).toBe("last_7_days");
+    expect(filters[4].defaultValue).toBe("last_90_days");
+    expect(filters[5].defaultValue).toBe("last_12_months");
+});
+
+test("Date filters are migrated", () => {
+    const data = {
+        version: 14,
+        odooVersion: 5,
+        globalFilters: [
+            {
+                id: "1",
+                type: "date",
+                label: "Fixed Period",
+                rangeType: "fixedPeriod",
+                disabledPeriods: ["quarter"],
+            },
+            {
+                id: "2",
+                type: "date",
+                label: "Relative",
+                rangeType: "relative",
+            },
+            {
+                id: "3",
+                type: "date",
+                label: "From/to",
+                rangeType: "fromTo",
+            },
+        ],
+    };
+    const migratedData = load(data);
+    const filters = migratedData.globalFilters;
+    expect(filters[0].rangeType).toBe(undefined);
+    expect(filters[1].rangeType).toBe(undefined);
+    expect(filters[2].rangeType).toBe(undefined);
+
+    expect(filters[0].disabledPeriods).toBe(undefined);
 });

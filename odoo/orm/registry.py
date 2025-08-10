@@ -57,7 +57,7 @@ _REGISTRY_CACHES = {
     'routing': 1024,  # 2 entries per website
     'routing.rewrites': 8192,  # url_rewrite entries
     'templates.cached_values': 2048, # arbitrary
-    'groups': 1,  # contains all res.groups
+    'groups': 8,  # see res.groups
 }
 
 # cache invalidation dependencies, as follows:
@@ -69,6 +69,8 @@ _CACHES_BY_KEY = {
     'routing': ('routing', 'routing.rewrites', 'templates.cached_values'),
     'groups': ('groups', 'templates', 'templates.cached_values'),  # The processing of groups is saved in the view
 }
+
+_REPLICA_RETRY_TIME = 20 * 60  # 20 minutes
 
 
 def _unaccent(x: SQL | str | psycopg2.sql.Composable) -> SQL | str | psycopg2.sql.Composed:
@@ -129,22 +131,30 @@ class Registry(Mapping[str, type["BaseModel"]]):
         update_module: bool = False,
         install_modules: Collection[str] = (),
         upgrade_modules: Collection[str] = (),
+        reinit_modules: Collection[str] = (),
         new_db_demo: bool | None = None,
     ) -> Registry:
         """Create and return a new registry for the given database name.
 
         :param db_name: The name of the database to associate with the Registry instance.
+        :param update_module: If ``True``, update modules while loading the registry. Defaults to ``False``.
+        :param install_modules: Names of modules to install.
 
-        :param update_module: If True, update modules while loading the registry. Defaults to ``False``.
+          * If a specified module is **not installed**, it and all of its direct and indirect
+            dependencies will be installed.
 
-        :param install_modules: Names of modules to install. Their direct or indirect dependency
-                                modules will also be installed. Defaults to an empty tuple.
+          Defaults to an empty tuple.
 
         :param upgrade_modules: Names of modules to upgrade. Their direct or indirect dependent
-                                modules will also be upgraded. Defaults to an empty tuple.
+          modules will also be upgraded. Defaults to an empty tuple.
+        :param reinit_modules: Names of modules to reinitialize.
+
+          * If a specified module is **already installed**, it and all of its installed direct and
+            indirect dependents will be re-initialized. Re-initialization means the module will be
+            upgraded without running upgrade scripts, but with data loaded in ``'init'`` mode.
 
         :param new_db_demo: Whether to install demo data for the new database. If set to ``None``, the value will be
-                            determined by the ``config['with_demo']``. Defaults to ``None``
+          determined by the ``config['with_demo']``. Defaults to ``None``
         """
         t0 = time.time()
         registry: Registry = object.__new__(cls)
@@ -164,7 +174,7 @@ class Registry(Mapping[str, type["BaseModel"]]):
             from odoo.modules.loading import load_modules, reset_modules_state  # noqa: PLC0415
             exit_stack = ExitStack()
             try:
-                if upgrade_modules or install_modules:
+                if upgrade_modules or install_modules or reinit_modules:
                     update_module = True
                 if new_db_demo is None:
                     new_db_demo = config['with_demo']
@@ -175,6 +185,7 @@ class Registry(Mapping[str, type["BaseModel"]]):
                     update_module=update_module,
                     upgrade_modules=upgrade_modules,
                     install_modules=install_modules,
+                    reinit_modules=reinit_modules,
                     new_db_demo=new_db_demo,
                 )
             except Exception:
@@ -186,6 +197,8 @@ class Registry(Mapping[str, type["BaseModel"]]):
             _logger.error('Failed to load registry')
             del cls.registries[db_name]     # pylint: disable=unsupported-delete-operation
             raise
+
+        del registry._reinit_modules
 
         # load_modules() above can replace the registry by calling
         # indirectly new() again (when modules have to be uninstalled).
@@ -218,23 +231,32 @@ class Registry(Mapping[str, type["BaseModel"]]):
         self.__caches: dict[str, LRU] = {cache_name: LRU(cache_size) for cache_name, cache_size in _REGISTRY_CACHES.items()}
 
         # update context during loading modules
-        self._force_upgrade_scripts = set()  # force the execution of the upgrade script for these modules
+        self._force_upgrade_scripts: set[str] = set()  # force the execution of the upgrade script for these modules
+        self._reinit_modules: set[str] = set()  # modules to reinitialize
 
         # modules fully loaded (maintained during init phase by `loading` module)
-        self._init_modules: set[str] = set()
+        self._init_modules: set[str] = set()       # modules have been initialized
         self.updated_modules: list[str] = []       # installed/updated modules
         self.loaded_xmlids: set[str] = set()
 
         self.db_name = db_name
         self._db: Connection = sql_db.db_connect(db_name, readonly=False)
         self._db_readonly: Connection | None = None
+        self._db_readonly_failed_time: float | None = None
         if config['db_replica_host'] or config['test_enable'] or 'replica' in config['dev_mode']:  # by default, only use readonly pool if we have a db_replica_host defined.
             self._db_readonly = sql_db.db_connect(db_name, readonly=True)
 
         # field dependencies
         self.field_depends: Collector[Field, Field] = Collector()
         self.field_depends_context: Collector[Field, str] = Collector()
-        self.field_inverses: Collector[Field, Field] = Collector()
+
+        # field inverses
+        self.many2many_relations: defaultdict[tuple[str, str, str], OrderedSet[tuple[str, str]]] = defaultdict(OrderedSet)
+
+        # field setup dependents: this enables to invalidate the setup of
+        # related fields when some of their dependencies are invalidated
+        # (for incremental model setup)
+        self.field_setup_dependents: Collector[Field, Field] = Collector()
 
         # company dependent
         self.many2one_company_dependents: Collector[str, Field] = Collector()  # {model_name: (field1, field2, ...)}
@@ -319,7 +341,9 @@ class Registry(Mapping[str, type["BaseModel"]]):
         models: OrderedSet[str] = OrderedSet()
         queue = deque(model_names)
         while queue:
-            model = self[queue.popleft()]
+            model = self.get(queue.popleft())
+            if model is None or model._name in models:
+                continue
             models.add(model._name)
             for func in funcs:
                 queue.extend(func(model))
@@ -350,7 +374,7 @@ class Registry(Mapping[str, type["BaseModel"]]):
         # Instantiate registered classes (via the MetaModel automatic discovery
         # or via explicit constructor call), and add them to the pool.
         model_names = []
-        for model_def in models.MetaModel.module_to_models.get(module.name, []):
+        for model_def in models.MetaModel._module_to_models__.get(module.name, []):
             # models register themselves in self.models
             model_cls = model_classes.add_to_registry(self, model_def)
             model_names.append(model_cls._name)
@@ -358,9 +382,13 @@ class Registry(Mapping[str, type["BaseModel"]]):
         return model_names
 
     @locked
-    def _setup_models__(self, cr: BaseCursor) -> None:
-        """ Complete the setup of models.
-            This must be called after loading modules and before using the ORM.
+    def _setup_models__(self, cr: BaseCursor, model_names: Iterable[str] | None = None) -> None:  # noqa: PLW3201
+        """ Perform the setup of models.
+        This must be called after loading modules and before using the ORM.
+
+        When given ``model_names``, it performs an incremental setup: only the
+        models impacted by the given ``model_names`` and all the already-marked
+        models will be set up. Otherwise, all models are set up.
         """
         from .environments import Environment  # noqa: PLC0415
         env = Environment(cr, SUPERUSER_ID, {})
@@ -381,15 +409,69 @@ class Registry(Mapping[str, type["BaseModel"]]):
         self._is_modifying_relations.clear()
         self.registry_invalidated = True
 
-        self.field_depends.clear()
-        self.field_depends_context.clear()
-        self.field_inverses.clear()
+        # model classes on which to *not* recompute field_depends[_context]
+        models_field_depends_done = set()
+
+        if model_names is None:
+            self.many2many_relations.clear()
+            self.field_setup_dependents.clear()
+
+            # mark all models for setup
+            for model_cls in self.models.values():
+                model_cls._setup_done__ = False
+
+            self.field_depends.clear()
+            self.field_depends_context.clear()
+
+        else:
+            # only mark impacted models for setup
+            for model_name in self.descendants(model_names, '_inherit', '_inherits'):
+                self[model_name]._setup_done__ = False
+
+            # recursively mark fields to re-setup
+            todo = []
+            for model_cls in self.models.values():
+                if model_cls._setup_done__:
+                    models_field_depends_done.add(model_cls)
+                else:
+                    todo.extend(model_cls._fields.values())
+
+            done = set()
+            for field in todo:
+                if field in done:
+                    continue
+
+                model_cls = self[field.model_name]
+                if model_cls._setup_done__ and field._base_fields__:
+                    # the field has been created by model_classes._setup() as
+                    # Field(_base_fields__=...); restore it to force its setup
+                    name = field.name
+                    base_fields = field._base_fields__
+
+                    field.__dict__.clear()
+                    field.__init__(_base_fields__=base_fields)
+                    field._toplevel = True
+                    field.__set_name__(model_cls, name)
+                    field._setup_done = False
+
+                    models_field_depends_done.discard(model_cls)
+
+                # partial invalidation of field_depends[_context]
+                self.field_depends.pop(field, None)
+                self.field_depends_context.pop(field, None)
+
+                done.add(field)
+                todo.extend(self.field_setup_dependents.pop(field, ()))
+
         self.many2one_company_dependents.clear()
 
         model_classes.setup_model_classes(env)
 
         # determine field_depends and field_depends_context
-        for model in env.values():
+        for model_cls in self.models.values():
+            if model_cls in models_field_depends_done:
+                continue
+            model = model_cls(env, (), ())
             for field in model._fields.values():
                 depends, depends_context = field.get_depends(model)
                 self.field_depends[field] = tuple(depends)
@@ -404,6 +486,15 @@ class Registry(Mapping[str, type["BaseModel"]]):
             for model in env.values():
                 model._register_hook()
             env.flush_all()
+
+    @functools.cached_property
+    def field_inverses(self) -> Collector[Field, Field]:
+        result = Collector()
+        for model_cls in self.models.values():
+            for field in model_cls._fields.values():
+                if field.relational:
+                    field.setup_inverses(self, result)
+        return result
 
     @functools.cached_property
     def field_computed(self) -> dict[Field, list[Field]]:
@@ -674,16 +765,20 @@ class Registry(Mapping[str, type["BaseModel"]]):
             JOIN pg_namespace n ON c.relnamespace = n.oid
             WHERE n.nspname = 'public'
             AND a.attnotnull = true
-            AND a.attnum > 0;
+            AND a.attnum > 0
+            AND a.attname != 'id';
         ''')
         not_null_columns = set(cr.fetchall())
 
         self.not_null_fields.clear()
         for Model in self.models.values():
             if Model._auto and not Model._abstract:
-                for field in Model._fields.values():
+                for field_name, field in Model._fields.items():
+                    if field_name == 'id':
+                        self.not_null_fields.add(field)
+                        continue
                     if field.column_type and field.store and field.required:
-                        if (Model._table, field.name) in not_null_columns:
+                        if (Model._table, field_name) in not_null_columns:
                             self.not_null_fields.add(field)
                         else:
                             _schema.warning("Missing not-null constraint on %s", field)
@@ -710,8 +805,14 @@ class Registry(Mapping[str, type["BaseModel"]]):
         for indexname, tablename, field in expected:
             index = field.index
             assert index in ('btree', 'btree_not_null', 'trigram', True, False, None)
-            if index and indexname not in existing and \
-                    ((not field.translate and index != 'trigram') or (index == 'trigram' and self.has_trigram)):
+            if index and indexname not in existing:
+                if index == 'trigram' and not self.has_trigram:
+                    # Ignore if trigram index is not supported
+                    continue
+                if field.translate and index != 'trigram':
+                    _schema.warning(f"Index attribute on {field!r} ignored, only trigram index is supported for translated fields")
+                    continue
+
                 column_expression = f'"{field.name}"'
                 if index == 'trigram':
                     if field.translate:
@@ -1029,13 +1130,18 @@ class Registry(Mapping[str, type["BaseModel"]]):
                 replica exists or that no readonly cursor could be acquired.
         """
         if readonly and self._db_readonly is not None:
-            try:
-                return self._db_readonly.cursor()
-            except psycopg2.OperationalError:
-                # Setting _db_readonly to None will deactivate the readonly mode until
-                # worker restart / recycling.
-                self._db_readonly = None
-                _logger.warning('Failed to open a readonly cursor, falling back to read-write cursor')
+            if (
+                self._db_readonly_failed_time is None
+                or time.monotonic() > self._db_readonly_failed_time + _REPLICA_RETRY_TIME
+            ):
+                try:
+                    cr = self._db_readonly.cursor()
+                    self._db_readonly_failed_time = None
+                    return cr
+                except psycopg2.OperationalError:
+                    self._db_readonly_failed_time = time.monotonic()
+                    _logger.warning("Failed to open a readonly cursor, falling back to read-write cursor for %dmin %dsec", *divmod(_REPLICA_RETRY_TIME, 60))
+            threading.current_thread().cursor_mode = 'ro->rw'
         return self._db.cursor()
 
 

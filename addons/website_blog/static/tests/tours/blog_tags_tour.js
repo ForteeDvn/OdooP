@@ -4,7 +4,7 @@ import {
     clickOnSnippet,
     registerWebsitePreviewTour,
 } from '@website/js/tours/tour_utils';
-import { stepUtils } from "@web_tour/tour_service/tour_utils";
+import { stepUtils } from "@web_tour/tour_utils";
 
 
 /**
@@ -21,7 +21,7 @@ registerWebsitePreviewTour('blog_tags', {
     },
     {
         content: "Ensure that the blog is opened",
-        trigger: ":iframe h1#o_wblog_post_name",
+        trigger: ":iframe h1.o_wblog_post_name",
     },
     ...clickOnEditAndWaitEditMode(),
     ...clickOnSnippet('#o_wblog_post_top .o_wblog_post_page_cover'),
@@ -29,15 +29,13 @@ registerWebsitePreviewTour('blog_tags', {
         content: "Open tag dropdown",
         trigger: "[data-label='Tags'] button.o_select_menu_toggler",
         run: "click",
-    }, {
-        content: "Enter tag name",
-        trigger: ".dropdown-menu input",
-        run: "edit testtag",
-    }, {
+    },
+    ...stepUtils.editSelectMenuInput(".o_select_menu_input", "testtag"),
+    {
         content: "Save tag",
         trigger: ".dropdown-menu a.o_we_m2o_create",
         run: "click",
-    }, 
+    },
     {
         content: "Verify tag appears in options",
         trigger: "[data-label='Tags'] table input[data-name='testtag']",

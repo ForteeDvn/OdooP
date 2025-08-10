@@ -356,7 +356,7 @@ test("clickbot show rpc error when an error dialog is detected", async () => {
             },
         },
     });
-    onRpc("web_search_read", async () => {
+    onRpc("web_search_read", () => {
         if (clickBotStarted) {
             if (id === 3) {
                 // click on the Second Filter
@@ -428,7 +428,7 @@ test("clickbot show rpc error when an error dialog is detected", async () => {
                 },
             },
         },
-        settings: { silent: false, cached: false },
+        settings: { silent: false, cache: false },
         error: {
             name: "RPC_ERROR",
             type: "server",
@@ -442,7 +442,6 @@ test("clickbot show rpc error when an error dialog is detected", async () => {
             exceptionName: "odoo.exceptions.Programming error",
             subType: "server",
             message: "This is a server Error, it should be displayed in an error dialog",
-            id: null,
             model: "foo",
             errorEvent: { isTrusted: true },
         },

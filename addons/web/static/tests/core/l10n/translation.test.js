@@ -117,13 +117,12 @@ test("[cache] write into the cache", async () => {
             direction: "ltr",
             grouping: "[3,0]",
             time_format: "%H:%M:%S",
-            short_time_format: "%H:%M",
             thousands_sep: ",",
             week_start: 7,
         },
         modules: { web: { messages: [{ id: "Hello", string: "Bonjour" }] } },
         multi_lang: false,
-        hash: "5d62e6f31a2e19f1f128bd7f56d11088a746e001",
+        hash: "ab5379cf",
     };
     expect.verifySteps([
         "hash: ",
@@ -144,13 +143,12 @@ test("[cache] read from cache, and don't wait to render", async () => {
                     direction: "ltr",
                     grouping: "[3,0]",
                     time_format: "%H:%M:%S",
-                    short_time_format: "%H:%M",
                     thousands_sep: ",",
                     week_start: 7,
                 },
                 modules: { web: { messages: [{ id: "Hello", string: "Bonjour" }] } },
                 multi_lang: false,
-                hash: "5d62e6f31a2e19f1f128bd7f56d11088a746e001",
+                hash: "30b70a0e",
             };
         },
     });
@@ -167,7 +165,7 @@ test("[cache] read from cache, and don't wait to render", async () => {
     expect("#main").toHaveText("Bonjour"); //Don't wait the end of the fetch to render
     def.resolve();
     await animationFrame();
-    expect.verifySteps(["hash: 5d62e6f31a2e19f1f128bd7f56d11088a746e001"]); //Fetch with the hash of the translation in cache
+    expect.verifySteps(["hash: 30b70a0e"]); //Fetch with the hash of the translation in cache
 });
 
 test("[cache] update the cache if hash are different - template", async () => {
@@ -181,13 +179,12 @@ test("[cache] update the cache if hash are different - template", async () => {
                     direction: "ltr",
                     grouping: "[3,0]",
                     time_format: "%H:%M:%S",
-                    short_time_format: "%H:%M",
                     thousands_sep: ",",
                     week_start: 7,
                 },
                 modules: { web: { messages: [{ id: "Hello", string: "Different Bonjour" }] } },
                 multi_lang: false,
-                hash: "5d62e6f31a2e",
+                hash: "30b",
             };
         },
         write(table, key, value) {
@@ -217,16 +214,15 @@ test("[cache] update the cache if hash are different - template", async () => {
             direction: "ltr",
             grouping: "[3,0]",
             time_format: "%H:%M:%S",
-            short_time_format: "%H:%M",
             thousands_sep: ",",
             week_start: 7,
         },
         modules: { web: { messages: [{ id: "Hello", string: "Bonjour" }] } }, // value was updated in the cache
         multi_lang: false,
-        hash: "5d62e6f31a2e19f1f128bd7f56d11088a746e001", // hash was updated in the cache
+        hash: "ab5379cf", // hash was updated in the cache
     };
     expect.verifySteps([
-        "hash: 5d62e6f31a2e", //Fetch with the hash of the translation in cache
+        "hash: 30b", //Fetch with the hash of the translation in cache
         "table: /web/webclient/translations",
         'key: {"lang":"en"}',
         `value: ${JSON.stringify(expectedValue)}`,
@@ -250,7 +246,6 @@ test("[cache] update the cache if hash are different - js", async () => {
                     direction: "ltr",
                     grouping: "[3,0]",
                     time_format: "%H:%M:%S",
-                    short_time_format: "%H:%M",
                     thousands_sep: ",",
                     week_start: 7,
                 },
@@ -260,7 +255,7 @@ test("[cache] update the cache if hash are different - js", async () => {
                     },
                 },
                 multi_lang: false,
-                hash: "5d62e6f31a2e",
+                hash: "30b",
             };
         },
         write(table, key, value) {
@@ -300,7 +295,6 @@ test("[cache] update the cache if hash are different - js", async () => {
             direction: "ltr",
             grouping: "[3,0]",
             time_format: "%H:%M:%S",
-            short_time_format: "%H:%M",
             thousands_sep: ",",
             week_start: 7,
         },
@@ -310,10 +304,10 @@ test("[cache] update the cache if hash are different - js", async () => {
             },
         }, // value was updated in the cache
         multi_lang: false,
-        hash: "267b5f5848b78a58ff6f57530b5f6fcdc46ecad0", // hash was updated in the cache
+        hash: "5a528fc2", // hash was updated in the cache
     };
     expect.verifySteps([
-        "hash: 5d62e6f31a2e", //Fetch with the hash of the translation in cache
+        "hash: 30b", //Fetch with the hash of the translation in cache
         "table: /web/webclient/translations",
         'key: {"lang":"en"}',
         `value: ${JSON.stringify(expectedValue)}`,
@@ -428,8 +422,8 @@ describe("_t with markups", () => {
         const translatedStr = _t(
             "FREE %(blink_start)sROBUX%(blink_end)s, please contact %(email)s",
             {
-                blink_start: markup("<blink>"),
-                blink_end: markup("</blink>"),
+                blink_start: markup`<blink>`,
+                blink_end: markup`</blink>`,
                 email: maliciousUserInput,
             }
         );
@@ -442,7 +436,7 @@ describe("_t with markups", () => {
         translatedTerms[translationLoaded] = true;
         const maliciousTranslation = "<script>document.write('pizza hawai')</script> %s";
         patchTranslations({ "I love %s": maliciousTranslation });
-        const translatedStr = _t("I love %s", markup("<blink>Mario Kart</blink>"));
+        const translatedStr = _t("I love %s", markup`<blink>Mario Kart</blink>`);
         expect(translatedStr.valueOf()).toBe(
             "&lt;script&gt;document.write(&#x27;pizza hawai&#x27;)&lt;/script&gt; <blink>Mario Kart</blink>"
         );

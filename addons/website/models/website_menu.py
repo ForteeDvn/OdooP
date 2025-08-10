@@ -7,7 +7,7 @@ from werkzeug.urls import url_parse
 
 from odoo import api, fields, models, _
 from odoo.exceptions import UserError
-from odoo.fields import Command
+from odoo.fields import Domain
 from odoo.http import request
 from odoo.tools.translate import html_translate
 
@@ -58,7 +58,7 @@ class WebsiteMenu(models.Model):
     @api.depends('website_id')
     @api.depends_context('display_website')
     def _compute_display_name(self):
-        if not self._context.get('display_website') and not self.env.user.has_group('website.group_multi_website'):
+        if not self.env.context.get('display_website') and not self.env.user.has_group('website.group_multi_website'):
             return super()._compute_display_name()
 
         for menu in self:
@@ -74,6 +74,37 @@ class WebsiteMenu(models.Model):
                 menu.url = "#"
             else:
                 menu.url = (menu.page_id.url if menu.page_id else menu.url) or "#"
+
+    @api.constrains("parent_id", "child_id", "is_mega_menu", "mega_menu_content")
+    def _validate_parent_menu(self):
+        """
+        Ensure valid menu hierarchy and mega menu constraints.
+
+        Rules enforced:
+        - Menus must not exceed two levels of nesting.
+        - A mega menu must not have a parent or child.
+        - Menus with children cannot be added as a submenu under another menu.
+        """
+        for record in self:
+            parent_menu = record.parent_id.sudo() if record.parent_id else None
+
+            # Check hierarchy level
+            level = 0
+            current_menu = parent_menu
+            while current_menu:
+                level += 1
+                current_menu = current_menu.parent_id
+                if level > 2:
+                    raise UserError(_("Menus cannot have more than two levels of hierarchy."))
+
+            if parent_menu:
+                # Mega menu constraint
+                if parent_menu.is_mega_menu or (record.is_mega_menu and (parent_menu.parent_id or record.child_id)):
+                    raise UserError(_("A mega menu cannot have a parent or child menu."))
+
+                # Submenu structure constraint
+                if record.child_id and (parent_menu.parent_id or record.child_id.child_id):
+                    raise UserError(_("Menus with child menus cannot be added as a submenu."))
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -94,8 +125,8 @@ class WebsiteMenu(models.Model):
             if 'website_id' in vals:
                 menus |= super().create(vals)
                 continue
-            elif self._context.get('website_id'):
-                vals['website_id'] = self._context.get('website_id')
+            elif self.env.context.get('website_id'):
+                vals['website_id'] = self.env.context.get('website_id')
                 menus |= super().create(vals)
                 continue
             else:
@@ -113,10 +144,10 @@ class WebsiteMenu(models.Model):
         # Only one record per vals is returned but multiple could have been created
         return menus
 
-    def write(self, values):
+    def write(self, vals):
         self.env.registry.clear_cache('templates')
-        res = super().write(values)
-        if 'group_ids' in values and not self.env.context.get("adding_designer_group_to_menu"):
+        res = super().write(vals)
+        if 'group_ids' in vals and not self.env.context.get("adding_designer_group_to_menu"):
             self.filtered("group_ids").with_context(
                 adding_designer_group_to_menu=True
             ).group_ids += self.env.ref("website.group_website_designer")
@@ -278,11 +309,10 @@ class WebsiteMenu(models.Model):
                     referer_url = werkzeug.urls.url_parse(request.httprequest.headers.get('Referer', '')).path
                     menu['url'] = referer_url + menu['url']
             else:
-                domain = self.env["website"].website_domain(website_id) + [
-                    "|",
-                    ("url", "=", menu["url"]),
-                    ("url", "=", "/" + menu["url"]),
-                ]
+                domain = self.env["website"].browse(website_id).website_domain() & (
+                    Domain("url", "=", menu["url"])
+                    | Domain("url", "=", "/" + menu["url"])
+                )
                 page = self.env["website.page"].search(domain, limit=1)
                 if page:
                     menu['page_id'] = page.id

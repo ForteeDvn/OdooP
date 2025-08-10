@@ -78,10 +78,7 @@ class ResConfigSettings(models.TransientModel):
         help="Intermediary account used when moving from a liquidity account to another.")
     module_account_accountant = fields.Boolean(string='Accounting')
     group_cash_rounding = fields.Boolean(string="Cash Rounding", implied_group='account.group_cash_rounding')
-    group_show_sale_receipts = fields.Boolean(string='Sale Receipt',
-        implied_group='account.group_sale_receipts')
-    group_show_purchase_receipts = fields.Boolean(string='Purchase Receipt',
-        implied_group='account.group_purchase_receipts')
+    show_sale_receipts = fields.Boolean(string='Sale Receipt', config_parameter='account.show_sale_receipts')
     module_account_budget = fields.Boolean(string='Budget Management')
     module_account_payment = fields.Boolean(string='Invoice Online Payment')
     module_account_reports = fields.Boolean("Dynamic Reports")
@@ -208,6 +205,8 @@ class ResConfigSettings(models.TransientModel):
 
     # Autopost of bills
     autopost_bills = fields.Boolean(related='company_id.autopost_bills', readonly=False)
+    income_account_id = fields.Many2one(related='company_id.income_account_id', readonly=False)
+    expense_account_id = fields.Many2one(related='company_id.expense_account_id', readonly=False)
 
     @api.depends('country_code')
     def _compute_is_account_peppol_eligible(self):
@@ -222,6 +221,7 @@ class ResConfigSettings(models.TransientModel):
         if self.env.company == self.company_id and self.chart_template \
         and self.chart_template != self.company_id.chart_template:
             self.env['account.chart.template'].try_loading(self.chart_template, company=self.company_id)
+            self.company_id._initiate_account_onboardings()
 
     def reload_template(self):
         self.env['account.chart.template'].try_loading(self.company_id.chart_template, company=self.company_id)

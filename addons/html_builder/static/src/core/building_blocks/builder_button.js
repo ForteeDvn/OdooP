@@ -27,7 +27,7 @@ export class BuilderButton extends Component {
     };
 
     static defaultProps = {
-        type: "primary",
+        type: "secondary",
     };
 
     setup() {
@@ -35,27 +35,35 @@ export class BuilderButton extends Component {
         const { state, operation } = useSelectableItemComponent(this.props.id);
         this.state = state;
         this.onClick = operation.commit;
-        this.onMouseenter = operation.preview;
-        this.onMouseleave = operation.revert;
+        this.onPointerEnter = operation.preview;
+        this.onPointerLeave = operation.revert;
     }
 
     get className() {
         let className = this.props.className || "";
-        className += ` btn-${this.props.type}`;
+        if (this.props.type) {
+            className += ` btn-${this.props.type}`;
+        }
         if (this.state.isActive) {
             className = `active ${className}`;
             if (this.props.classActive) {
                 className += ` ${this.props.classActive}`;
             }
         }
-        if (!this.props.icon) {
-            return className;
+        if (this.props.icon) {
+            className += ` o-hb-btn-has-icon`;
         }
-        if (this.props.icon.startsWith("fa-")) {
-            return className + ` fa fa-fw ${this.props.icon}`;
-        } else if (this.props.icon.startsWith("oi-")) {
-            return className + ` oi oi-fw ${this.props.icon}`;
+        if (this.props.iconImg) {
+            className += ` o-hb-btn-has-img-icon`;
         }
         return className;
+    }
+
+    get iconClassName() {
+        if (this.props.icon.startsWith("fa-")) {
+            return `fa ${this.props.icon}`;
+        } else if (this.props.icon.startsWith("oi-")) {
+            return `oi ${this.props.icon}`;
+        }
     }
 }

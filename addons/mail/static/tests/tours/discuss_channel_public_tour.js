@@ -86,7 +86,7 @@ registry.category("web_tour.tours").add("discuss_channel_public_tour.js", {
             async run() {
                 /** @type {import("models").Store} */
                 const store = odoo.__WOWL_DEBUG__.root.env.services["mail.store"];
-                if (store.self.type === "guest") {
+                if (store.self_guest) {
                     const src = this.anchor.querySelector("img").src;
                     const token = store["ir.attachment"].get(
                         (src.match("/web/image/([0-9]+)") || []).at(-1)
@@ -100,7 +100,7 @@ registry.category("web_tour.tours").add("discuss_channel_public_tour.js", {
         { trigger: ".o-mail-Composer-input", run: "click" }, // focus
         {
             content: "Send message",
-            trigger: ".o-mail-Composer-input",
+            trigger: ".o-mail-Composer:has(button[title='Send']:enabled) .o-mail-Composer-input",
             run: "press Enter",
         },
         {
@@ -112,8 +112,8 @@ registry.category("web_tour.tours").add("discuss_channel_public_tour.js", {
             trigger: '.o-mail-Message .o-mail-AttachmentContainer:contains("text.txt")',
         },
         {
-            trigger: ".o-mail-Message-textContent:contains(cheese)",
-            run: "hover && click .o-mail-Message [title='Add a Reaction']",
+            trigger: ".o-mail-Message[data-persistent]:contains(cheese)",
+            run: "hover && click .o-mail-Message:contains(cheese) [title='Add a Reaction']",
         },
         {
             trigger: ".o-mail-QuickReactionMenu",
@@ -124,31 +124,17 @@ registry.category("web_tour.tours").add("discuss_channel_public_tour.js", {
             run: "click",
         },
         {
-            content: "Reload page (fetch reactions)",
-            trigger: ".o-mail-Message",
-            run() {
-                location.reload();
-            },
-        },
-        {
             content: "Remove reaction",
             trigger: ".o-mail-MessageReaction:contains('🙂')",
             run: "click",
-        },
-        {
-            content: "Reload page (fetch reactions)",
-            trigger: ".o-mail-Message",
-            run() {
-                location.reload();
-            },
         },
         {
             trigger: ".o-mail-Message:not(:has(.o-mail-MessageReaction))",
         },
         {
             content: "Click on more menu",
-            trigger: ".o-mail-Message-textContent:contains(cheese)",
-            run: "hover && click .o-mail-Message [title='Expand']",
+            trigger: ".o-mail-Message[data-persistent]:contains(cheese)",
+            run: "hover && click .o-mail-Message:contains(cheese) [title='Expand']",
         },
         {
             content: "Click on edit",
@@ -174,15 +160,17 @@ registry.category("web_tour.tours").add("discuss_channel_public_tour.js", {
             },
         },
         {
-            trigger: ".o-mail-Message .o-mail-Composer .o-mail-AttachmentContainer:not(.o-isUploading)", // waiting the attachment to be uploaded
+            trigger:
+                ".o-mail-Message .o-mail-Composer .o-mail-AttachmentContainer:not(.o-isUploading)", // waiting the attachment to be uploaded
         },
         {
             content: "Check the earlier provided extra attachment is listed",
-            trigger: '.o-mail-Message .o-mail-Composer .o-mail-AttachmentContainer[title="extra.txt"]',
+            trigger:
+                '.o-mail-Message .o-mail-Composer .o-mail-AttachmentContainer[title="extra.txt"]',
         },
         {
             content: "Save edited message",
-            trigger: ".o-mail-Message a:contains(save)",
+            trigger: ".o-mail-Message button:contains(save)",
             run: "click",
         },
         {

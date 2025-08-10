@@ -12,6 +12,7 @@ class AccountMove(models.Model):
     pos_payment_ids = fields.One2many('pos.payment', 'account_move_id')
     pos_refunded_invoice_ids = fields.Many2many('account.move', 'refunded_invoices', 'refund_account_move', 'original_account_move')
     reversed_pos_order_id = fields.Many2one('pos.order', string="Reversed POS Order",
+        index='btree_not_null',
         help="The pos order that was reverted after closing the session to create an invoice for it.")
     pos_session_ids = fields.One2many("pos.session", "move_id", "POS Sessions")
     pos_order_count = fields.Integer(compute="_compute_origin_pos_count", string='POS Order Count')
@@ -101,18 +102,18 @@ class AccountMove(models.Model):
         return action
 
     @api.model
-    def _load_pos_data_fields(self, config_id):
-        result = super()._load_pos_data_fields(config_id)
-        return result or ['id']
+    def _load_pos_data_fields(self, config):
+        result = super()._load_pos_data_fields(config)
+        return result or ['id', 'name']
 
 class AccountMoveLine(models.Model):
     _inherit = 'account.move.line'
 
-    def _stock_account_get_anglo_saxon_price_unit(self):
+    def _get_cogs_value(self):
         self.ensure_one()
         if not self.product_id:
             return self.price_unit
-        price_unit = super(AccountMoveLine, self)._stock_account_get_anglo_saxon_price_unit()
+        price_unit = super()._get_cogs_value()
         sudo_order = self.move_id.sudo().pos_order_ids
         if sudo_order:
             price_unit = sudo_order._get_pos_anglo_saxon_price_unit(self.product_id, self.move_id.partner_id.id, self.quantity)

@@ -17,6 +17,8 @@ class TestMultistepManufacturingWarehouse(TestMrpCommon):
         cls.env.user.group_ids += cls.env.ref('product.group_product_variant')
         # Required for `manufacture_steps` to be visible in the view
         cls.env.user.group_ids += cls.env.ref('stock.group_adv_location')
+        # Required for `product_id` to be visible in the view
+        cls.env.user.group_ids += cls.env.ref('product.group_product_variant')
         # Create warehouse
         warehouse_form = Form(cls.env['stock.warehouse'])
         warehouse_form.name = 'Test Warehouse'
@@ -190,7 +192,6 @@ class TestMultistepManufacturingWarehouse(TestMrpCommon):
         })
 
         self.env['stock.move'].create({
-            'name': self.finished_product.name,
             'product_id': self.finished_product.id,
             'product_uom_qty': 2,
             'product_uom': self.uom_unit.id,
@@ -269,7 +270,6 @@ class TestMultistepManufacturingWarehouse(TestMrpCommon):
             'state': 'draft',
         })
         self.env['stock.move'].create({
-            'name': self.finished_product.name,
             'product_id': self.finished_product.id,
             'product_uom_qty': 2,
             'picking_id': picking_customer.id,
@@ -499,7 +499,6 @@ class TestMultistepManufacturingWarehouse(TestMrpCommon):
                 'location_dest_id': component_move.location_dest_id.id,
                 'picking_type_id': component_move.picking_type_id.id,
                 'product_id': self.product_2.id,
-                'name': self.product_2.display_name,
                 'product_uom_qty': 1,
                 'product_uom': self.product_2.uom_id.id,
                 'warehouse_id': component_move.warehouse_id.id,
@@ -820,10 +819,10 @@ class TestMultistepManufacturingWarehouse(TestMrpCommon):
         for picking in mo.picking_ids:
             if demo in [m.product_id for m in picking.move_ids_without_package]:
                 self.assertEqual(len(picking.move_ids_without_package), 3, "Should have 3 moves for: Demo, Bprod1 and Bprod2")
-                self.assertEqual([move.product_id for move in picking.move_ids_without_package.sorted('product_id')], [demo, bprod1, bprod2])
+                self.assertEqual([move.product_id for move in picking.move_ids_without_package.sorted(lambda m: bool(m.product_id))], [demo, bprod1, bprod2])
             else:
                 self.assertEqual(len(picking.move_ids_without_package), 2, "Should have 2 moves for: Comp1 and Comp2")
-                self.assertEqual([move.product_id for move in picking.move_ids_without_package.sorted('product_id')], [comp1, comp2])
+                self.assertEqual([move.product_id for move in picking.move_ids_without_package.sorted(lambda m: bool(m.product_id))], [comp1, comp2])
 
     def test_pick_components_uses_shipping_policy_from_picking_type(self):
         self.warehouse.manufacture_steps = "pbm"
@@ -840,3 +839,55 @@ class TestMultistepManufacturingWarehouse(TestMrpCommon):
 
             self.assertEqual(mo.picking_ids[0].picking_type_id, pick_components_type)
             self.assertEqual(mo.picking_ids[0].move_type, move_type)
+
+    def test_update_mo_from_bom_forecast(self):
+        self.warehouse_1.manufacture_steps = 'pbm_sam'
+        self.env['stock.quant']._update_available_quantity(self.product_2, self.warehouse_1.lot_stock_id, 10)
+        self.env['stock.quant']._update_available_quantity(self.product_3, self.warehouse_1.lot_stock_id, 20)
+        mo = self.env['mrp.production'].create({
+            'bom_id': self.bom_1.id,
+            'picking_type_id': self.warehouse_1.manu_type_id.id,
+        })
+        mo.action_confirm()
+        self.assertEqual(self.product_1.virtual_available, -4)
+        self.assertEqual(self.product_2.virtual_available, 8)
+        rr = self.env['stock.warehouse.orderpoint'].create({
+            'name': 'John Cutter RR',
+            'product_id': self.product_1.id,
+            'warehouse_id': mo.warehouse_id.id,
+        })
+        self.assertEqual(rr.qty_forecast, -4)
+        # Update the BoM
+        self.bom_1.bom_line_ids[1].unlink()
+        self.bom_1.bom_line_ids[0].product_qty = 3
+        self.env['mrp.bom.line'].create({
+            'product_id': self.product_3.id,
+            'product_qty': 5,
+            'bom_id': self.bom_1.id,
+        })
+        mo.action_update_bom()
+        self.assertEqual(rr.qty_forecast, 0)
+        self.assertEqual(self.product_1.virtual_available, 0)
+        self.assertEqual(self.product_2.virtual_available, 7)
+        self.assertEqual(self.product_3.virtual_available, 15)
+        pre_prod_pick = mo.picking_ids.filtered(lambda p: p.picking_type_id == mo.warehouse_id.pbm_type_id)
+        self.assertRecordValues(pre_prod_pick.move_ids, [
+            {'product_id': self.product_2.id, 'product_uom_qty': 3, 'product_qty_available': 10},
+            {'product_id': self.product_1.id, 'product_uom_qty': 0, 'product_qty_available': 0},
+            {'product_id': self.product_3.id, 'product_uom_qty': 5, 'product_qty_available': 20},
+        ])
+
+    def test_3_steps_manufacturing_forecast(self):
+        """Check that a confirmed MO influence the forecast of the warehouse stock"""
+        self.warehouse_1.manufacture_steps = 'pbm_sam'
+        lovely_product = self.bom_1.product_id.copy({'uom_id': self.uom_unit.id})
+        self.bom_1.product_id = lovely_product
+        self.assertEqual(lovely_product.with_context(location_id=self.warehouse_1.lot_stock_id.id).virtual_available, 0.0)
+        mo = self.env['mrp.production'].create({
+            'bom_id': self.bom_1.id,
+            'picking_type_id': self.warehouse_1.manu_type_id.id,
+            'product_qty': 3.0,
+        })
+        mo.action_confirm()
+        self.assertEqual(mo.state, 'confirmed')
+        self.assertEqual(lovely_product.with_context(location_id=self.warehouse_1.lot_stock_id.id).virtual_available, 3.0)

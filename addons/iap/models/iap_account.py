@@ -10,6 +10,7 @@ from odoo.addons.iap.tools import iap_tools
 from odoo.exceptions import AccessError, UserError
 from odoo.modules import module
 from odoo.tools import get_lang
+from odoo.tools.urls import urljoin as url_join
 
 _logger = logging.getLogger(__name__)
 
@@ -57,15 +58,15 @@ class IapAccount(models.Model):
     def web_save(self, *args, **kwargs):
         return super(IapAccount, self.with_context(disable_iap_fetch=True)).web_save(*args, **kwargs)
 
-    def write(self, values):
-        res = super().write(values)
+    def write(self, vals):
+        res = super().write(vals)
         if (
             not self.env.context.get('disable_iap_update')
-            and any(warning_attribute in values for warning_attribute in ('warning_threshold', 'warning_user_ids'))
+            and any(warning_attribute in vals for warning_attribute in ('warning_threshold', 'warning_user_ids'))
         ):
             route = '/iap/1/update-warning-email-alerts'
             endpoint = iap_tools.iap_get_endpoint(self.env)
-            url = werkzeug.urls.url_join(endpoint, route)
+            url = url_join(endpoint, route)
             for account in self:
                 data = {
                     'account_token': account.account_token,
@@ -87,7 +88,7 @@ class IapAccount(models.Model):
             return
         route = '/iap/1/get-accounts-information'
         endpoint = iap_tools.iap_get_endpoint(self.env)
-        url = werkzeug.urls.url_join(endpoint, route)
+        url = url_join(endpoint, route)
         params = {
             'iap_accounts': [{
                 'token': account.account_token,
@@ -198,7 +199,7 @@ class IapAccount(models.Model):
         if not base_url:
             endpoint = iap_tools.iap_get_endpoint(self.env)
             route = '/iap/1/credit'
-            base_url = werkzeug.urls.url_join(endpoint, route)
+            base_url = url_join(endpoint, route)
         if not account_token:
             account_token = self.get(service_name).account_token
         d = {
@@ -241,7 +242,7 @@ class IapAccount(models.Model):
         if account:
             route = '/iap/1/balance'
             endpoint = iap_tools.iap_get_endpoint(self.env)
-            url = werkzeug.urls.url_join(endpoint, route)
+            url = url_join(endpoint, route)
             params = {
                 'dbuuid': self.env['ir.config_parameter'].sudo().get_param('database.uuid'),
                 'account_token': account.account_token,

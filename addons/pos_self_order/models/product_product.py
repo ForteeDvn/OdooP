@@ -1,8 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from __future__ import annotations
-from typing import List, Dict
-from odoo import api, models, fields
-from odoo.osv.expression import AND
+
+from odoo import api, fields, models
+from odoo.fields import Domain
 
 
 class ProductTemplate(models.Model):
@@ -14,21 +14,11 @@ class ProductTemplate(models.Model):
         default=True,
     )
 
-    self_order_visible = fields.Boolean(
-        compute='_compute_self_order_visible',
-        store=True
-    )
+    self_order_visible = fields.Boolean(compute='_compute_self_order_visible')
 
-    def _load_pos_self_data(self, data):
-        domain = self._load_pos_self_data_domain(data)
-
-        # Add custom fields for 'formula' taxes.
-        fields = set(self._load_pos_self_data_fields(data['pos.config'][0]['id']))
-        taxes = self.env['account.tax'].search(self.env['account.tax']._load_pos_self_data_domain(data))
-        product_fields = taxes._eval_taxes_computation_prepare_product_fields()
-        fields = list(fields.union(product_fields))
-
-        config = self.env['pos.config'].browse(data['pos.config'][0]['id'])
+    def _load_pos_self_data_read(self, data, config):
+        domain = self._load_pos_self_data_domain(data, config)
+        fields = set(self._load_pos_self_data_fields(config))
         products = self.search_read(
             domain,
             fields,
@@ -46,33 +36,25 @@ class ProductTemplate(models.Model):
             load=False
         )
         products.extend(combo_products_choice)
-
-        data['pos.config'][0]['_product_default_values'] = \
-            self.env['account.tax']._eval_taxes_computation_prepare_product_default_values(product_fields)
+        self._process_pos_self_ui_products(products)
 
         return products
 
-    def _post_read_pos_self_data(self, data):
-        self._process_pos_self_ui_products(data)
-        return super()._post_read_pos_self_data(data)
-
     def _process_pos_self_ui_products(self, products):
+        self._add_archived_combinations(products)
         for product in products:
-            product['_archived_combinations'] = []
-            for product_product in self.env['product.product'].with_context(active_test=False).search([('product_tmpl_id', '=', product['id']), ('active', '=', False)]):
-                product['_archived_combinations'].append(product_product.product_template_attribute_value_ids.ids)
             product['image_128'] = bool(product['image_128'])
 
     @api.model
-    def _load_pos_data_fields(self, config_id):
-        params = super()._load_pos_data_fields(config_id)
+    def _load_pos_data_fields(self, config):
+        params = super()._load_pos_data_fields(config)
         params += ['self_order_available']
         return params
 
     @api.model
-    def _load_pos_self_data_domain(self, data):
-        domain = super()._load_pos_self_data_domain(data)
-        return AND([domain, [('self_order_available', '=', True)]])
+    def _load_pos_self_data_domain(self, data, config):
+        domain = super()._load_pos_self_data_domain(data, config)
+        return Domain.AND([domain, [('self_order_available', '=', True)]])
 
     @api.onchange('available_in_pos')
     def _on_change_available_in_pos(self):
@@ -80,28 +62,26 @@ class ProductTemplate(models.Model):
             if not record.available_in_pos:
                 record.self_order_available = False
 
-    @api.depends('pos_categ_ids', 'pos_categ_ids.pos_config_ids.self_ordering_mode')
     def _compute_self_order_visible(self):
-        config_with_self = self.env['pos.config'].search([('self_ordering_mode', '!=', 'nothing')])
-        categ_ids = config_with_self.iface_available_categ_ids.ids
+        active_self_order_configs = self.env['pos.config'].sudo().search_count([('self_ordering_mode', '!=', 'nothing')])
         for product in self:
-            product.self_order_visible = any(p_cat_id in categ_ids for p_cat_id in product.pos_categ_ids.ids)
+            product.self_order_visible = bool(active_self_order_configs)
 
-    def write(self, vals_list):
-        if 'available_in_pos' in vals_list:
-            if not vals_list['available_in_pos']:
-                vals_list['self_order_available'] = False
+    def write(self, vals):
+        if 'available_in_pos' in vals:
+            if not vals['available_in_pos']:
+                vals['self_order_available'] = False
 
-        res = super().write(vals_list)
+        res = super().write(vals)
 
-        if 'self_order_available' in vals_list:
+        if 'self_order_available' in vals:
             for record in self:
                 for product in record.product_variant_ids:
                     product._send_availability_status()
         return res
 
     def _can_return_content(self, field_name=None, access_token=None):
-        if field_name == "image_512" and self.sudo().self_order_available:
+        if field_name in ["image_512", "image_128"] and self.sudo().self_order_available:
             return True
         return super()._can_return_content(field_name, access_token)
 
@@ -109,7 +89,7 @@ class ProductTemplate(models.Model):
 class ProductProduct(models.Model):
     _inherit = "product.product"
 
-    def _filter_applicable_attributes(self, attributes_by_ptal_id: Dict) -> List[Dict]:
+    def _filter_applicable_attributes(self, attributes_by_ptal_id: dict) -> list[dict]:
         """
         The attributes_by_ptal_id is a dictionary that contains all the attributes that have
         [('create_variant', '=', 'no_variant')]
@@ -122,9 +102,9 @@ class ProductProduct(models.Model):
             if attributes_by_ptal_id.get(id) is not None
         ]
 
-    def write(self, vals_list):
-        res = super().write(vals_list)
-        if 'self_order_available' in vals_list:
+    def write(self, vals):
+        res = super().write(vals)
+        if 'self_order_available' in vals:
             for record in self:
                 record._send_availability_status()
         return res
@@ -133,9 +113,13 @@ class ProductProduct(models.Model):
         config_self = self.env['pos.config'].sudo().search([('self_ordering_mode', '!=', 'nothing')])
         for config in config_self:
             if config.current_session_id and config.access_token:
-                config._notify('PRODUCT_CHANGED', {
-                    'product.product': self.read(self._load_pos_self_data_fields(config.id), load=False)
-                })
+                records = self.env["product.template"].load_product_from_pos(config.id, [('id', '=', self.product_tmpl_id.id)])
+                payload = {}
+                self_models = self.env["pos.config"]._load_self_data_models()
+                for model in records:
+                    if model in self_models:
+                        payload[model] = records[model]
+                config._notify('PRODUCT_CHANGED', payload)
 
     def _can_return_content(self, field_name=None, access_token=None):
         if field_name == "image_512" and self.sudo().self_order_available:

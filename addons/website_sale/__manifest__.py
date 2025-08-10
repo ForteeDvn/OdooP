@@ -20,6 +20,7 @@
         'data/data.xml',
         'data/mail_template_data.xml',
         'data/product_snippet_template_data.xml',
+        'data/snippet_category_template_data.xml',
         'data/digest_data.xml',
         'data/ir_cron_data.xml',
         'data/tour.xml',
@@ -28,6 +29,7 @@
         'report/sale_report_views.xml',
 
         # QWeb templates
+        'views/product_tile_templates.xml',
         'views/delivery_form_templates.xml',
         'views/gmc_templates.xml',
         'views/templates.xml',
@@ -59,7 +61,9 @@
         'views/snippets/snippets.xml',
         'views/snippets/s_add_to_cart.xml',
         'views/snippets/s_dynamic_snippet_products.xml',
+        'views/snippets/s_dynamic_snippet_categories.xml',
         'views/snippets/s_dynamic_snippet_products_preview_data.xml',
+        'views/snippets/s_dynamic_snippet_category_preview_data.xml',
         'views/snippets/s_mega_menu/big_icons_subtitles.xml',
         'views/snippets/s_mega_menu/cards.xml',
         'views/snippets/s_mega_menu/image_menu.xml',
@@ -81,32 +85,27 @@
         'web.assets_frontend': [
             'website_sale/static/src/interactions/**/*',
             'website_sale/static/src/snippets/**/*.js',
-            ('remove', 'website_sale/static/src/snippets/**/000.js'),
             ('remove', 'website_sale/static/src/snippets/**/options.js'),
             'website_sale/static/src/js/tours/tour_utils.js',
+            'website_sale/static/src/scss/product_tile.scss',
             'website_sale/static/src/scss/website_sale.scss',
             'website_sale/static/src/scss/website_sale_frontend.scss',
             'website_sale/static/src/scss/website_sale_delivery.scss',
+            'website_sale/static/src/snippets/s_dynamic_snippet_categories/000.scss',
+            'website_sale/static/src/snippets/s_dynamic_snippet_categories/000.xml',
             'website/static/lib/multirange/multirange_custom.scss',
             'sale/static/src/scss/sale_portal.scss',
 
             'website_sale/static/src/scss/product_configurator.scss',
 
-            'website_sale/static/src/js/cart.js',
             'website_sale/static/src/js/cart_service.js',
-            'website_sale/static/src/js/checkout.js',
             'website_sale/static/src/js/payment_button.js',
             'website_sale/static/src/js/payment_form.js',
             'website_sale/static/src/js/sale_variant_mixin.js',
-            'website_sale/static/src/js/terms_and_conditions_checkbox.js',
             'website_sale/static/src/js/website_sale.js',
             'website_sale/static/src/xml/website_sale.xml',
-            'website_sale/static/src/js/website_sale_offcanvas.js',
-            'website_sale/static/src/js/website_sale_price_range_option.js',
             'website_sale/static/src/js/website_sale_utils.js',
             'website_sale/static/src/xml/website_sale_utils.xml',
-            'website_sale/static/src/js/website_sale_recently_viewed.js',
-            'website_sale/static/src/js/website_sale_tracking.js',
             'website/static/lib/multirange/multirange_custom.js',
             'website/static/src/interactions/multirange_input.js',
             'website_sale/static/src/xml/website_sale_image_viewer.xml',
@@ -154,7 +153,7 @@
             'website_sale/static/src/xml/website_sale.xml',
             'website_sale/static/src/scss/kanban_record.scss',
         ],
-        'html_builder.assets': [
+        'website.website_builder_assets': [
             'website_sale/static/src/js/website_sale_form_editor.js',
             'website_sale/static/src/website_builder/**/*',
         ],
@@ -180,17 +179,18 @@
         ],
         'web.assets_unit_tests': [
             'website_sale/static/tests/interactions/**/*',
+            'website_sale/static/tests/builder/**/*',
         ],
         'web.assets_unit_tests_setup': [
+            'delivery/static/src/js/location_selector/**/*',
             'website_sale/static/src/interactions/**/*',
             'website_sale/static/src/snippets/s_dynamic_snippet_products/dynamic_snippet_products.js',
+            'website_sale/static/src/js/website_sale_utils.js',
             # TODO Find out why these do not work:
             #'website_sale/static/src/snippets/**/*.js',
             # ('remove', 'website_sale/static/src/snippets/**/options.js'),
             # TODO Re-activate when testing edit mode
             #('remove', 'website_sale/static/src/snippets/**/*.edit.js'),
-            # TODO Remove when all 000 have been adapted
-            #('remove', 'website_sale/static/src/snippets/**/000.js'),
         ],
     },
     'author': 'Odoo S.A.',

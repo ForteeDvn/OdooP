@@ -41,7 +41,6 @@ class TestStockCommon(ProductVariantsCommon):
         Move = self.env['stock.move'].with_user(self.user_stock_manager)
         # simulate create + onchange
         move = Move.new({'product_id': product.id, 'location_id': src_location.id, 'location_dest_id': dst_location.id})
-        move._onchange_product_id()
         move_values = move._convert_to_write(move._cache)
         move_values.update(**values)
         return Move.create(move_values)
@@ -98,6 +97,9 @@ class TestStockCommon(ProductVariantsCommon):
         cls.picking_type_out.reservation_method = 'manual'
 
         cls.stock_location = cls.warehouse_1.lot_stock_id
+        cls.scrap_location = cls.StockLocationObj.search([
+            ('company_id', '=', cls.warehouse_1.company_id.id), ('scrap_location', '=', True)
+        ], limit=1)
         cls.shelf_1, cls.shelf_2 = cls.StockLocationObj.create([{
             'name': 'Shelf 1',
             'location_id': cls.stock_location.id,

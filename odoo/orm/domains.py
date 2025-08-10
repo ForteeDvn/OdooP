@@ -56,25 +56,30 @@ import functools
 import itertools
 import logging
 import operator
+import pytz
 import typing
 import warnings
 from datetime import date, datetime, time, timedelta, timezone
 
 from odoo.exceptions import UserError
 from odoo.tools import SQL, OrderedSet, Query, classproperty, partition, str2bool
+from odoo.tools.date_utils import parse_date, parse_iso_date
 from .identifiers import NewId
-from .utils import COLLECTION_TYPES
+from .utils import COLLECTION_TYPES, parse_field_expr
 
 if typing.TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable
-    from odoo.fields import Field
-    from odoo.models import BaseModel
+    from .fields import Field
+    from .models import BaseModel
+
+    M = typing.TypeVar('M', bound=BaseModel)
 
 
 _logger = logging.getLogger('odoo.domains')
 
 STANDARD_CONDITION_OPERATORS = frozenset([
     'any', 'not any',
+    'any!', 'not any!',
     'in', 'not in',
     '<', '>', '<=', '>=',
     'like', 'not like',
@@ -87,12 +92,13 @@ This should be supported in the framework at all levels.
 
 - `any` works for relational fields and `id` to check if a record matches
   the condition
-  - if value is SQL or Query, bypass record rules
-  - if auto_join is set on the field, bypass record rules
+  - if value is SQL or Query, see `any!`
+  - if bypass_search_access is set on the field, see `any!`
   - if value is a Domain for a many2one (or `id`),
     _search with active_test=False
   - if value is a Domain for a x2many,
     _search on the comodel of the field (with its context)
+- `any!` works like `any` but bypass adding record rules on the comodel
 - `in` for equality checks where the given value is a collection of values
   - the collection is transformed into OrderedSet
   - False value indicates that the value is *not set*
@@ -118,6 +124,7 @@ details.
 
 NEGATIVE_CONDITION_OPERATORS = {
     'not any': 'any',
+    'not any!': 'any!',
     'not in': 'in',
     'not like': 'like',
     'not ilike': 'ilike',
@@ -132,6 +139,7 @@ NEGATIVE_CONDITION_OPERATORS = {
 _INVERSE_OPERATOR = {
     # from NEGATIVE_CONDITION_OPERATORS
     'not any': 'any',
+    'not any!': 'any!',
     'not in': 'in',
     'not like': 'like',
     'not ilike': 'ilike',
@@ -141,6 +149,7 @@ _INVERSE_OPERATOR = {
     '<>': '=',
     # positive to negative
     'any': 'not any',
+    'any!': 'not any!',
     'in': 'not in',
     'like': 'not like',
     'ilike': 'not ilike',
@@ -166,6 +175,7 @@ class OptimizationLevel(enum.IntEnum):
     """Indicator whether the domain was optimized."""
     NONE = 0
     BASIC = enum.auto()
+    DYNAMIC_VALUES = enum.auto()
     FULL = enum.auto()
 
 
@@ -186,7 +196,7 @@ class Domain:
     __slots__ = ('_opt_level',)
     _opt_level: OptimizationLevel
 
-    def __new__(cls, *args):
+    def __new__(cls, *args, internal: bool = False):
         """Build a domain AST.
 
         ```
@@ -198,6 +208,10 @@ class Domain:
         If we have one argument, it is a `Domain`, or a list representation, or a bool.
         In case we have multiple ones, there must be 3 of them:
         a field (str), the operator (str) and a value for the condition.
+
+        By default, the special operators ``'any!'`` and ``'not any!'`` are
+        allowed in domain conditions (``Domain('a', 'any!', dom)``) but not in
+        domain lists (``Domain([('a', 'any!', dom)])``).
         """
         if len(args) > 1:
             if isinstance(args[0], str):
@@ -228,6 +242,13 @@ class Domain:
         try:
             for item in reversed(arg):
                 if isinstance(item, (tuple, list)) and len(item) == 3:
+                    if internal:
+                        # process subdomains when processing internal operators
+                        if item[1] in ('any', 'any!', 'not any', 'not any!') and isinstance(item[2], (list, tuple)):
+                            item = (item[0], item[1], Domain(item[2], internal=True))
+                    elif item[1] in ('any!', 'not any!'):
+                        # internal operators are not accepted
+                        raise ValueError(f"Domain() invalid item in domain: {item!r}")
                     stack.append(Domain(*item))
                 elif item == DomainAnd.OPERATOR:
                     stack.append(stack.pop() & stack.pop())
@@ -257,6 +278,20 @@ class Domain:
     @staticmethod
     def is_negative_operator(operator: str) -> bool:
         return operator in NEGATIVE_CONDITION_OPERATORS
+
+    @staticmethod
+    def custom(
+        *,
+        to_sql: Callable[[BaseModel, str, Query], SQL],
+        predicate: Callable[[BaseModel], bool] | None = None,
+    ) -> DomainCustom:
+        """Create a custom domain.
+
+        :param to_sql: callable(model, alias, query) that returns the SQL
+        :param predicate: callable(record) that checks whether a record is kept
+                          when filtering
+        """
+        return DomainCustom(to_sql, predicate)
 
     @staticmethod
     def AND(items: Iterable) -> Domain:
@@ -362,60 +397,67 @@ class Domain:
     def validate(self, model: BaseModel) -> None:
         """Validates that the current domain is correct or raises an exception"""
         # just execute the optimization code that goes through all the fields
-        self.optimize(model, full=True)
+        self._optimize(model, OptimizationLevel.FULL)
 
-    def optimize(self, model: BaseModel, *, full: bool = False) -> Domain:
+    def _as_predicate(self, records: M) -> Callable[[M], bool]:
+        """Return a predicate function from the domain (bound to records).
+        The predicate function return whether its argument (a single record)
+        satisfies the domain.
+
+        This is used to implement ``Model.filtered_domain``.
+        """
+        raise NotImplementedError
+
+    def optimize(self, model: BaseModel) -> Domain:
         """Perform optimizations of the node given a model.
 
         It is a pre-processing step to rewrite the domain into a logically
         equivalent domain that is a more canonical representation of the
         predicate. Multiple conditions can be merged together.
 
-        By default, ``full=False`` applies basic optimizations only. Those are
-        transaction-independent; they only depend on the model's fields
-        definitions. No model-specific override is used, and the resulting
-        domain may be reused in another transaction without semantic impact.
+        It applies basic optimizations only. Those are transaction-independent;
+        they only depend on the model's fields definitions. No model-specific
+        override is used, and the resulting domain may be reused in another
+        transaction without semantic impact.
         The model's fields are used to validate conditions and apply
         type-dependent optimizations. This optimization level may be useful to
         simplify a domain that is sent to the client-side, thereby reducing its
         payload/complexity.
+        """
+        return self._optimize(model, OptimizationLevel.BASIC)
 
-        With ``full=True``, basic and advanced optimizations are applied.
-        Additional optimizations may rely on model specific overrides
+    def optimize_full(self, model: BaseModel) -> Domain:
+        """Perform optimizations of the node given a model.
+
+        Basic and advanced optimizations are applied.
+        Advanced optimizations may rely on model specific overrides
         (search methods of fields, etc.) and the semantic equivalence is only
         guaranteed at the given point in a transaction. We resolve inherited
         and non-stored fields (using their search method) to transform the
         conditions.
         """
-        level = OptimizationLevel.FULL if full else OptimizationLevel.BASIC
-        if self._opt_level >= level:
-            return self
+        return self._optimize(model, OptimizationLevel.FULL)
 
-        domain = self
+    @typing.final
+    def _optimize(self, model: BaseModel, level: OptimizationLevel) -> Domain:
+        """Perform optimizations of the node given a model.
 
-        if domain._opt_level < OptimizationLevel.BASIC:
-            # determine a fixpoint for _optimize() for level BASIC
-            previous, count = None, 0
-            while domain != previous:
-                if (count := count + 1) > MAX_OPTIMIZE_ITERATIONS:
-                    raise RecursionError("Domain.optimize: too many loops")
-                previous, domain = domain, domain._optimize(model, False)
-
-        if full and domain._opt_level < OptimizationLevel.FULL:
-            # determine a fixpoint for _optimize() for level FULL
-            previous, count = None, 0
-            while domain != previous:
-                if (count := count + 1) > MAX_OPTIMIZE_ITERATIONS:
-                    raise RecursionError("Domain.optimize: too many loops")
-                previous, domain = domain, domain._optimize(model, True)
-
-        # set the optimization level if necessary (unlike DomainBool, for instance)
-        if domain._opt_level < level:
-            object.__setattr__(domain, '_opt_level', level)
+        Reach a fixed-point by applying the optimizations for the next level
+        on the node until we reach a stable node at the given level.
+        """
+        domain, previous, count = self, None, 0
+        while domain._opt_level < level:
+            if (count := count + 1) > MAX_OPTIMIZE_ITERATIONS:
+                raise RecursionError("Domain.optimize: too many loops")
+            next_level = OptimizationLevel(domain._opt_level + 1)
+            previous, domain = domain, domain._optimize_step(model, next_level)
+            # set the optimization level if necessary (unlike DomainBool, for instance)
+            if domain == previous and domain._opt_level < next_level:
+                object.__setattr__(domain, '_opt_level', next_level)  # noqa: PLC2801
         return domain
 
-    def _optimize(self, model: BaseModel, full: bool) -> Domain:
-        """Implementation of domain optimizations."""
+    def _optimize_step(self, model: BaseModel, level: OptimizationLevel) -> Domain:
+        """Implementation of domain for one level of optimizations."""
         return self
 
     def _to_sql(self, model: BaseModel, alias: str, query: Query) -> SQL:
@@ -467,6 +509,9 @@ class DomainBool(Domain):
     def __iter__(self):
         yield _TRUE_LEAF if self.value else _FALSE_LEAF
 
+    def _as_predicate(self, records):
+        return lambda _: self.value
+
     def _to_sql(self, model: BaseModel, alias: str, query: Query) -> SQL:
         return SQL("TRUE") if self.value else SQL("FALSE")
 
@@ -503,14 +548,18 @@ class DomainNot(Domain):
     def map_conditions(self, function) -> Domain:
         return ~(self.child.map_conditions(function))
 
-    def _optimize(self, model: BaseModel, full: bool) -> Domain:
-        return self.child.optimize(model, full=full)._negate(model)
+    def _optimize_step(self, model: BaseModel, level: OptimizationLevel) -> Domain:
+        return self.child._optimize(model, level)._negate(model)
 
     def __eq__(self, other):
         return self is other or (isinstance(other, DomainNot) and self.child == other.child)
 
     def __hash__(self):
         return ~hash(self.child)
+
+    def _as_predicate(self, records):
+        predicate = self.child._as_predicate(records)
+        return lambda rec: not predicate(rec)
 
     def _to_sql(self, model: BaseModel, alias: str, query: Query) -> SQL:
         condition = self.child._to_sql(model, alias, query)
@@ -593,9 +642,9 @@ class DomainNary(Domain):
     def map_conditions(self, function) -> Domain:
         return self.apply(child.map_conditions(function) for child in self.children)
 
-    def _optimize(self, model: BaseModel, full: bool) -> Domain:
+    def _optimize_step(self, model: BaseModel, level: OptimizationLevel) -> Domain:
         # optimize children
-        children = self._flatten(child.optimize(model, full=full) for child in self.children)
+        children = self._flatten(child._optimize(model, level) for child in self.children)
         size = len(children)
         if size > 1:
             # sort children in order to ease their grouping by field and operator
@@ -631,6 +680,18 @@ class DomainAnd(DomainNary):
             return DomainAnd(self.children + other.children)
         return super().__and__(other)
 
+    def _as_predicate(self, records):
+        # For the sake of performance, the list of predicates is generated
+        # lazily with a generator, which is memoized with `itertools.tee`
+        all_predicates = (child._as_predicate(records) for child in self.children)
+
+        def and_predicate(record):
+            nonlocal all_predicates
+            all_predicates, predicates = itertools.tee(all_predicates)
+            return all(pred(record) for pred in predicates)
+
+        return and_predicate
+
 
 class DomainOr(DomainNary):
     """Domain: OR with multiple children"""
@@ -648,6 +709,64 @@ class DomainOr(DomainNary):
         if isinstance(other, DomainOr):
             return DomainOr(self.children + other.children)
         return super().__or__(other)
+
+    def _as_predicate(self, records):
+        # For the sake of performance, the list of predicates is generated
+        # lazily with a generator, which is memoized with `itertools.tee`
+        all_predicates = (child._as_predicate(records) for child in self.children)
+
+        def or_predicate(record):
+            nonlocal all_predicates
+            all_predicates, predicates = itertools.tee(all_predicates)
+            return any(pred(record) for pred in predicates)
+
+        return or_predicate
+
+
+class DomainCustom(Domain):
+    """Domain condition that generates directly SQL and possibly a ``filtered`` predicate."""
+    __slots__ = ('_filtered', '_sql')
+
+    def __new__(
+        cls,
+        sql: Callable[[BaseModel, str, Query], SQL],
+        filtered: Callable[[BaseModel], bool] | None = None,
+    ):
+        """Create a new domain.
+
+        :param to_sql: callable(model, alias, query) that implements ``_to_sql``
+                       which is used to generate the query for searching
+        :param predicate: callable(record) that checks whether a record is kept
+                          when filtering (``Model.filtered``)
+        """
+        self = object.__new__(cls)
+        self._sql = sql
+        self._filtered = filtered
+        self._opt_level = OptimizationLevel.FULL
+        return self
+
+    def _as_predicate(self, records):
+        if self._filtered is not None:
+            return self._filtered
+        # by default, run the SQL query
+        query = records._search(DomainCondition('id', 'in', records.ids) & self, order='id')
+        return DomainCondition('id', 'any', query)._as_predicate(records)
+
+    def __eq__(self, other):
+        return (
+            isinstance(other, DomainCustom)
+            and self._sql == other._sql
+            and self._filtered == other._filtered
+        )
+
+    def __hash__(self):
+        return hash(self._sql)
+
+    def __iter__(self):
+        yield self
+
+    def _to_sql(self, model: BaseModel, alias: str, query: Query) -> SQL:
+        return self._sql(model, alias, query)
 
 
 class DomainCondition(Domain):
@@ -703,10 +822,9 @@ class DomainCondition(Domain):
         elif isinstance(value, BaseModel):
             _logger.warning("The domain condition %r should not have a value which is a model", (self.field_expr, self.operator, self.value))
             value = value.ids
-        elif isinstance(value, (Domain, Query)) and operator not in ('any', 'not any', 'in', 'not in'):
+        elif isinstance(value, (Domain, Query, SQL)) and operator not in ('any', 'not any', 'any!', 'not any!', 'in', 'not in'):
             # accept SQL object in the right part for simple operators
             # use case: compare 2 fields
-            # TODO we should remove support for SQL for these other operators, add DomainSQLCondition
             _logger.warning("The domain condition %r should use the 'any' or 'not any' operator.", (self.field_expr, self.operator, self.value))
         if value is not self.value:
             return DomainCondition(self.field_expr, operator, value)
@@ -777,16 +895,16 @@ class DomainCondition(Domain):
 
     def __get_field(self, model: BaseModel) -> tuple[Field, str]:
         """Get the field or raise an exception"""
-        field_name, *props = self.field_expr.split('.', 1)
+        field_name, property_name = parse_field_expr(self.field_expr)
         try:
             field = model._fields[field_name]
         except KeyError:
             self._raise("Invalid field %s.%s", model._name, field_name)
         # cache field value, with this hack to bypass immutability
         object.__setattr__(self, '_field_instance', field)
-        return field, (props[0] if props else '')
+        return field, property_name or ''
 
-    def _optimize(self, model: BaseModel, full: bool) -> Domain:
+    def _optimize_step(self, model: BaseModel, level: OptimizationLevel) -> Domain:
         """Optimization step.
 
         Apply some generic optimizations and then dispatch optimizations
@@ -799,60 +917,45 @@ class DomainCondition(Domain):
         - Run optimizations.
         - Check the output.
         """
+        assert level == self._opt_level + 1, f"Trying to skip optimization level after {self._opt_level}"
+
         # optimize path
         field, property_name = self.__get_field(model)
         if property_name and field.relational:
             sub_domain = DomainCondition(property_name, self.operator, self.value)
             return DomainCondition(field.name, 'any', sub_domain)
 
-        # optimizations based on operator
-        for opt in _OPTIMIZATIONS_BY_OPERATOR[self.operator]:
-            if opt.level == OptimizationLevel.BASIC:
-                domain = opt(self, model)
+        if level == OptimizationLevel.FULL:
+            # resolve inherited fields
+            # inherits implies both Field.delegate=True and Field.bypass_search_access=True
+            # so no additional permissions will be added by the 'any' operator below
+            if field.inherited:
+                parent_fname = field.related.split('.')[0]
+                parent_domain = DomainCondition(self.field_expr, self.operator, self.value)
+                return DomainCondition(parent_fname, 'any', parent_domain)
+
+            # handle searchable fields
+            if field.search and field.name == self.field_expr:
+                domain = self._optimize_field_search_method(model)
+                # The domain is optimized so that value data types are comparable.
+                # Only simple optimization to avoid endless recursion.
+                domain = domain.optimize(model)
                 if domain != self:
                     return domain
 
-        # optimizations based on field type
-        for opt in _OPTIMIZATIONS_BY_FIELD_TYPE[field.type]:
-            if opt.level == OptimizationLevel.BASIC:
-                domain = opt(self, model)
-                if domain != self:
-                    return domain
-
-        if not full:
-            return self
-
-        # resolve inherited fields
-        # inherits implies both Field.delegate=True and Field.auto_join=True
-        # so no additional permissions will be added by the 'any' operator below
-        if field.inherited:
-            parent_fname = field.related.split('.')[0]
-            parent_domain = DomainCondition(self.field_expr, self.operator, self.value)
-            return DomainCondition(parent_fname, 'any', parent_domain)
-
-        # handle searchable fields
-        if field.search and field.name == self.field_expr:
-            domain = self._optimize_field_search_method(model).optimize(model)
-            # the domain is optimized so that value data types are already comparable
+        # apply optimizations of the level for operator and type
+        optimizations = _OPTIMIZATIONS_FOR[level]
+        for opt in optimizations.get(self.operator, ()):
+            domain = opt(self, model)
+            if domain != self:
+                return domain
+        for opt in optimizations.get(field.type, ()):
+            domain = opt(self, model)
             if domain != self:
                 return domain
 
-        # optimizations based on operator
-        for opt in _OPTIMIZATIONS_BY_OPERATOR[self.operator]:
-            if opt.level == OptimizationLevel.FULL:
-                domain = opt(self, model)
-                if domain != self:
-                    return domain
-
-        # optimizations based on field type
-        for opt in _OPTIMIZATIONS_BY_FIELD_TYPE[field.type]:
-            if opt.level == OptimizationLevel.FULL:
-                domain = opt(self, model)
-                if domain != self:
-                    return domain
-
         # final checks
-        if self.operator not in STANDARD_CONDITION_OPERATORS:
+        if self.operator not in STANDARD_CONDITION_OPERATORS and level == OptimizationLevel.FULL:
             self._raise("Not standard operator left")
 
         return self
@@ -869,7 +972,7 @@ class DomainCondition(Domain):
             original_exception = e
         else:
             if computed_domain is not NotImplemented:
-                return Domain(computed_domain)
+                return Domain(computed_domain, internal=True)
         # try with the positive operator
         if (
             original_exception is None
@@ -877,13 +980,24 @@ class DomainCondition(Domain):
         ):
             computed_domain = field.determine_domain(model, inversed_opeator, value)
             if computed_domain is not NotImplemented:
-                return ~Domain(computed_domain)
+                return ~Domain(computed_domain, internal=True)
+        # compatibility for any!
+        try:
+            if operator in ('any!', 'not any!'):
+                # Not strictly equivalent! If a search is executed, it will be done using sudo.
+                computed_domain = DomainCondition(self.field_expr, operator.rstrip('!'), value)
+                computed_domain = computed_domain._optimize_field_search_method(model.sudo())
+                _logger.warning("Field %s should implement any! operator", field)
+                return computed_domain
+        except (NotImplementedError, UserError) as e:
+            if original_exception is None:
+                original_exception = e
         # backward compatibility to implement only '=' or '!='
         try:
             if operator == 'in':
-                return Domain.OR(field.determine_domain(model, '=', v) for v in value)
+                return Domain.OR(Domain(field.determine_domain(model, '=', v), internal=True) for v in value)
             elif operator == 'not in':
-                return Domain.AND(field.determine_domain(model, '!=', v) for v in value)
+                return Domain.AND(Domain(field.determine_domain(model, '!=', v), internal=True) for v in value)
         except (NotImplementedError, UserError) as e:
             if original_exception is None:
                 original_exception = e
@@ -897,8 +1011,66 @@ class DomainCondition(Domain):
             model_label=f"{model.env['ir.model']._get(model._name).name!r} ({model._name})",
         ))
 
+    def _as_predicate(self, records):
+        if not records:
+            return lambda _: False
+
+        if self._opt_level < OptimizationLevel.DYNAMIC_VALUES:
+            return self._optimize(records, OptimizationLevel.DYNAMIC_VALUES)._as_predicate(records)
+
+        operator = self.operator
+        if operator in ('child_of', 'parent_of'):
+            # TODO have a specific implementation for these
+            return self._optimize(records, OptimizationLevel.FULL)._as_predicate(records)
+
+        assert operator in STANDARD_CONDITION_OPERATORS, "Expecting a sub-set of operators"
+        field_expr, value = self.field_expr, self.value
+        positive_operator = NEGATIVE_CONDITION_OPERATORS.get(operator, operator)
+
+        if isinstance(value, SQL):
+            # transform into an Query value
+            if positive_operator == operator:
+                condition = self
+                operator = 'any!'
+            else:
+                condition = ~self
+                operator = 'not any!'
+            positive_operator = 'any!'
+            field_expr = 'id'
+            value = records.with_context(active_test=False)._search(DomainCondition('id', 'in', OrderedSet(records.ids)) & condition)
+            assert isinstance(value, Query)
+
+        if isinstance(value, Query):
+            # rebuild a domain with an 'in' values
+            if positive_operator not in ('in', 'any', 'any!'):
+                self._raise("Cannot filter using Query without the 'any' or 'in' operator")
+            if positive_operator != 'in':
+                operator = 'in' if positive_operator == operator else 'not in'
+                positive_operator = 'in'
+            value = set(value.get_result_ids())
+            return DomainCondition(field_expr, operator, value)._as_predicate(records)
+
+        field = self._field(records)
+        if field_expr == 'display_name':
+            # when searching by name, ignore AccessError
+            field_expr = 'display_name.no_error'
+        elif field_expr == 'id':
+            # for new records, compare to their origin
+            field_expr = 'id.origin'
+
+        func = field.filter_function(records, field_expr, positive_operator, value)
+        return func if positive_operator == operator else lambda rec: not func(rec)
+
     def _to_sql(self, model: BaseModel, alias: str, query: Query) -> SQL:
-        return model._condition_to_sql(alias, self.field_expr, self.operator, self.value, query)
+        field_expr, operator, value = self.field_expr, self.operator, self.value
+        assert operator in STANDARD_CONDITION_OPERATORS, \
+            f"Invalid operator {operator!r} for SQL in domain term {(field_expr, operator, value)!r}"
+        assert self._opt_level >= OptimizationLevel.FULL, \
+            f"Must fully optimize before generating the query {(field_expr, operator, value)}"
+
+        field = self._field(model)
+        model._check_field_access(field, 'read')
+        return field.condition_to_sql(field_expr, operator, value, model, alias, query)
 
 
 # --------------------------------------------------
@@ -911,8 +1083,8 @@ if typing.TYPE_CHECKING:
     ConditionOptimization = Callable[[DomainCondition, BaseModel], Domain]
     MergeOptimization = Callable[[type[DomainNary], list[Domain], BaseModel], Iterable[Domain]]
 
-_OPTIMIZATIONS_BY_OPERATOR: dict[str, list[ConditionOptimization]] = collections.defaultdict(list)
-_OPTIMIZATIONS_BY_FIELD_TYPE: dict[str, list[ConditionOptimization]] = collections.defaultdict(list)
+_OPTIMIZATIONS_FOR: dict[OptimizationLevel, dict[str, list[ConditionOptimization]]] = {
+    level: collections.defaultdict(list) for level in OptimizationLevel if level != OptimizationLevel.NONE}
 _MERGE_OPTIMIZATIONS: list[MergeOptimization] = list()
 
 
@@ -922,9 +1094,9 @@ def operator_optimization(operators: Collection[str], level: OptimizationLevel =
     CONDITION_OPERATORS.update(operators)
 
     def register(optimization: ConditionOptimization):
-        optimization.level = level
-        for operator in operators:
-            _OPTIMIZATIONS_BY_OPERATOR[operator].append(optimization)
+        mapping = _OPTIMIZATIONS_FOR[level]
+        for operator in operators:  # noqa: F402
+            mapping[operator].append(optimization)
         return optimization
 
     return register
@@ -933,9 +1105,9 @@ def operator_optimization(operators: Collection[str], level: OptimizationLevel =
 def field_type_optimization(field_types: Collection[str], level: OptimizationLevel = OptimizationLevel.BASIC):
     """Register a condition optimization by field type for (condition, model)"""
     def register(optimization: ConditionOptimization):
-        optimization.level = level
+        mapping = _OPTIMIZATIONS_FOR[level]
         for field_type in field_types:
-            _OPTIMIZATIONS_BY_FIELD_TYPE[field_type].append(optimization)
+            mapping[field_type].append(optimization)
         return optimization
 
     return register
@@ -961,15 +1133,18 @@ def _optimize_nary_sort_key(domain: Domain) -> tuple[str, str, str]:
             order = "0in"
         elif positive_op == 'any':
             order = "1any"
+        elif positive_op == 'any!':
+            order = "2any"
         elif positive_op.endswith('like'):
             order = "like"
         else:
             order = positive_op
         return domain.field_expr, order, operator
-    else:
+    elif hasattr(domain, 'OPERATOR') and isinstance(domain.OPERATOR, str):
         # in python; '~' > any letter
-        assert hasattr(domain, 'OPERATOR') and isinstance(domain.OPERATOR, str)
         return '~', '', domain.OPERATOR
+    else:
+        return '~', '~', domain.__class__.__name__
 
 
 def nary_optimization(optimization: MergeOptimization):
@@ -1102,8 +1277,10 @@ def _optimize_in_required(condition, model):
     field = condition._field(model)
     if (
         field.falsy_value is None
-        and field.required
+        and (field.required or field.name == 'id')
         and field in model.env.registry.not_null_fields
+        # only optimize if there are no NewId's
+        and all(model._ids)
     ):
         value = OrderedSet(v for v in value if v is not False)
     if len(value) == len(condition.value):
@@ -1111,33 +1288,36 @@ def _optimize_in_required(condition, model):
     return DomainCondition(condition.field_expr, condition.operator, value)
 
 
-@operator_optimization(['any', 'not any'])
+@operator_optimization(['any', 'not any', 'any!', 'not any!'])
 def _optimize_any_domain(condition, model):
     """Make sure the value is an optimized domain (or Query or SQL)"""
     value = condition.value
     if isinstance(value, ANY_TYPES) and not isinstance(value, Domain):
+        if '!' not in condition.operator:
+            # update operator to 'any!'
+            return DomainCondition(condition.field_expr, condition.operator + '!', condition.value)
         return condition
     domain = Domain(value)
     field = condition._field(model)
     if field.name == 'id':
         # id ANY domain  <=>  domain
         # id NOT ANY domain  <=>  ~domain
-        return domain if condition.operator == 'any' else ~domain
+        return domain if condition.operator in ('any', 'any!') else ~domain
     # get the model to optimize with
     try:
         comodel = model.env[field.comodel_name]
     except KeyError:
         condition._raise("Cannot determine the comodel relation")
-    domain = domain.optimize(comodel)
+    domain = domain._optimize(comodel, OptimizationLevel.BASIC)
     # const if the domain is empty, the result is a constant
     # if the domain is True, we keep it as is
     if domain.is_false():
-        return _FALSE_DOMAIN if condition.operator == 'any' else _TRUE_DOMAIN
+        return _FALSE_DOMAIN if condition.operator in ('any', 'any!') else _TRUE_DOMAIN
     return DomainCondition(condition.field_expr, condition.operator, domain)
 
 
-@operator_optimization(['any', 'not any'], OptimizationLevel.FULL)
-def _optimize_any_domain_for_sql(condition, model):
+# register and bind multiple levels later
+def _optimize_any_domain_at_level(level: OptimizationLevel, condition, model):
     domain = condition.value
     if not isinstance(domain, Domain):
         return condition
@@ -1148,8 +1328,15 @@ def _optimize_any_domain_for_sql(condition, model):
         comodel = model.env[field.comodel_name]
     except KeyError:
         condition._raise("Cannot determine the comodel relation")
-    domain = domain.optimize(comodel, full=True)
+    domain = domain._optimize(comodel, level)
     return DomainCondition(condition.field_expr, condition.operator, domain)
+
+
+[
+    operator_optimization(('any', 'not any', 'any!', 'not any!'), level)(functools.partial(_optimize_any_domain_at_level, level))
+    for level in OptimizationLevel
+    if level > OptimizationLevel.BASIC
+]
 
 
 @operator_optimization([op for op in CONDITION_OPERATORS if op.endswith('like')])
@@ -1163,8 +1350,10 @@ def _optimize_like_str(condition, model):
         if condition._field(model).relational or '=' in condition.operator:
             return DomainCondition(condition.field_expr, '!=' if result else '=', False)
         return Domain(result)
-    if isinstance(value, (str, SQL)):
-        # accept both str and SQL
+    if isinstance(value, str):
+        return condition
+    if isinstance(value, SQL):
+        warnings.warn("Since 19.0, use Domain.custom(to_sql=lambda model, alias, query: SQL(...))", DeprecationWarning)
         return condition
     if '=' in condition.operator:
         condition._raise("The pattern to match must be a string", error=TypeError)
@@ -1247,93 +1436,174 @@ def _optimize_boolean_in_all(condition, model):
     return condition
 
 
-def _value_to_date(value):
+def _value_to_date(value, env, iso_only=False):
     # check datetime first, because it's a subclass of date
     if isinstance(value, datetime):
         return value.date()
-    if isinstance(value, (SQL, date)) or value is False:
+    if isinstance(value, date) or value is False:
         return value
     if isinstance(value, str):
-        # TODO can we use fields.Date.to_date? same for datetime
-        if len(value) == 10:
-            return date.fromisoformat(value)
-        if len(value) < 10:
-            # TODO deprecate or raise error
-            # probably the value is missing zeroes
+        if iso_only:
             try:
-                parts = value.split('-')
-                return date(*[int(part) for part in parts])
-            except (ValueError, TypeError):
-                raise ValueError(f"Invalid isoformat string {value!r}")
-        return datetime.fromisoformat(value).date()
+                value = parse_iso_date(value)
+            except ValueError:
+                # check format
+                parse_date(value, env)
+                return value
+        else:
+            value = parse_date(value, env)
+        return _value_to_date(value, env)
     if isinstance(value, COLLECTION_TYPES):
-        return OrderedSet(_value_to_date(v) for v in value)
+        return OrderedSet(_value_to_date(v, env=env, iso_only=iso_only) for v in value)
+    if isinstance(value, SQL):
+        warnings.warn("Since 19.0, use Domain.custom(to_sql=lambda model, alias, query: SQL(...))", DeprecationWarning)
+        return value
     raise ValueError(f'Failed to cast {value!r} into a date')
 
 
 @field_type_optimization(['date'])
-def _optimize_type_date(condition, _):
+def _optimize_type_date(condition, model):
     """Make sure we have a date type in the value"""
-    if condition.operator.endswith('like') or "." in condition.field_expr:
-        return condition
     operator = condition.operator
-    value = _value_to_date(condition.value)
+    if (
+        operator not in ('in', 'not in', '>', '<', '<=', '>=')
+        or "." in condition.field_expr
+    ):
+        return condition
+    value = _value_to_date(condition.value, model.env, iso_only=True)
     if value is False and operator[0] in ('<', '>'):
         # comparison to False results in an empty domain
         return _FALSE_DOMAIN
     return DomainCondition(condition.field_expr, operator, value)
 
 
-def _value_to_datetime(value):
+@field_type_optimization(['date'], level=OptimizationLevel.DYNAMIC_VALUES)
+def _optimize_type_date_relative(condition, model):
+    operator = condition.operator
+    if (
+        operator not in ('in', 'not in', '>', '<', '<=', '>=')
+        or "." in condition.field_expr
+        or not isinstance(condition.value, (str, OrderedSet))
+    ):
+        return condition
+    value = _value_to_date(condition.value, model.env)
+    return DomainCondition(condition.field_expr, operator, value)
+
+
+def _value_to_datetime(value, env, iso_only=False):
+    """Convert a value(s) to datetime.
+
+    :returns: A tuple containing the converted value and a boolean indicating
+              that all input values were dates.
+              These are handled differently during rewrites.
+    """
     if isinstance(value, datetime):
         if value.tzinfo:
             # cast to a naive datetime
             warnings.warn("Use naive datetimes in domains")
             value = value.astimezone(timezone.utc).replace(tzinfo=None)
         return value, False
-    if isinstance(value, SQL) or value is False:
-        return value, False
+    if value is False:
+        return False, True
     if isinstance(value, str):
-        dt, _ = _value_to_datetime(datetime.fromisoformat(value))
-        return dt, len(value) == 10
+        if iso_only:
+            try:
+                value = parse_iso_date(value)
+            except ValueError:
+                # check formatting
+                _dt, is_date = _value_to_datetime(parse_date(value, env), env)
+                return value, is_date
+        else:
+            value = parse_date(value, env)
+        return _value_to_datetime(value, env)
     if isinstance(value, date):
-        return datetime.combine(value, time.min), True
+        tz = env.context.get('tz') or env.user.tz or None
+        if value.year == 9999:
+            # avoid overflow errors, treat as UTC timezone
+            tz = None
+        elif tz:
+            # get the tzinfo (without LMT)
+            tz = pytz.timezone(tz).localize(datetime.now()).tzinfo
+        value = datetime.combine(value, time.min, tz)
+        if tz is not None:
+            value = value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value, True
     if isinstance(value, COLLECTION_TYPES):
-        value, is_day = zip(*(_value_to_datetime(v) for v in value))
-        return OrderedSet(value), any(is_day)
+        value, is_date = zip(*(_value_to_datetime(v, env=env, iso_only=iso_only) for v in value))
+        return OrderedSet(value), all(is_date)
+    if isinstance(value, SQL):
+        warnings.warn("Since 19.0, use Domain.custom(to_sql=lambda model, alias, query: SQL(...))", DeprecationWarning)
+        return value, False
     raise ValueError(f'Failed to cast {value!r} into a datetime')
 
 
 @field_type_optimization(['datetime'])
-def _optimize_type_datetime(condition, _):
+def _optimize_type_datetime(condition, model):
     """Make sure we have a datetime type in the value"""
-    if condition.operator.endswith('like') or "." in condition.field_expr:
-        return condition
+    field_expr = condition.field_expr
     operator = condition.operator
-    value, is_day = _value_to_datetime(condition.value)
-    if value is False and operator[0] in ('<', '>'):
-        # comparison to False results in an empty domain
-        return _FALSE_DOMAIN
-    if value == condition.value:
-        assert not is_day
+    if (
+        operator not in ('in', 'not in', '>', '<', '<=', '>=')
+        or "." in field_expr
+    ):
         return condition
+    value, is_date = _value_to_datetime(condition.value, model.env, iso_only=True)
 
-    # if we get a day we may need to add 1 depending on the operator
-    if is_day and operator == '>':
-        try:
-            value += timedelta(1)
-        except OverflowError:
-            # higher than max, not possible
+    # Handle inequality
+    if operator[0] in ('<', '>'):
+        if value is False:
             return _FALSE_DOMAIN
-        operator = '>='
-    elif is_day and operator == '<=':
-        try:
-            value += timedelta(1)
-        except OverflowError:
-            # lower than max, just check if field is set
-            return DomainCondition(condition.field_expr, '!=', False)
-        operator = '<'
+        if not isinstance(value, datetime):
+            return condition
+        if value.microsecond:
+            assert not is_date, "date don't have microseconds"
+            value = value.replace(microsecond=0)
+        delta = timedelta(days=1) if is_date else timedelta(seconds=1)
+        if operator == '>':
+            try:
+                value += delta
+            except OverflowError:
+                # higher than max, not possible
+                return _FALSE_DOMAIN
+            operator = '>='
+        elif operator == '<=':
+            try:
+                value += delta
+            except OverflowError:
+                # lower than max, just check if field is set
+                return DomainCondition(field_expr, '!=', False)
+            operator = '<'
 
+    # Handle equality: compare to the whole second
+    if (
+        operator in ('in', 'not in')
+        and isinstance(value, COLLECTION_TYPES)
+        and any(isinstance(v, datetime) for v in value)
+    ):
+        delta = timedelta(seconds=1)
+        domain = DomainOr.apply(
+            DomainCondition(field_expr, '>=', v.replace(microsecond=0))
+            & DomainCondition(field_expr, '<', v.replace(microsecond=0) + delta)
+            if isinstance(v, datetime) else DomainCondition(field_expr, '=', v)
+            for v in value
+        )
+        if operator == 'not in':
+            domain = ~domain
+        return domain
+
+    return DomainCondition(field_expr, operator, value)
+
+
+@field_type_optimization(['datetime'], level=OptimizationLevel.DYNAMIC_VALUES)
+def _optimize_type_datetime_relative(condition, model):
+    operator = condition.operator
+    if (
+        operator not in ('in', 'not in', '>', '<', '<=', '>=')
+        or "." in condition.field_expr
+        or not isinstance(condition.value, (str, OrderedSet))
+    ):
+        return condition
+    value, _ = _value_to_datetime(condition.value, model.env)
     return DomainCondition(condition.field_expr, operator, value)
 
 
@@ -1549,6 +1819,7 @@ def _optimize_merge_set_conditions_x2many_not_in(cls: type[DomainNary], conditio
 
 
 @nary_condition_optimization(['any'], ['many2one', 'one2many', 'many2many'])
+@nary_condition_optimization(['any!'], ['many2one', 'one2many', 'many2many'])
 def _optimize_merge_any(cls, conditions, model):
     """Merge domains of 'any' conditions for relational fields.
 
@@ -1564,12 +1835,13 @@ def _optimize_merge_any(cls, conditions, model):
     merge_conditions, other_conditions = partition(lambda c: isinstance(c.value, Domain), conditions)
     if len(merge_conditions) < 2:
         return conditions
-    field_expr = merge_conditions[0].field_expr
+    base = merge_conditions[0]
     sub_domain = cls([c.value for c in merge_conditions])
-    return [DomainCondition(field_expr, 'any', sub_domain), *other_conditions]
+    return [DomainCondition(base.field_expr, base.operator, sub_domain), *other_conditions]
 
 
 @nary_condition_optimization(['not any'], ['many2one', 'one2many', 'many2many'])
+@nary_condition_optimization(['not any!'], ['many2one', 'one2many', 'many2many'])
 def _optimize_merge_not_any(cls, conditions, model):
     """Merge domains of 'not any' conditions for relational fields.
 
@@ -1585,9 +1857,9 @@ def _optimize_merge_not_any(cls, conditions, model):
     merge_conditions, other_conditions = partition(lambda c: isinstance(c.value, Domain), conditions)
     if len(merge_conditions) < 2:
         return conditions
-    field_expr = merge_conditions[0].field_expr
+    base = merge_conditions[0]
     sub_domain = cls.INVERSE([c.value for c in merge_conditions])
-    return [DomainCondition(field_expr, 'not any', sub_domain), *other_conditions]
+    return [DomainCondition(base.field_expr, base.operator, sub_domain), *other_conditions]
 
 
 @nary_optimization
@@ -1597,11 +1869,6 @@ def _optimize_same_conditions(cls, conditions, model):
     Quick optimization for some conditions, just compare if we have the same
     condition twice.
     """
-    # just check the adjacent conditions for simple domains
-    # TODO replace this by:
-    # 1. optimize inequalities
-    # 2. optimize like with same prefixes
-    # 3. remove this function as equalities and existence is already covered
     for a, b in itertools.pairwise(itertools.chain([None], conditions)):
         if a == b:
             continue

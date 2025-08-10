@@ -201,7 +201,7 @@ export function convertRgbaToCSSColor(r, g, b, a) {
  *          - blue [0, 255] (integer)
  *          - opacity [0, 100.0] (float)
  */
-export function convertCSSColorToRgba(cssColor) {
+export function convertCSSColorToRgba(cssColor = "") {
     // Check if cssColor is a rgba() or rgb() color
     const rgba = cssColor.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*(\d+(?:\.\d+)?))?\)$/);
     if (rgba) {
@@ -318,6 +318,19 @@ export function mixCssColors(cssColor1, cssColor2, weight) {
  */
 export function isColorGradient(value) {
     return value && value.includes("-gradient(");
+}
+
+/**
+ * @param {string} gradient
+ * @returns {string} standardized gradient
+ */
+export function standardizeGradient(gradient) {
+    if (isColorGradient(gradient)) {
+        const el = document.createElement("div");
+        el.style.setProperty("background-image", gradient);
+        gradient = el.style.getPropertyValue("background-image");
+    }
+    return gradient;
 }
 
 export const RGBA_REGEX = /[\d.]{1,5}/g;

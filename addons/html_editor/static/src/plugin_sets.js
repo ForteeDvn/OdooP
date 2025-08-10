@@ -44,8 +44,8 @@ import { PowerButtonsPlugin } from "./main/power_buttons_plugin";
 import { PositionPlugin } from "./main/position_plugin";
 import { PowerboxPlugin } from "./main/powerbox/powerbox_plugin";
 import { SearchPowerboxPlugin } from "./main/powerbox/search_powerbox_plugin";
-import { SignaturePlugin } from "./main/signature_plugin";
 import { StarPlugin } from "./main/star_plugin";
+import { TableAlignPlugin } from "./main/table/table_align_plugin";
 import { TablePlugin } from "./main/table/table_plugin";
 import { TableResizePlugin } from "./main/table/table_resize_plugin";
 import { TableUIPlugin } from "./main/table/table_ui_plugin";
@@ -63,11 +63,13 @@ import { TableOfContentPlugin } from "@html_editor/others/embedded_components/pl
 import { ToggleBlockPlugin } from "@html_editor/others/embedded_components/plugins/toggle_block_plugin/toggle_block_plugin";
 import { VideoPlugin } from "@html_editor/others/embedded_components/plugins/video_plugin/video_plugin";
 import { CaptionPlugin } from "@html_editor/others/embedded_components/plugins/caption_plugin/caption_plugin";
+import { EmbeddedFilePlugin } from "@html_editor/others/embedded_components/plugins/embedded_file_plugin/embedded_file_plugin";
 import { QWebPlugin } from "./others/qweb_plugin";
 import { EditorVersionPlugin } from "./core/editor_version_plugin";
 import { ImagePostProcessPlugin } from "./main/media/image_post_process_plugin";
 import { DoubleClickImagePreviewPlugin } from "./main/media/dblclick_image_preview_plugin";
 import { StylePlugin } from "./core/style_plugin";
+import { ContentEditablePlugin } from "./core/content_editable_plugin";
 
 /**
  * @typedef { Object } SharedMethods
@@ -125,6 +127,7 @@ export const CORE_PLUGINS = [
     SplitPlugin,
     UserCommandPlugin,
     StylePlugin,
+    ContentEditablePlugin,
 ];
 
 export const MAIN_PLUGINS = [
@@ -142,9 +145,9 @@ export const MAIN_PLUGINS = [
     ShortCutPlugin,
     PowerboxPlugin,
     SearchPowerboxPlugin,
-    SignaturePlugin,
     StarPlugin,
     TablePlugin,
+    TableAlignPlugin,
     TableUIPlugin,
     TabulationPlugin,
     ToolbarPlugin,
@@ -168,7 +171,6 @@ export const MAIN_PLUGINS = [
     TextDirectionPlugin,
     InlineCodePlugin,
     TableResizePlugin,
-    FilePlugin,
     PlaceholderPlugin,
 ];
 
@@ -185,7 +187,10 @@ export const EMBEDDED_COMPONENT_PLUGINS = [
     ToggleBlockPlugin,
     VideoPlugin,
     CaptionPlugin,
+    EmbeddedFilePlugin,
 ];
+
+export const NO_EMBEDDED_COMPONENTS_FALLBACK_PLUGINS = [FilePlugin];
 
 export const EXTRA_PLUGINS = [
     ...COLLABORATION_PLUGINS,

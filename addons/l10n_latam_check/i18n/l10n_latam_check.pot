@@ -423,11 +423,6 @@ msgid "New Checks"
 msgstr ""
 
 #. module: l10n_latam_check
-#: model:account.payment.method,name:l10n_latam_check.account_payment_method_new_third_party_checks
-msgid "New Third Party Checks"
-msgstr ""
-
-#. module: l10n_latam_check
 #: model:ir.model.fields,field_description:l10n_latam_check.field_l10n_latam_check__activity_calendar_event_id
 msgid "Next Activity Calendar Event"
 msgstr ""
@@ -592,11 +587,6 @@ msgid "Responsible User"
 msgstr ""
 
 #. module: l10n_latam_check
-#: model:account.payment.method,name:l10n_latam_check.account_payment_method_return_third_party_checks
-msgid "Return Third Party Checks"
-msgstr ""
-
-#. module: l10n_latam_check
 #: model:ir.model.fields,field_description:l10n_latam_check.field_l10n_latam_check__message_has_sms_error
 msgid "SMS Delivery error"
 msgstr ""
@@ -727,6 +717,14 @@ msgstr ""
 msgid ""
 "You can't cancel or re-open a payment with checks if some check has been debited or been voided. Checks:\n"
 "%s"
+msgstr ""
+
+#. module: l10n_latam_check
+#. odoo-python
+#: code:addons/l10n_latam_check/wizards/account_payment_register.py:0
+msgid ""
+"You can't mix checks of different currencies in one payment, and you can't change the payment's currency if checks are already created in that currency.\n"
+"Please create separate payments for each currency."
 msgstr ""
 
 #. module: l10n_latam_check

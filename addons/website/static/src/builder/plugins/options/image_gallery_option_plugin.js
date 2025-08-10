@@ -4,6 +4,9 @@ import { loadImageInfo } from "@html_editor/utils/image_processing";
 import { ImageGalleryComponent } from "./image_gallery_option";
 import { renderToElement } from "@web/core/utils/render";
 import { updateCarouselIndicators } from "../carousel_option_plugin";
+import { BuilderAction } from "@html_builder/core/builder_action";
+import { withSequence } from "@html_editor/utils/resource";
+import { SNIPPET_SPECIFIC, SNIPPET_SPECIFIC_END } from "@html_builder/utils/option_sequence";
 
 class ImageGalleryOption extends Plugin {
     static id = "imageGalleryOption";
@@ -13,78 +16,38 @@ class ImageGalleryOption extends Plugin {
         "history",
         "operation",
         "selection",
-        "builder-options",
+        "builderOptions",
         "imagePostProcess",
     ];
+    static shared = ["processImages", "getMode", "setImages", "restoreSelection", "getColumns"];
     resources = {
         builder_options: [
-            {
+            withSequence(SNIPPET_SPECIFIC, {
+                template: "website.ImageGalleryImagesOption",
+                selector: ".s_image_gallery",
+            }),
+            withSequence(SNIPPET_SPECIFIC_END, {
                 OptionComponent: ImageGalleryComponent,
                 selector: ".s_image_gallery",
-            },
+            }),
         ],
-        builder_actions: this.getActions(),
+        builder_actions: {
+            AddImageAction,
+            RemoveAllImagesAction,
+            SetImageGalleryLayoutAction,
+            SetImageGalleryColumnsAction,
+            SetCarouselSpeedAction,
+        },
         system_classes: ["o_empty_gallery_alert"],
         get_gallery_items_handlers: this.getGalleryItems.bind(this),
         reorder_items_handlers: this.reorderGalleryItems.bind(this),
-        on_remove_handlers: this.onRemove.bind(this),
-        after_remove_handlers: this.afterRemove.bind(this),
+        on_will_remove_handlers: this.onWillRemove.bind(this),
+        on_removed_handlers: this.onRemoved.bind(this),
         on_snippet_dropped_handlers: ({ snippetEl }) => {
             const carousels = snippetEl.querySelectorAll(".s_image_gallery .carousel");
             this.addCarouselListener(carousels);
         },
     };
-
-    getActions() {
-        return {
-            addImage: this.addImageAction,
-            removeAllImages: {
-                apply: ({ editingElement: el }) => {
-                    const containerEl = el.querySelector(
-                        ".container, .container-fluid, .o_container_small"
-                    );
-                    for (const subEl of containerEl.querySelectorAll(
-                        ":scope > *:not(.o_empty_gallery_alert)"
-                    )) {
-                        subEl.remove();
-                    }
-                },
-            },
-            setImageGalleryLayout: {
-                load: ({ editingElement }) => this.processImages(editingElement),
-                apply: ({ editingElement, params: { mainParam: mode }, loadResult }) => {
-                    if (mode !== this.getMode(editingElement)) {
-                        this.setImages(editingElement, mode, loadResult.images);
-                        this.restoreSelection(loadResult.imageToSelect);
-                    }
-                },
-                isApplied: ({ editingElement, params: { mainParam: mode } }) =>
-                    mode === this.getMode(editingElement),
-            },
-            setImageGalleryColumns: {
-                load: ({ editingElement }) => this.processImages(editingElement),
-                apply: ({ editingElement, params: { mainParam: columns }, loadResult }) => {
-                    if (columns !== this.getColumns(editingElement)) {
-                        editingElement.dataset.columns = columns;
-                        this.setImages(
-                            editingElement,
-                            this.getMode(editingElement),
-                            loadResult.images
-                        );
-                        this.restoreSelection(loadResult.imageToSelect);
-                    }
-                },
-                isApplied: ({ editingElement, params: { mainParam: columns } }) =>
-                    columns === this.getColumns(editingElement),
-            },
-            setCarouselSpeed: {
-                apply: ({ editingElement, value }) => {
-                    editingElement.dataset.bsInterval = value * 1000;
-                },
-                getValue: ({ editingElement }) => editingElement.dataset.bsInterval / 1000,
-            },
-        };
-    }
 
     setup() {
         const slideshowCarousels = this.document.querySelectorAll(".s_image_gallery .carousel");
@@ -97,12 +60,10 @@ class ImageGalleryOption extends Plugin {
         }
     }
 
-    restoreSelection(imageToSelect) {
-        if (imageToSelect && !this.dependencies.history.getIsPreviewing()) {
-            // We want to update the container to the equivalent cloned image.
-            // This has to be done in the new step so we manually add a step
-            this.dependencies.history.addStep();
-            this.dependencies["builder-options"].updateContainers(imageToSelect);
+    restoreSelection(imageToSelect, isPreviewing) {
+        if (imageToSelect && !isPreviewing) {
+            // Activate the containers of the equivalent cloned image.
+            this.dependencies["builderOptions"].setNextTarget(imageToSelect);
         }
     }
 
@@ -151,39 +112,9 @@ class ImageGalleryOption extends Plugin {
 
                 // Activate the active image.
                 const activeImageEl = galleryEl.querySelector(".carousel-item.active img");
-                this.dependencies["builder-options"].setNextTarget(activeImageEl);
+                this.dependencies["builderOptions"].setNextTarget(activeImageEl);
             }
         }
-    }
-
-    get addImageAction() {
-        return {
-            load: async ({ editingElement }) => {
-                let selectedImages;
-                await new Promise((resolve) => {
-                    const onClose = this.dependencies.media.openMediaDialog({
-                        onlyImages: true,
-                        multiImages: true,
-                        node: editingElement,
-                        save: (images) => {
-                            selectedImages = images;
-                            resolve();
-                        },
-                    });
-                    onClose.then(resolve);
-                });
-                if (!selectedImages) {
-                    return [];
-                }
-                return this.processImages(editingElement, selectedImages);
-            },
-            apply: ({ editingElement, loadResult: { images } }) => {
-                if (images && images.length) {
-                    const mode = this.getMode(editingElement);
-                    this.setImages(editingElement, mode, images);
-                }
-            },
-        };
     }
 
     /**
@@ -192,7 +123,7 @@ class ImageGalleryOption extends Plugin {
      * @param {String('slideshow'|'masonry'|'grid'|'nomode')} mode
      * @param {Element[]} images
      */
-    async setImages(imageGalleryElement, mode, images) {
+    setImages(imageGalleryElement, mode, images) {
         if (mode !== this.getMode(imageGalleryElement)) {
             imageGalleryElement.classList.remove("o_nomode", "o_masonry", "o_grid", "o_slideshow");
             imageGalleryElement.classList.add(`o_${mode}`);
@@ -322,15 +253,24 @@ class ImageGalleryOption extends Plugin {
         slideshowEl.querySelectorAll("img").forEach((img, index) => {
             img.setAttribute("data-index", index);
         });
-
-        imageGalleryElement.style.height = window.innerHeight * 0.7 + "px";
+        if (images.length) {
+            imageGalleryElement.style.height = window.innerHeight * 0.7 + "px";
+            slideshowEl
+                .querySelector(".carousel .o_carousel_controllers")
+                ?.classList.remove("d-none");
+            slideshowEl.querySelector(".carousel .carousel-inner")?.classList.remove("d-none");
+        } else {
+            imageGalleryElement.style.removeProperty("height");
+            slideshowEl.querySelector(".carousel .o_carousel_controllers")?.classList.add("d-none");
+            slideshowEl.querySelector(".carousel .carousel-inner")?.classList.add("d-none");
+        }
         this.addDomListener(slideshowEl, "slid.bs.carousel", this.onCarouselSlid);
     }
 
     onCarouselSlid(ev) {
         // When the carousel slides, update the builder options to select the active image
         const activeImageEl = ev.target.querySelector(".carousel-item.active img");
-        this.dependencies["builder-options"].updateContainers(activeImageEl);
+        this.dependencies["builderOptions"].updateContainers(activeImageEl);
     }
 
     async processImages(editingElement, newImages = []) {
@@ -383,7 +323,7 @@ class ImageGalleryOption extends Plugin {
         const clonedImgs = [];
         const imgLoaded = [];
         let imageToSelect;
-        const currentContainers = this.dependencies["builder-options"].getContainers();
+        const currentContainers = this.dependencies["builderOptions"].getContainers();
         for (const image of imagesHolder) {
             // Only on Chrome: appended images are sometimes invisible
             // and not correctly loaded from cache, we use a clone of the
@@ -446,21 +386,113 @@ class ImageGalleryOption extends Plugin {
         );
     }
 
-    onRemove(elementToRemove) {
-        // If the removed element is an image from a gallery, store the gallery element for afterRemove
-        if (elementToRemove.matches(".s_image_gallery img")) {
-            this.imageRemovedGalleryElement = elementToRemove.closest(".s_image_gallery");
+    onWillRemove(toRemoveEl) {
+        // If the removed element is an image from a gallery, store the gallery
+        // element for `onRemoved`.
+        if (toRemoveEl.matches(".s_image_gallery img")) {
+            this.imageRemovedGalleryElement = toRemoveEl.closest(".s_image_gallery");
         }
     }
 
-    afterRemove(elementRemoved) {
-        // If the removed element is an image from a gallery, relayout the gallery
+    onRemoved() {
+        // If the removed element is an image from a gallery, relayout the
+        // gallery.
         if (this.imageRemovedGalleryElement) {
             const mode = this.getMode(this.imageRemovedGalleryElement);
             const images = this.getImages(this.imageRemovedGalleryElement);
             this.setImages(this.imageRemovedGalleryElement, mode, images);
             this.imageRemovedGalleryElement = undefined;
         }
+    }
+}
+
+export class AddImageAction extends BuilderAction {
+    static id = "addImage";
+    static dependencies = ["media", "imageGalleryOption"];
+    async load({ editingElement }) {
+        let selectedImages;
+        await new Promise((resolve) => {
+            const onClose = this.dependencies.media.openMediaDialog({
+                onlyImages: true,
+                multiImages: true,
+                save: (images) => {
+                    selectedImages = images;
+                    resolve();
+                },
+            });
+            onClose.then(resolve);
+        });
+        if (!selectedImages) {
+            return [];
+        }
+        return this.dependencies.imageGalleryOption.processImages(editingElement, selectedImages);
+    }
+    apply({ editingElement, loadResult: { images } }) {
+        if (images && images.length) {
+            const mode = this.dependencies.imageGalleryOption.getMode(editingElement);
+            this.dependencies.imageGalleryOption.setImages(editingElement, mode, images);
+        }
+    }
+}
+export class RemoveAllImagesAction extends BuilderAction {
+    static id = "removeAllImages";
+    static dependencies = ["imageGalleryOption"];
+    apply({ editingElement: el }) {
+        const mode = this.dependencies.imageGalleryOption.getMode(el);
+        this.dependencies.imageGalleryOption.setImages(el, mode, []);
+    }
+}
+export class SetImageGalleryLayoutAction extends BuilderAction {
+    static id = "setImageGalleryLayout";
+    static dependencies = ["imageGalleryOption"];
+    load({ editingElement }) {
+        return this.dependencies.imageGalleryOption.processImages(editingElement);
+    }
+    apply({ isPreviewing, editingElement, params: { mainParam: mode }, loadResult }) {
+        if (mode !== this.dependencies.imageGalleryOption.getMode(editingElement)) {
+            this.dependencies.imageGalleryOption.setImages(editingElement, mode, loadResult.images);
+            this.dependencies.imageGalleryOption.restoreSelection(
+                loadResult.imageToSelect,
+                isPreviewing
+            );
+        }
+    }
+    isApplied({ editingElement, params: { mainParam: mode } }) {
+        return mode === this.dependencies.imageGalleryOption.getMode(editingElement);
+    }
+}
+export class SetImageGalleryColumnsAction extends BuilderAction {
+    static id = "setImageGalleryColumns";
+    static dependencies = ["imageGalleryOption"];
+    load({ editingElement }) {
+        return this.dependencies.imageGalleryOption.processImages(editingElement);
+    }
+    apply({ isPreviewing, editingElement, params: { mainParam: columns }, loadResult }) {
+        if (columns !== this.dependencies.imageGalleryOption.getColumns(editingElement)) {
+            editingElement.dataset.columns = columns;
+            this.dependencies.imageGalleryOption.setImages(
+                editingElement,
+                this.dependencies.imageGalleryOption.getMode(editingElement),
+                loadResult.images
+            );
+            this.dependencies.imageGalleryOption.restoreSelection(
+                loadResult.imageToSelect,
+                isPreviewing
+            );
+        }
+    }
+    isApplied({ editingElement, params: { mainParam: columns } }) {
+        return columns === this.dependencies.imageGalleryOption.getColumns(editingElement);
+    }
+}
+
+export class SetCarouselSpeedAction extends BuilderAction {
+    static id = "setCarouselSpeed";
+    apply({ editingElement, value }) {
+        editingElement.dataset.bsInterval = value * 1000;
+    }
+    getValue({ editingElement }) {
+        return editingElement.dataset.bsInterval / 1000;
     }
 }
 

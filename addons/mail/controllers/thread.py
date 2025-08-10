@@ -4,9 +4,9 @@ from datetime import datetime
 from markupsafe import Markup
 from werkzeug.exceptions import NotFound
 
-from odoo import http
+from odoo import _, http
+from odoo.exceptions import UserError
 from odoo.http import request
-from odoo.tools import frozendict
 from odoo.addons.mail.tools.discuss import add_guest_to_context, Store
 
 
@@ -30,6 +30,18 @@ class ThreadController(http.Controller):
                 if key in request.env[message_su.model or 'mail.thread']._get_allowed_access_params()
             },
         )
+
+    @classmethod
+    def _get_thread_with_access_for_post(cls, thread_model, thread_id, **kwargs):
+        """ Helper allowing to fetch thread with access when requesting 'create'
+        access on mail.message, aka rights to post on the document. Default
+        behavior is to rely on _mail_post_access but it might be customized.
+        See '_mail_get_operation_for_mail_message_operation'. """
+        thread_su = request.env[thread_model].sudo().browse(int(thread_id))
+        access_mode = thread_su._mail_get_operation_for_mail_message_operation('create')[thread_su]
+        if not access_mode:
+            return request.env[thread_model]  # match _get_thread_with_access void result
+        return cls._get_thread_with_access(thread_model, thread_id, mode=access_mode, **kwargs)
 
     @classmethod
     def _get_thread_with_access(cls, thread_model, thread_id, mode="read", **kwargs):
@@ -58,7 +70,7 @@ class ThreadController(http.Controller):
             messages.set_message_done()
         return {
             **res,
-            "data": Store(messages, for_current_user=True).get_result(),
+            "data": Store().add(messages).get_result(),
             "messages": messages.ids,
         }
 
@@ -125,7 +137,7 @@ class ThreadController(http.Controller):
         record.check_access("read")
         # find current model subtypes, add them to a dictionary
         subtypes = record._mail_get_message_subtypes()
-        store = Store(subtypes, ["name"]).add(follower, ["subtype_ids"])
+        store = Store().add(subtypes, ["name"]).add(follower, ["subtype_ids"])
         return {
             "store_data": store.get_result(),
             "subtype_ids": subtypes.sorted(
@@ -167,10 +179,11 @@ class ThreadController(http.Controller):
     @http.route("/mail/message/post", methods=["POST"], type="jsonrpc", auth="public")
     @add_guest_to_context
     def mail_message_post(self, thread_model, thread_id, post_data, context=None, **kwargs):
-        guest = request.env["mail.guest"]._get_guest_from_context()
-        guest.env["ir.attachment"].browse(post_data.get("attachment_ids", []))._check_attachments_access(
-            kwargs.get("attachment_tokens")
-        )
+        attachments = request.env["ir.attachment"].browse(post_data.get("attachment_ids", []))
+        if not attachments._has_attachments_ownership(kwargs.get("attachment_tokens")):
+            raise UserError(
+                _("One or more attachments do not exist, or you do not have the rights to access them.")
+            )
         store = Store()
         request.update_context(message_post_store=store)
         if context:
@@ -189,8 +202,7 @@ class ThreadController(http.Controller):
                 'last_used': datetime.now(),
                 'ids': canned_response_ids,
             })
-        # TDE todo: should rely on '_get_mail_message_access'
-        thread = self._get_thread_with_access(thread_model, thread_id, mode=request.env[thread_model]._mail_post_access, **kwargs)
+        thread = self._get_thread_with_access_for_post(thread_model, thread_id, **kwargs)
         if not thread:
             raise NotFound()
         if not self._get_thread_with_access(thread_model, thread_id, mode="write"):
@@ -202,20 +214,23 @@ class ThreadController(http.Controller):
             }
         # sudo: mail.thread - users can post on accessible threads
         message = thread.sudo().message_post(**self._prepare_post_data(post_data, thread, **kwargs))
-        return store.add(message, for_current_user=True).get_result()
+        return store.add(message).get_result()
 
     @http.route("/mail/message/update_content", methods=["POST"], type="jsonrpc", auth="public")
     @add_guest_to_context
     def mail_message_update_content(self, message_id, body, attachment_ids, attachment_tokens=None, partner_ids=None, **kwargs):
-        guest = request.env["mail.guest"]._get_guest_from_context()
-        guest.env["ir.attachment"].browse(attachment_ids)._check_attachments_access(attachment_tokens)
+        attachments = request.env["ir.attachment"].browse(attachment_ids)
+        if not attachments._has_attachments_ownership(attachment_tokens):
+            raise UserError(
+                _("One or more attachments do not exist, or you do not have the rights to access them.")
+            )
         message = self._get_message_with_access(message_id, mode="create", **kwargs)
         if not message or not self._can_edit_message(message, **kwargs):
             raise NotFound()
         # sudo: mail.message - access is checked in _get_with_access and _can_edit_message
         message = message.sudo()
         body = Markup(body) if body else body  # may contain HTML such as @mentions
-        thread = guest.env[message.model].browse(message.res_id)
+        thread = request.env[message.model].browse(message.res_id)
         update_data = {
             "attachment_ids": attachment_ids,
             "body": body,
@@ -230,7 +245,7 @@ class ThreadController(http.Controller):
                 if key in thread._get_allowed_message_update_params()
             }
         )
-        return Store(message, for_current_user=True).get_result()
+        return Store().add(message).get_result()
 
     # side check for access
     # ------------------------------------------------------------
@@ -239,15 +254,11 @@ class ThreadController(http.Controller):
     def _can_edit_message(cls, message, **kwargs):
         return message.sudo().is_current_user_or_guest_author or request.env.user._is_admin()
 
-    @classmethod
-    def _can_delete_attachment(cls, message, **kwargs):
-        return cls._can_edit_message(message, **kwargs)
-
     @http.route("/mail/thread/unsubscribe", methods=["POST"], type="jsonrpc", auth="user")
     def mail_thread_unsubscribe(self, res_model, res_id, partner_ids):
         thread = self.env[res_model].browse(res_id)
         thread.message_unsubscribe(partner_ids)
-        return Store(
+        return Store().add(
             thread, [], as_thread=True, request_list=["followers", "suggestedRecipients"]
         ).get_result()
 
@@ -255,6 +266,6 @@ class ThreadController(http.Controller):
     def mail_thread_subscribe(self, res_model, res_id, partner_ids):
         thread = self.env[res_model].browse(res_id)
         thread.message_subscribe(partner_ids)
-        return Store(
+        return Store().add(
             thread, [], as_thread=True, request_list=["followers", "suggestedRecipients"]
         ).get_result()

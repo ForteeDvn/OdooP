@@ -11,8 +11,6 @@ class AccountChartTemplate(models.AbstractModel):
         return {
             'property_account_receivable_id': 'l10n_ca_112110',
             'property_account_payable_id': 'l10n_ca_221110',
-            'property_stock_account_input_categ_id': 'l10n_ca_121130',
-            'property_stock_account_output_categ_id': 'l10n_ca_121140',
             'property_stock_valuation_account_id': 'l10n_ca_121120',
         }
 
@@ -27,7 +25,7 @@ class AccountChartTemplate(models.AbstractModel):
             'ON': ('hst_sale_tax_13', 'hst_purchase_tax_13'),
             'NB': ('hst_sale_tax_15', 'hst_purchase_tax_15'),
             'NL': ('hst_sale_tax_15', 'hst_purchase_tax_15'),
-            'NS': ('hst_sale_tax_15', 'hst_purchase_tax_15'),
+            'NS': ('hst_sale_tax_14', 'hst_purchase_tax_14'),
             'PE': ('hst_sale_tax_15', 'hst_purchase_tax_15'),
         }.get(self.env.company.state_id.code, ('gst_sale_tax_5', 'gst_purchase_tax_5'))
 

@@ -93,20 +93,9 @@ const {
  * @param {Iterable<AggregatedField>} aggregatedFields
  * @param {ModelRecordGroup} group
  * @param {ModelRecord[]} records
- * @param {Record<string, FieldDefinition>} fields
  */
-function aggregateFields(aggregatedFields, group, records, fields) {
+function aggregateFields(aggregatedFields, group, records) {
     for (const { fieldName, func, name } of aggregatedFields) {
-        if (fields[fieldName]?.currency_field) {
-            // Do not aggregate monetary fields with multiple currencies
-            const [firstCurrencyId, ...currencyIds] = records.map(
-                (record) => record[fields[fieldName].currency_field]
-            );
-            if (currencyIds.length && currencyIds.some((id) => id !== firstCurrencyId)) {
-                group[name] = false;
-                continue;
-            }
-        }
         group[name] = AGGREGATOR_FUNCTIONS[func](records, fieldName);
     }
 }
@@ -349,6 +338,9 @@ function getModelDefinition(previous, constructor) {
  * @param {string} [fieldNameSpec]
  */
 function getOrderByField({ _fields, _name }, fieldNameSpec) {
+    if (fieldNameSpec === "__count") {
+        return _fields["id"];
+    }
     const fieldName = fieldNameSpec?.split(":")[0] || ("sequence" in _fields ? "sequence" : "id");
     if (!(fieldName in _fields)) {
         throw fieldNotFoundError(_name, fieldName, "could not order records");
@@ -403,13 +395,13 @@ function getView(model, args, kwargs) {
     let [requestViewId, viewType] = args;
     if (!requestViewId) {
         const contextKey = `${viewType}_view_ref`;
-        if (contextKey in kwargs.context) {
+        if (kwargs.context && contextKey in kwargs.context) {
             requestViewId = kwargs.context[contextKey];
         }
     }
     const [arch, viewId] = findView(model, viewType, requestViewId);
-    const view = parseView(model, { arch, context: kwargs.context });
-    if (kwargs.options.toolbar) {
+    const view = parseView(model, { arch });
+    if (kwargs.options?.toolbar) {
         view.toolbar = model._toolbar;
     }
     if (viewId !== undefined) {
@@ -644,6 +636,40 @@ function isX2MField(field) {
 }
 
 /**
+ * @param {string} order
+ * @param {string[]} groupby
+ * @param {string[]} aggregates
+ */
+function getReadGroupOrder(order, groupby, aggregates) {
+    if (!order) {
+        return groupby.join(", ");
+    }
+    groupby = groupby.slice();
+    const orderSpecs = [];
+    for (const orderSpec of order.split(",")) {
+        const [fname, direction] = orderSpec.trim().split(" ");
+        if (fname == "__count") {
+            orderSpecs.push(`${fname} ${direction}`);
+            continue;
+        }
+        for (const groupbySpec of groupby) {
+            if (fname === groupbySpec || groupbySpec.startsWith(`${fname}:`)) {
+                groupby.splice(groupby.indexOf(groupbySpec), 1);
+                orderSpecs.push(`${groupbySpec} ${direction}`);
+                break;
+            }
+        }
+        for (const agg of aggregates) {
+            if (fname === agg || agg.startsWith(`${fname}:`)) {
+                orderSpecs.push(`${agg} ${direction}`);
+                break;
+            }
+        }
+    }
+    return [...orderSpecs, ...groupby].join(", ");
+}
+
+/**
  * Sorts the given list of records *IN PLACE* by the given field name. The
  * 'orderby' field name and sorting direction are determined by the optional
  * `orderBy` param, else the default orderBy field is applied (with "ASC").
@@ -702,9 +728,24 @@ function orderByField(model, orderBy, records) {
 
     // Actual sorting
     const sortedRecords = records.sort((r1, r2) => {
+        if (!Object.hasOwn(r1, fieldNameSpec) || !Object.hasOwn(r2, fieldNameSpec)) {
+            throw new MockServerError(
+                `Cannot order by ${fieldNameSpec} because the field/spec isn't not in the record/group`
+            );
+        }
         let v1 = r1[fieldNameSpec];
         let v2 = r2[fieldNameSpec];
         switch (field.type) {
+            case "integer": {
+                // For id fields grouped as [id, label]
+                if (Array.isArray(v1)) {
+                    v1 = v1[0];
+                }
+                if (Array.isArray(v2)) {
+                    v2 = v2[0];
+                }
+                break;
+            }
             case "boolean": {
                 v1 = Number(v1);
                 v2 = Number(v2);
@@ -745,7 +786,7 @@ function orderByField(model, orderBy, records) {
         } else {
             if (!["boolean", "number", "string"].includes(typeof v1) || typeof v1 !== typeof v2) {
                 throw new MockServerError(
-                    `cannot order by field "${field.name}" in model "${
+                    `cannot order by field "${fieldNameSpec}" in model "${
                         model._name
                     }": values must be of the same primitive type (got ${typeof v1} and ${typeof v2})`
                 );
@@ -795,11 +836,11 @@ function parseView(model, params) {
         if (node.nodeType !== Node.ELEMENT_NODE) {
             return false;
         }
-        ["required", "readonly", "invisible", "column_invisible"].forEach((attr) => {
+        for (const attr of ["required", "readonly", "invisible", "column_invisible"]) {
             if (/^(true|1)$/i.test(node.getAttribute(attr))) {
                 node.setAttribute(attr, "True");
             }
-        });
+        }
         const isField = getTag(node) === "field";
         const isGroupby = getTag(node) === "groupby";
         if (isField) {
@@ -1355,6 +1396,8 @@ const READ_GROUP_NUMBER_GRANULARITY = [
     "year_number",
 ];
 
+const MAX_NUMBER_OPENED_GROUPS = 10;
+
 // Regular expressions
 const R_AGGREGATE_FUNCTION = /(\w+):(\w+)/;
 const R_CAMEL_CASE = /([a-z])([A-Z])/g;
@@ -1560,7 +1603,7 @@ export class Model extends Array {
     _views = {};
 
     get env() {
-        return MockServer.current.env;
+        return MockServer.env;
     }
 
     // Default fields, common to all models
@@ -1749,8 +1792,8 @@ export class Model extends Array {
     }
 
     /**
-     * @param {Iterable<string>} fieldNames
-     * @param {Iterable<string>} attributes
+     * @param {Iterable<string>} [fieldNames]
+     * @param {Iterable<string>} [attributes]
      */
     fields_get(fieldNames, attributes) {
         const kwargs = getKwArgs(arguments, "allfields", "attributes");
@@ -1806,7 +1849,7 @@ export class Model extends Array {
 
         if (!groupby.length) {
             const group = { __extra_domain: [] };
-            aggregateFields(aggregatedFields, group, records, this._fields);
+            aggregateFields(aggregatedFields, group, records);
             return [group];
         }
 
@@ -1870,6 +1913,14 @@ export class Model extends Array {
                         }
                     } else {
                         group[groupbySpec] = false;
+                    }
+                } else if (fieldName === "id") {
+                    if (!value) {
+                        group[groupbySpec] = false;
+                    } else {
+                        const relatedRecord = this.env[this._name].find(({ id }) => id === value);
+                        const displayName = relatedRecord?.display_name || "";
+                        group[groupbySpec] = [value, displayName];
                     }
                 }
 
@@ -1937,7 +1988,7 @@ export class Model extends Array {
                     group.__extra_domain = [[fieldName, "=", value], ...group.__extra_domain];
                 }
             }
-            aggregateFields(aggregatedFields, group, groupRecords, this._fields);
+            aggregateFields(aggregatedFields, group, groupRecords);
             readGroupResult.push(group);
         }
 
@@ -1951,6 +2002,45 @@ export class Model extends Array {
         }
 
         return readGroupResult;
+    }
+
+    formatted_read_grouping_sets(domain, grouping_sets, aggregates, having, order) {
+        const kwargs = getKwArgs(
+            arguments,
+            "domain",
+            "grouping_sets",
+            "aggregates",
+            "having",
+            "order"
+        );
+        ({ domain, grouping_sets, aggregates, having, order } = kwargs);
+        const result = [];
+        for (const groupby of grouping_sets) {
+            let current_order = order;
+            if (order) {
+                const parts = [];
+                // Remove parts of order coming from other groupby spec from grouping_sets
+                for (const order_part of order.split(",")) {
+                    const fname = order_part.split(" ", 1)[0];
+                    if (groupby.includes(fname) || aggregates.includes(fname)) {
+                        parts.push(order_part);
+                    }
+                }
+                current_order = parts.join(",");
+            }
+            result.push(
+                this.formatted_read_group(
+                    domain,
+                    groupby,
+                    aggregates,
+                    having,
+                    null,
+                    null,
+                    current_order
+                )
+            );
+        }
+        return result;
     }
 
     /**
@@ -2511,10 +2601,11 @@ export class Model extends Array {
      * @param {number} [offset]
      * @param {number} [limit]
      * @param {string} [order]
+     * @param {boolean} [load=true]
      */
-    search_read(domain, fields, offset, limit, order) {
-        const kwargs = getKwArgs(arguments, "domain", "fields", "offset", "limit", "order");
-        ({ domain, fields, offset, limit, order } = kwargs);
+    search_read(domain, fields, offset, limit, order, load = true) {
+        const kwargs = getKwArgs(arguments, "domain", "fields", "offset", "limit", "order", "load");
+        ({ domain, fields, offset, limit, order, load } = kwargs);
 
         if (!fields?.length) {
             fields = Object.keys(this._fields);
@@ -2528,7 +2619,8 @@ export class Model extends Array {
         });
         return this.read(
             records.map((r) => r.id),
-            unique([...fields, "id"])
+            unique([...fields, "id"]),
+            load
         );
     }
 
@@ -2547,7 +2639,7 @@ export class Model extends Array {
         }
 
         // update value of relationnal fields pointing to the deleted records
-        for (const model of Object.values(MockServer.current.models)) {
+        for (const model of Object.values(MockServer.current._models)) {
             for (const [fieldName, field] of Object.entries(model._fields)) {
                 const coModel = getRelation(field);
                 if (coModel?._name === this._name) {
@@ -2617,7 +2709,19 @@ export class Model extends Array {
      * @param {number} [offset]
      * @param {string} [order]
      */
-    web_read_group(domain, groupby, aggregates, limit, offset, order) {
+    web_read_group(
+        domain,
+        groupby,
+        aggregates,
+        limit,
+        offset,
+        order,
+        auto_unfold,
+        opening_info,
+        unfold_read_specification,
+        unfold_read_default_limit,
+        groupby_read_specification
+    ) {
         const kwargs = getKwArgs(
             arguments,
             "domain",
@@ -2625,13 +2729,168 @@ export class Model extends Array {
             "aggregates",
             "limit",
             "offset",
-            "order"
+            "order",
+            "auto_unfold",
+            "opening_info",
+            "unfold_read_specification",
+            "unfold_read_default_limit",
+            "groupby_read_specification"
         );
-        ({ domain, groupby, aggregates, limit, offset, order } = kwargs);
+        ({
+            domain,
+            groupby,
+            aggregates,
+            limit,
+            offset,
+            order,
+            auto_unfold,
+            opening_info,
+            unfold_read_specification,
+            unfold_read_default_limit,
+            groupby_read_specification,
+        } = kwargs);
 
-        const groups = this.formatted_read_group(kwargs);
-        const allGroups = this.formatted_read_group(domain, groupby, []);
-        return { groups, length: allGroups.length };
+        // FIXME:
+        // - order not take in account for the formatted read group
+        aggregates = ["__count", ...aggregates];
+        const read_group_order = getReadGroupOrder(order, [groupby[0]], aggregates);
+        let groups = this.formatted_read_group(
+            domain,
+            [groupby[0]],
+            aggregates,
+            [],
+            null,
+            null,
+            read_group_order
+        );
+        const length = groups.length;
+        offset = offset || 0;
+        groups = groups.slice(offset, limit ? limit + offset : undefined);
+
+        this._openGroups(
+            groups,
+            domain,
+            groupby,
+            aggregates,
+            order,
+            opening_info,
+            auto_unfold,
+            {
+                specification: unfold_read_specification,
+                offset: 0,
+                limit: unfold_read_default_limit,
+                order: order,
+            },
+            groupby_read_specification
+        );
+
+        return { groups, length };
+    }
+
+    _openGroups(
+        groups,
+        mainDomain,
+        remainingGroupby,
+        aggregates,
+        order,
+        infoOpening,
+        autoUnfold,
+        webSearchArgs,
+        groupbyReadSpecification
+    ) {
+        let groupInfos = false;
+        if (infoOpening && infoOpening.length !== 0) {
+            groupInfos = Object.fromEntries(infoOpening.map((info) => [info.value, info]));
+        }
+        const previousGroupby = remainingGroupby[0];
+        const field = this._fields[previousGroupby.split(":")[0]];
+        let nbOpenedGroup = 0;
+
+        if (groupbyReadSpecification && Object.hasOwn(groupbyReadSpecification, previousGroupby)) {
+            const readSpec = groupbyReadSpecification[previousGroupby];
+            for (const group of groups) {
+                const groupbyValue = group[previousGroupby];
+                if (Array.isArray(groupbyValue)) {
+                    const id = groupbyValue[0];
+                    group.__values = this.env[field.relation].web_read([id], readSpec)[0];
+                } else {
+                    group.__values = { id: false };
+                }
+            }
+        }
+
+        for (const group of groups) {
+            let fold = false;
+            let foldInfo = false;
+            if (Object.hasOwn(group, "__fold")) {
+                fold = group.__fold;
+                foldInfo = true;
+                delete group.__fold;
+            }
+
+            if (nbOpenedGroup >= MAX_NUMBER_OPENED_GROUPS) {
+                continue;
+            }
+
+            const groupbyValue = group[previousGroupby];
+            const rawGroupbyValue = Array.isArray(groupbyValue) ? groupbyValue[0] : groupbyValue;
+
+            const argsRead = { ...webSearchArgs };
+            let subgroupOpeningInfo = null;
+            let extraDomain = [];
+            if (groupInfos && Object.hasOwn(groupInfos, rawGroupbyValue)) {
+                const groupInfo = groupInfos[rawGroupbyValue];
+                if (groupInfo.folded) {
+                    continue;
+                }
+                argsRead.limit = groupInfo.limit;
+                argsRead.offset = groupInfo.offset;
+                extraDomain = groupInfo.progressbar_domain || [];
+                subgroupOpeningInfo = groupInfo.groups;
+            } else if ((!foldInfo && !autoUnfold) || fold || (field.relation && !groupbyValue)) {
+                continue;
+            }
+
+            nbOpenedGroup += 1;
+            if (remainingGroupby.length == 1) {
+                if (argsRead.offset && argsRead.offset >= group.__count) {
+                    group.__offset = 0;
+                    argsRead.offset = 0;
+                }
+                const groupDomain = [...group.__extra_domain, ...mainDomain, ...extraDomain];
+                group.__records = this.web_search_read(
+                    groupDomain,
+                    ...Object.values(argsRead)
+                ).records;
+            } else {
+                const groupDomain = [...group.__extra_domain, ...mainDomain];
+
+                let groups = this.formatted_read_group(
+                    groupDomain,
+                    [remainingGroupby[1]],
+                    aggregates,
+                    [],
+                    null,
+                    null,
+                    getReadGroupOrder(order, [remainingGroupby[1]], aggregates)
+                );
+                const length = groups.length;
+                groups = groups.slice(argsRead.offset ? argsRead.offset - 1 : 0, argsRead.limit);
+                group.__groups = { groups, length };
+
+                this._openGroups(
+                    groups,
+                    groupDomain,
+                    remainingGroupby.slice(1),
+                    aggregates,
+                    order,
+                    subgroupOpeningInfo,
+                    0,
+                    webSearchArgs,
+                    groupbyReadSpecification
+                );
+            }
+        }
     }
 
     /**
@@ -2676,6 +2935,36 @@ export class Model extends Array {
             ids = nextId;
         }
         return this.web_read(ids, specification);
+    }
+
+    /**
+     * @param {number[]} ids - List of record IDs to update
+     * @param {Partial<ModelRecord>[]} values - List of value dicts (same length/order as `ids`)
+     * @param {Record<string, any>} specification - Fields to return after save
+     * @returns {any[]} - List of saved records
+     */
+    web_save_multi(ids, values, specification) {
+        const kwargs = getKwArgs(arguments, "ids", "values", "specification");
+        ({ ids, values, specification } = kwargs);
+
+        if (!Array.isArray(ids) || !Array.isArray(values) || ids.length !== values.length) {
+            throw new Error("web_save_multi requires `ids` and `values` of the same length.");
+        }
+
+        const results = [];
+
+        for (let i = 0; i < ids.length; i++) {
+            const id = ids[i];
+            const val = values[i];
+            const res = this.web_save([id], val, specification);
+            if (Array.isArray(res)) {
+                results.push(...res);
+            } else {
+                results.push(res);
+            }
+        }
+
+        return results;
     }
 
     /**
@@ -2750,6 +3039,7 @@ export class Model extends Array {
     //-------------------------------------------------------------------------
 
     /**
+     * @private
      * @param {Record<string, ModelRecord>} [originalRecords={}]
      */
     _applyComputesAndValidate(originalRecords = {}) {
@@ -2783,6 +3073,7 @@ export class Model extends Array {
     }
 
     /**
+     * @private
      * @param {ModelRecord} record
      * @param {Context} [context]
      */
@@ -2799,7 +3090,7 @@ export class Model extends Array {
             }
             if (fieldName === "create_uid") {
                 // "Created by" field
-                if ("res.users" in MockServer.current.models) {
+                if ("res.users" in MockServer.current._models) {
                     record[fieldName] = this.env.uid;
                 }
                 continue;
@@ -2818,6 +3109,9 @@ export class Model extends Array {
         }
     }
 
+    /**
+     * @private
+     */
     _compute_display_name() {
         if (this._rec_name) {
             for (const record of this) {
@@ -2832,6 +3126,7 @@ export class Model extends Array {
     }
 
     /**
+     * @private
      * @param {string} fieldName
      */
     _compute_related_field(fieldName) {
@@ -2860,6 +3155,7 @@ export class Model extends Array {
      * that if we have an 'active' field, we implicitely add active = true in
      * the domain.
      *
+     * @private
      * @param {DomainListRepr} [domain]
      * @param {{ active_test?: boolean }} [options]
      */
@@ -2953,6 +3249,7 @@ export class Model extends Array {
     }
 
     /**
+     * @private
      * @param {ModelRecord} record
      * @param {string[]} fieldNames
      * @returns {[any, FieldType]}
@@ -2983,11 +3280,15 @@ export class Model extends Array {
         return [value, currentField?.type];
     }
 
+    /**
+     * @private
+     */
     _getNextId() {
         return Math.max(0, ...this.map((record) => record?.id || 0)) + 1;
     }
 
     /**
+     * @private
      * @param {FieldDefinition} field
      * @param {ModelRecord} record
      */
@@ -3004,6 +3305,7 @@ export class Model extends Array {
     }
 
     /**
+     * @private
      * @param {MaybeIterable<number>} idOrIds
      * @param {Iterable<string>} [fnames=[]]
      * @param {string | false} [load="_classic_read"]
@@ -3104,6 +3406,7 @@ export class Model extends Array {
     }
 
     /**
+     * @private
      * @param {SearchParams} params
      */
     _search(params) {
@@ -3120,6 +3423,7 @@ export class Model extends Array {
     }
 
     /**
+     * @private
      * @param {Record<string, any>} spec
      * @param {ModelRecord[]} records
      */
@@ -3220,6 +3524,7 @@ export class Model extends Array {
     }
 
     /**
+     * @private
      * @param {ModelRecord} values
      * @param {number} id
      */

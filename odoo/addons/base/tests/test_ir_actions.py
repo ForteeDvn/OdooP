@@ -592,9 +592,11 @@ ZeroDivisionError: division by zero""" % self.test_server_action.id
         with patch.object(requests, 'post', _patched_post), mute_logger('odoo.addons.base.models.ir_actions'):
             # first run: 200
             self.action.with_context(self.context).run()
+            self.env.cr.postcommit.run()  # webhooks run in postcommit
             # second run: 400, should *not* raise but
             # should warn in logs (hence mute_logger)
             self.action.with_context(self.context).run()
+            self.env.cr.postcommit.run()  # webhooks run in postcommit
         self.assertEqual(num_requests, 2)
 
     def test_90_convert_to_float(self):
@@ -948,7 +950,7 @@ class TestCustomFieldsPostInstall(TestCommonCustomFields):
         self.env.cr.execute("UPDATE ir_model_fields SET name = 'foo' WHERE id = %s", [field.id])
         with self.assertLogs('odoo.registry') as log_catcher:
             # Trick to reload the registry. The above rename done through SQL didn't reload the registry. This will.
-            self.env.registry._setup_models__(self.cr)
+            self.env.registry._setup_models__(self.cr, [self.MODEL])
             self.assertIn(
                 f'The field `{field.name}` is not defined in the `{field.model}` Python class', log_catcher.output[0]
             )

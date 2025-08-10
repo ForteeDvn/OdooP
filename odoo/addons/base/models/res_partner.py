@@ -1,15 +1,12 @@
-# -*- coding: utf-8 -*-
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from __future__ import annotations
 
 import base64
 import collections
 import datetime
-import hashlib
 import pytz
 import re
 
-import requests
 from collections import defaultdict
 from random import randint
 from werkzeug import urls
@@ -78,7 +75,7 @@ class FormatAddressMixin(models.AbstractModel):
         # consider the country of the user, not the country of the partner we want to display
         address_view_id = self.env.company.country_id.address_view_id.sudo()
         address_format = self.env.company.country_id.address_format
-        if address_view_id and not self._context.get('no_address_format') and (not address_view_id.model or address_view_id.model == self._name):
+        if address_view_id and not self.env.context.get('no_address_format') and (not address_view_id.model or address_view_id.model == self._name):
             #render the partner address accordingly to address_view_id
             for address_node in arch.xpath("//div[hasclass('o_address_format')]"):
                 Partner = self.env['res.partner'].with_context(no_address_format=True)
@@ -94,7 +91,7 @@ class FormatAddressMixin(models.AbstractModel):
                 if new_address_node is not None:
                     sub_arch = new_address_node
                 address_node.getparent().replace(address_node, sub_arch)
-        elif address_format and not self._context.get('no_address_format'):
+        elif address_format and not self.env.context.get('no_address_format'):
             # For the zip, city and state fields we need to move them around in order to follow the country address format.
             # The purpose of this is to help the user by following a format he is used to.
             city_line = [self._extract_fields_from_address(line) for line in address_format.split('\n') if 'city' in line]
@@ -129,7 +126,7 @@ class FormatAddressMixin(models.AbstractModel):
         makes the view cache dependent on the company.
         Different companies could use each a different address view"""
         key = super()._get_view_cache_key(view_id, view_type, **options)
-        return key + (self.env.company, self._context.get('no_address_format'),)
+        return key + (self.env.company, self.env.context.get('no_address_format'))
 
     @api.model
     def _get_view(self, view_id=None, view_type='form', **options):
@@ -187,7 +184,7 @@ class ResPartnerCategory(models.Model):
 class ResPartner(models.Model):
     _name = 'res.partner'
     _description = 'Contact'
-    _inherit = ['format.address.mixin', 'format.vat.label.mixin', 'avatar.mixin']
+    _inherit = ['format.address.mixin', 'format.vat.label.mixin', 'avatar.mixin', 'properties.base.definition.mixin']
     _order = "complete_name ASC, id DESC"
     _rec_names_search = ['complete_name', 'email', 'ref', 'vat', 'company_registry']  # TODO vat must be sanitized the same way for storing/searching
     _allow_sudo_commands = False
@@ -197,17 +194,17 @@ class ResPartner(models.Model):
     _complete_name_displayed_types = ('invoice', 'delivery', 'other')
 
     def _default_category(self):
-        return self.env['res.partner.category'].browse(self._context.get('category_id'))
+        return self.env['res.partner.category'].browse(self.env.context.get('category_id'))
 
     @api.model
-    def default_get(self, default_fields):
+    def default_get(self, fields):
         """Add the company of the parent as default if we are creating a child partner. """
-        values = super().default_get(default_fields)
-        if 'parent_id' in default_fields and values.get('parent_id'):
+        values = super().default_get(fields)
+        if 'parent_id' in fields and values.get('parent_id'):
             parent = self.browse(values.get('parent_id'))
             values['company_id'] = parent.company_id.id
         # protection for `default_type` values leaking from menu action context (e.g. for crm's email)
-        if 'type' in default_fields and values.get('type'):
+        if 'type' in fields and values.get('type'):
             if values['type'] not in self._fields['type'].get_values(self.env):
                 values['type'] = None
         return values
@@ -222,12 +219,14 @@ class ResPartner(models.Model):
                             compute='_compute_lang', readonly=False, store=True,
                             help="All the emails and documents sent to this contact will be translated in this language.")
     active_lang_count = fields.Integer(compute='_compute_active_lang_count')
-    tz = fields.Selection(_tzs, string='Timezone', default=lambda self: self._context.get('tz'),
+    tz = fields.Selection(_tzs, string='Timezone', default=lambda self: self.env.context.get('tz'),
                           help="When printing documents and exporting/importing data, time values are computed according to this timezone.\n"
                                "If the timezone is not set, UTC (Coordinated Universal Time) is used.\n"
                                "Anywhere else, time values are computed according to the time offset of your web client.")
 
     tz_offset = fields.Char(compute='_compute_tz_offset', string='Timezone offset')
+    # Warning: user_id is a Salesperson, not the inverse of partner_id in res.users.
+    # For the latter, see user_ids and main_user_id.
     user_id: ResUsers = fields.Many2one(
         'res.users', string='Salesperson',
         compute='_compute_user_id',
@@ -284,7 +283,14 @@ class ResPartner(models.Model):
         compute='_compute_company_type', inverse='_write_company_type')
     company_id: ResCompany = fields.Many2one('res.company', 'Company', index=True)
     color = fields.Integer(string='Color Index', default=0)
-    user_ids: ResUsers = fields.One2many('res.users', 'partner_id', string='Users', auto_join=True)
+    user_ids: ResUsers = fields.One2many('res.users', 'partner_id', string='Users', bypass_search_access=True)
+    main_user_id: ResUsers = fields.Many2one(
+        "res.users",
+        string="Main User",
+        compute="_compute_main_user_id",
+        help="There can be several users related to the same partner. "
+        "When a single user is needed, this field attempts to find the most appropriate one.",
+    )
     partner_share = fields.Boolean(
         'Share Partner', compute='_compute_partner_share', store=True,
         help="Either customer (not a user), either shared user. Indicated the current partner is a customer without "
@@ -410,6 +416,22 @@ class ResPartner(models.Model):
         """ Synchronize sales rep with parent if partner is a person """
         for partner in self.filtered(lambda partner: not partner.user_id and partner.company_type == 'person' and partner.parent_id.user_id):
             partner.user_id = partner.parent_id.user_id
+
+    @api.depends_context("uid")
+    @api.depends("user_ids.active", "user_ids.share")
+    def _compute_main_user_id(self):
+        for partner in self:
+            if self.env.user.partner_id == partner:
+                partner.main_user_id = self.env.user
+                continue
+            users = partner.user_ids.filtered(lambda u: u.active).with_prefetch(self.user_ids.ids)
+            # Special case for OdooBot as its user might be archived.
+            if not users and partner.id == self.env["ir.model.data"]._xmlid_to_res_id("base.partner_root"):
+                partner.main_user_id = self.env["ir.model.data"]._xmlid_to_res_id("base.user_root")
+                continue
+            partner.main_user_id = users.sorted(
+                lambda u: (not u.share, -u.id), reverse=True,
+            )[:1]
 
     @api.depends('user_ids.share', 'user_ids.active')
     def _compute_partner_share(self):
@@ -988,32 +1010,36 @@ class ResPartner(models.Model):
         'show_email', 'show_vat', 'lang', 'formatted_display_name'
     )
     def _compute_display_name(self):
+        type_description = dict(self._fields['type']._description_selection(self.env))
         for partner in self:
-            if partner._context.get("formatted_display_name"):
+            if partner.env.context.get("formatted_display_name"):
                 name = partner.name or ''
                 if partner.parent_id or partner.company_name:
-                    name = f"{partner.company_name or partner.parent_id.name} \t --{partner.name}--"
+                    name = (f"{partner.company_name or partner.parent_id.name} \t "
+                            f"--{partner.name or type_description.get(partner.type, '')}--")
 
-                if partner._context.get('show_email') and partner.email:
+                if partner.env.context.get('show_email') and partner.email:
                     name = f"{name} \t --{partner.email}--"
-                elif partner._context.get('partner_show_db_id'):
+                elif partner.env.context.get('partner_show_db_id'):
                     name = f"{name} \t --{partner.id}--"
 
             else:
                 name = partner.with_context(lang=self.env.lang)._get_complete_name()
-                if partner._context.get('partner_show_db_id'):
+                if partner.env.context.get('partner_show_db_id'):
                     name = f"{name} ({partner.id})"
-                if partner._context.get('show_email') and partner.email:
+                if partner.env.context.get('show_email') and partner.email:
                     name = f"{name} <{partner.email}>"
-                if partner._context.get('show_address'):
+                if partner.env.context.get('show_address'):
                     name = name + "\n" + partner._display_address(without_company=True)
 
-                if partner._context.get('show_vat') and partner.vat:
-                    if partner._context.get('show_address'):
+                if partner.env.context.get('show_vat') and partner.vat:
+                    if partner.env.context.get('show_address'):
                         name = f"{name} \n {partner.vat}"
                     else:
                         name = f"{name} - {partner.vat}"
 
+            # Remove extra empty lines
+            name = re.sub(r'\s+\n', '\n', name)
             partner.display_name = name.strip()
 
     @api.model
@@ -1024,13 +1050,13 @@ class ResPartner(models.Model):
             If only an email address is received and that the regex cannot find
             a name, the name will have the email value.
             If 'force_email' key in context: must find the email address. """
-        default_type = self._context.get('default_type')
+        default_type = self.env.context.get('default_type')
         if default_type and default_type not in self._fields['type'].get_values(self.env):
-            context = dict(self._context)
+            context = dict(self.env.context)
             context.pop('default_type')
             self = self.with_context(context)
         name, email_normalized = tools.parse_contact_from_email(name)
-        if self._context.get('force_email') and not email_normalized:
+        if self.env.context.get('force_email') and not email_normalized:
             raise ValidationError(_("Couldn't create contact without email address!"))
 
         create_values = {self._rec_name: name or email_normalized}
@@ -1162,8 +1188,8 @@ class ResPartner(models.Model):
     @api.model
     def get_import_templates(self):
         return [{
-            'label': _('Import Template for Customers'),
-            'template': '/base/static/xls/res_partner.xlsx'
+            'label': _('Import Template for Contacts'),
+            'template': '/base/static/xls/contacts_import_template.xlsx',
         }]
 
     @api.model

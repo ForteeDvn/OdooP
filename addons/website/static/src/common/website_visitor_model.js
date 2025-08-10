@@ -11,10 +11,11 @@ export class WebsiteVisitor extends Record {
         },
     });
     country_id = fields.One("res.country");
+    discuss_channel_ids = fields.Many("Thread");
     /** @type {string} */
     display_name;
     lang_id = fields.One("res.lang");
-    partner_id = fields.One("Persona");
+    partner_id = fields.One("res.partner");
     website_id = fields.One("website");
 }
 

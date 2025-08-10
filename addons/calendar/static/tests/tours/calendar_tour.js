@@ -1,6 +1,6 @@
 import { waitFor } from "@odoo/hoot-dom";
 import { registry } from "@web/core/registry";
-import { stepUtils } from "@web_tour/tour_service/tour_utils";
+import { stepUtils } from "@web_tour/tour_utils";
 
 const todayDate = function () {
     const now = new Date();
@@ -29,6 +29,11 @@ registry.category("web_tour.tours").add("calendar_appointments_hour_tour", {
             trigger: "#name_0",
             content: "Give a name to the new event",
             run: "edit TEST EVENT",
+        },
+        {
+            trigger: "div[name='start'] button",
+            content: "Open the date picker",
+            run: "click",
         },
         {
             trigger: "#start_0",

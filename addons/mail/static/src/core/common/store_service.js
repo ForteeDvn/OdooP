@@ -14,6 +14,7 @@ import { session } from "@web/session";
 import { browser } from "@web/core/browser/browser";
 import { loader } from "@web/core/emoji_picker/emoji_picker";
 import { patch } from "@web/core/utils/patch";
+import { isMobileOS } from "@web/core/browser/feature_detection";
 
 /**
  * @typedef {{isSpecial: boolean, channel_types: string[], label: string, displayName: string, description: string}} SpecialMention
@@ -24,9 +25,7 @@ let temporaryIdOffset = 0.01;
 
 export const pyToJsModels = {
     "discuss.channel": "Thread",
-    "mail.guest": "Persona",
     "mail.thread": "Thread",
-    "res.partner": "Persona",
 };
 
 export const addFieldsByPyModel = {
@@ -64,13 +63,14 @@ patch(storeInsertFns, {
 export class Store extends BaseStore {
     static FETCH_DATA_DEBOUNCE_DELAY = 1;
     static OTHER_LONG_TYPING = 60000;
+    static IM_STATUS_DEBOUNCE_DELAY = 1000;
 
     FETCH_LIMIT = 30;
     DEFAULT_AVATAR = "/mail/static/src/img/smiley/avatar.jpg";
     isReady = new Deferred();
     /** This is the current logged partner / guest */
-    self_partner = fields.One("Persona");
-    self_guest = fields.One("Persona");
+    self_partner = fields.One("res.partner");
+    self_guest = fields.One("mail.guest");
     get self() {
         return this.self_partner || this.self_guest;
     }
@@ -88,7 +88,12 @@ export class Store extends BaseStore {
      * public page.
      */
     inPublicPage = false;
-    odoobot = fields.One("Persona");
+    odoobot = fields.One("res.partner");
+    useMobileView = fields.Attr(undefined, {
+        compute() {
+            return this.store.env.services.ui.isSmall || isMobileOS();
+        },
+    });
     users = {};
     /** @type {number} */
     internalUserGroupId;
@@ -328,9 +333,13 @@ export class Store extends BaseStore {
     }
 
     _fetchStoreDataRpc(fetchParams) {
+        const context = {
+            ...user.context,
+            allowed_company_ids: user.allowedCompanies.map((c) => c.id),
+        };
         return rpc(
             this.fetchReadonly ? "/mail/data" : "/mail/action",
-            { fetch_params: fetchParams, context: user.context },
+            { fetch_params: fetchParams, context },
             { silent: this.fetchSilent }
         );
     }
@@ -355,9 +364,13 @@ export class Store extends BaseStore {
     }
 
     handleClickOnLink(ev, thread) {
-        const model = ev.target.dataset.oeModel;
-        const id = Number(ev.target.dataset.oeId);
-        if (ev.target.closest(".o_channel_redirect") && model && id) {
+        const link = ev.target.closest("a");
+        if (!link) {
+            return;
+        }
+        const model = link.dataset.oeModel;
+        const id = Number(link.dataset.oeId);
+        if (link.classList.contains("o_channel_redirect") && model && id) {
             ev.preventDefault();
             this.Thread.getOrFetch({ model, id }).then((thread) => {
                 if (thread) {
@@ -369,10 +382,35 @@ export class Store extends BaseStore {
                 }
             });
             return true;
-        } else if (ev.target.closest(".o_mail_redirect") && id) {
+        } else if (link.classList.contains("o_mail_redirect") && id) {
             ev.preventDefault();
             this.openChat({ partnerId: id });
             return true;
+        } else if (link.classList.contains("o_message_redirect_transformed") && id) {
+            const message = this["mail.message"].get(id);
+            const targetThread = message?.thread;
+            if (targetThread) {
+                targetThread.checkReadAccess().then((hasAccess) => {
+                    if (hasAccess) {
+                        targetThread.highlightMessage = message;
+                        const wasOpen = targetThread.open({ focus: true });
+                        if (!wasOpen) {
+                            window.open(link.href);
+                        }
+                    } else {
+                        if (this.self_partner) {
+                            this.env.services.notification.add(
+                                _t("You do not have the permission to access this thread."),
+                                { type: "warning" }
+                            );
+                        } else {
+                            window.open(link.href);
+                        }
+                    }
+                });
+                ev.preventDefault();
+                return true;
+            }
         }
         return false;
     }
@@ -450,12 +488,7 @@ export class Store extends BaseStore {
 
     getMentionsFromText(
         body,
-        {
-            mentionedChannels = [],
-            mentionedPartners = [],
-            mentionedRoles = [],
-            specialMentions = [],
-        } = {}
+        { mentionedChannels = [], mentionedPartners = [], mentionedRoles = [] } = {}
     ) {
         const validMentions = {};
         validMentions.threads = mentionedChannels.filter((thread) => {
@@ -535,7 +568,7 @@ export class Store extends BaseStore {
             thread_model: thread.model,
         };
         if (attachments.length) {
-            params.attachment_tokens = attachments.map((attachment) => attachment.access_token);
+            params.attachment_tokens = attachments.map((attachment) => attachment.ownership_token);
         }
         if (cannedResponseIds?.length) {
             params.canned_response_ids = cannedResponseIds;
@@ -593,8 +626,8 @@ export class Store extends BaseStore {
             partnerId = user.partner_id;
         }
         if (partnerId) {
-            const partner = this.Persona.insert({ id: partnerId, type: "partner" });
-            if (!partner.userId) {
+            const partner = this["res.partner"].insert({ id: partnerId });
+            if (!partner.main_user_id) {
                 const [userId] = await this.env.services.orm.silent.search(
                     "res.users",
                     [["partner_id", "=", partnerId]],
@@ -607,7 +640,9 @@ export class Store extends BaseStore {
                     );
                     return;
                 }
-                partner.userId = userId;
+                if (!partner.main_user_id) {
+                    partner.main_user_id = userId;
+                }
             }
             return partner;
         }
@@ -678,7 +713,7 @@ export const storeService = {
          * these values will still be executed immediately. Providing a dummy default is enough to
          * avoid crashes, the actual values being filled at livechat init when they are necessary.
          */
-        store.self_guest ??= { id: -1, type: "guest" };
+        store.self_guest ??= { id: -1 };
         store.settings ??= {};
         store.initialize();
         store.onStarted();

@@ -12,7 +12,7 @@ from markupsafe import Markup
 from markupsafe import escape as markup_escape
 from psycopg2.extras import Json as PsycopgJson
 
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.netsvc import COLOR_PATTERN, DEFAULT, GREEN, RED, ColoredFormatter
 from odoo.tools import SQL, html_normalize, html_sanitize, html2plaintext, is_html_empty, plaintext2html, sql
 from odoo.tools.misc import OrderedSet, SENTINEL, Sentinel
@@ -64,9 +64,9 @@ class BaseString(Field[str | typing.Literal[False]]):
     def _convert_db_column(self, model, column):
         # specialized implementation for converting from/to translated fields
         if self.translate or column['udt_name'] == 'jsonb':
-            sql.convert_column_translatable(model._cr, model._table, self.name, self.column_type[1])
+            sql.convert_column_translatable(model.env.cr, model._table, self.name, self.column_type[1])
         else:
-            sql.convert_column(model._cr, model._table, self.name, self.column_type[1])
+            sql.convert_column(model.env.cr, model._table, self.name, self.column_type[1])
 
     def get_trans_terms(self, value):
         """ Return the sequence of terms to translate found in `value`. """
@@ -383,8 +383,8 @@ class BaseString(Field[str | typing.Literal[False]]):
         for record, new_translation in zip(records.with_context(prefetch_langs=True), new_translations_list, strict=True):
             self._update_cache(record, new_translation, dirty=True)
 
-    def to_sql(self, model: BaseModel, alias: str, flush: bool = True) -> SQL:
-        sql_field = super().to_sql(model, alias, flush)
+    def to_sql(self, model: BaseModel, alias: str) -> SQL:
+        sql_field = super().to_sql(model, alias)
         if self.translate and not model.env.context.get('prefetch_langs'):
             langs = self.get_translation_fallback_langs(model.env)
             sql_field_langs = [SQL("%s->>%s", sql_field, lang) for lang in langs]
@@ -392,6 +392,22 @@ class BaseString(Field[str | typing.Literal[False]]):
                 return sql_field_langs[0]
             return SQL("COALESCE(%s)", SQL(", ").join(sql_field_langs))
         return sql_field
+
+    def expression_getter(self, field_expr):
+        if field_expr != 'display_name.no_error':
+            return super().expression_getter(field_expr)
+
+        # when searching by display_name, don't raise AccessError but return an
+        # empty value instead
+        get_display_name = super().expression_getter('display_name')
+
+        def getter(record):
+            try:
+                return get_display_name(record)
+            except AccessError:
+                return ''
+
+        return getter
 
     def condition_to_sql(self, field_expr: str, operator: str, value, model: BaseModel, alias: str, query: Query) -> SQL:
         # build the condition
@@ -445,7 +461,12 @@ class Char(BaseString):
     :param int size: the maximum size of values stored for that field
 
     :param bool trim: states whether the value is trimmed or not (by default,
-        ``True``). Note that the trim operation is applied only by the web client.
+        ``True``). Note that the trim operation is applied by both the server code and the web client
+        This ensures consistent behavior between imported data and UI-entered data.
+
+        - The web client trims user input during in write/create flows in UI.
+        - The server trims values during import (in `base_import`) to avoid discrepancies between
+          trimmed form inputs and stored DB values.
 
     :param translate: enable the translation of the field's values; use
         ``translate=True`` to translate field values as a whole; ``translate``
@@ -455,7 +476,7 @@ class Char(BaseString):
     :type translate: bool or callable
     """
     type = 'char'
-    trim: bool = True                   # whether value is trimmed (only by web client)
+    trim: bool = True                   # whether value is trimmed (only by web client and base_import)
 
     def _setup_attrs__(self, model_class, name):
         super()._setup_attrs__(model_class, name)
@@ -473,7 +494,7 @@ class Char(BaseString):
             (self.size is None or column['character_maximum_length'] < self.size)
         ):
             # the column's varchar size does not match self.size; convert it
-            sql.convert_column(model._cr, model._table, self.name, self.column_type[1])
+            sql.convert_column(model.env.cr, model._table, self.name, self.column_type[1])
         super().update_db_column(model, column)
 
     _related_size = property(attrgetter('size'))

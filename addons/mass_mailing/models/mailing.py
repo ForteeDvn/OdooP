@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 import base64
@@ -15,13 +14,12 @@ import werkzeug.urls
 from ast import literal_eval
 from dateutil.relativedelta import relativedelta
 from markupsafe import Markup
-from werkzeug.urls import url_join
 from PIL import Image, UnidentifiedImageError
 
 from odoo import api, fields, models, modules, tools, _
 from odoo.addons.base_import.models.base_import import ImportValidationError
 from odoo.exceptions import UserError, ValidationError
-from odoo.fields import Domain
+from odoo.fields import Datetime, Domain
 from odoo.tools.float_utils import float_round
 from odoo.tools.image import ImageProcess
 
@@ -30,8 +28,6 @@ _logger = logging.getLogger(__name__)
 # Syntax of the data URL Scheme: https://tools.ietf.org/html/rfc2397#section-3
 # Used to find inline images
 image_re = re.compile(r"data:(image/[A-Za-z]+);base64,(.*)")
-DEFAULT_IMAGE_TIMEOUT = 3
-DEFAULT_IMAGE_MAXBYTES = 10 * 1024 * 1024  # 10MB
 DEFAULT_IMAGE_CHUNK_SIZE = 32768
 
 mso_re = re.compile(r"\[if mso\]>[\s\S]*<!\[endif\]")
@@ -50,21 +46,23 @@ class MailingMailing(models.Model):
     _rec_name = "subject"
     _systray_view = 'list'
 
+    _unrestricted_rendering = True
+
     @api.model
-    def default_get(self, fields_list):
-        vals = super().default_get(fields_list)
+    def default_get(self, fields):
+        vals = super().default_get(fields)
 
         # field sent by the calendar view when clicking on a date block
         # we use it to setup the scheduled date of the created mailing.mailing
         default_calendar_date = self.env.context.get('default_calendar_date')
-        if default_calendar_date and ('schedule_type' in fields_list and 'schedule_date' in fields_list) \
-           and fields.Datetime.from_string(default_calendar_date) > fields.Datetime.now():
+        if default_calendar_date and ('schedule_type' in fields and 'schedule_date' in fields) \
+           and Datetime.to_datetime(default_calendar_date) > Datetime.now():
             vals.update({
                 'schedule_type': 'scheduled',
                 'schedule_date': default_calendar_date
             })
 
-        if 'contact_list_ids' in fields_list and not vals.get('contact_list_ids') and vals.get('mailing_model_id'):
+        if 'contact_list_ids' in fields and not vals.get('contact_list_ids') and vals.get('mailing_model_id'):
             if vals.get('mailing_model_id') == self.env['ir.model']._get_id('mailing.list'):
                 mailing_list = self.env['mailing.list'].search([], limit=2)
                 if len(mailing_list) == 1:
@@ -534,7 +532,8 @@ class MailingMailing(models.Model):
                 mailing.body_html = mailing._convert_inline_images_to_urls(mailing.body_html)
         return mailings
 
-    def write(self, values):
+    def write(self, vals):
+        values = vals
         if values.get('body_arch'):
             values['body_arch'] = self._convert_inline_images_to_urls(values['body_arch'])
         if values.get('body_html'):
@@ -692,7 +691,7 @@ class MailingMailing(models.Model):
             'help': Markup('<p class="o_view_nocontent_smiling_face">%s</p><p>%s</p>') % (
                 helper_header, helper_message,
             ),
-            'context': dict(self._context, create=False)
+            'context': dict(self.env.context, create=False)
         }
 
     def action_view_traces_scheduled(self):
@@ -779,7 +778,7 @@ class MailingMailing(models.Model):
             'view_mode': 'list,form',
             'res_model': self.mailing_model_real,
             'domain': [('id', 'in', res_ids)],
-            'context': dict(self._context, create=False),
+            'context': dict(self.env.context, create=False),
         }
         if helper_header and helper_message:
             action['help'] = Markup('<p class="o_view_nocontent_smiling_face">%s</p><p>%s</p>') % (
@@ -985,8 +984,8 @@ class MailingMailing(models.Model):
         join_domain, where_domain = self._get_seen_list_extra()
         query = query % {'target': target._table, 'join_domain': join_domain, 'where_domain': where_domain}
         params = {'mailing_id': self.id, 'mailing_campaign_id': self.campaign_id.id, 'target_model': self.mailing_model_real}
-        self._cr.execute(query, params)
-        seen_list = set(m[0] for m in self._cr.fetchall())
+        self.env.cr.execute(query, params)
+        seen_list = {m[0] for m in self.env.cr.fetchall()}
         _logger.info(
             "Mass-mailing %s has already reached %s %s emails", self, len(seen_list), target._name)
         return seen_list
@@ -1036,7 +1035,7 @@ class MailingMailing(models.Model):
         return [rid for rid in res_ids if rid not in done_res_ids]
 
     def _get_unsubscribe_oneclick_url(self, email_to, res_id):
-        url = werkzeug.urls.url_join(
+        url = tools.urls.urljoin(
             self.get_base_url(), 'mailing/%(mailing_id)s/unsubscribe_oneclick?%(params)s' % {
                 'mailing_id': self.id,
                 'params': werkzeug.urls.url_encode({
@@ -1044,12 +1043,12 @@ class MailingMailing(models.Model):
                     'email': email_to,
                     'hash_token': self._generate_mailing_recipient_token(res_id, email_to),
                 }),
-            }
+            },
         )
         return url
 
     def _get_unsubscribe_url(self, email_to, res_id):
-        url = werkzeug.urls.url_join(
+        url = tools.urls.urljoin(
             self.get_base_url(), 'mailing/%(mailing_id)s/confirm_unsubscribe?%(params)s' % {
                 'mailing_id': self.id,
                 'params': werkzeug.urls.url_encode({
@@ -1057,12 +1056,12 @@ class MailingMailing(models.Model):
                     'email': email_to,
                     'hash_token': self._generate_mailing_recipient_token(res_id, email_to),
                 }),
-            }
+            },
         )
         return url
 
     def _get_view_url(self, email_to, res_id):
-        url = werkzeug.urls.url_join(
+        url = tools.urls.urljoin(
             self.get_base_url(), 'mailing/%(mailing_id)s/view?%(params)s' % {
                 'mailing_id': self.id,
                 'params': werkzeug.urls.url_encode({
@@ -1070,7 +1069,7 @@ class MailingMailing(models.Model):
                     'email': email_to,
                     'hash_token': self._generate_mailing_recipient_token(res_id, email_to),
                 }),
-            }
+            },
         )
         return url
 
@@ -1102,7 +1101,6 @@ class MailingMailing(models.Model):
                 'mailing_list_ids': [(4, l.id) for l in mailing.contact_list_ids],
                 'mass_mailing_id': mailing.id,
                 'model': mailing.mailing_model_real,
-                'record_name': False,
                 'reply_to_force_new': mailing.reply_to_mode == 'new',
                 'subject': mailing.subject,
                 'template_id': False,
@@ -1117,15 +1115,20 @@ class MailingMailing(models.Model):
             ).create(composer_values)
 
             # auto-commit except in testing mode
-            composer._action_send_mail(
-                auto_commit=not modules.module.current_test
-            )
+            auto_commit = not modules.module.current_test
+            composer._action_send_mail(auto_commit=auto_commit)
+
             mailing.write({
                 'state': 'done',
                 'sent_date': fields.Datetime.now(),
                 # send the KPI mail only if it's the first sending
                 'kpi_mail_required': not mailing.sent_date,
             })
+
+            # ensure mailing state update after auto-commit
+            if auto_commit is True:
+                self.env.cr.commit()
+
         return True
 
     def convert_links(self):
@@ -1189,7 +1192,7 @@ class MailingMailing(models.Model):
         for mailing in self:
             if mailing.user_id:
                 mailing = mailing.with_user(mailing.user_id).with_context(
-                    lang=mailing.user_id.lang or self._context.get('lang')
+                    lang=mailing.user_id.lang or self.env.context.get('lang')
                 )
             mailing_type = mailing._get_pretty_mailing_type()
             mail_user = mailing.user_id or self.env.user
@@ -1293,7 +1296,7 @@ class MailingMailing(models.Model):
                        mailing_name=self.subject
                        ),
             'top_button_label': _('More Info'),
-            'top_button_url': url_join(web_base_url, f'/odoo/mailing.mailing/{self.id}'),
+            'top_button_url': tools.urls.urljoin(web_base_url, f'/odoo/mailing.mailing/{self.id}'),
             'kpi_data': [
                 kpi,
                 {
@@ -1464,10 +1467,10 @@ class MailingMailing(models.Model):
         return mailing_domain
 
     def _get_image_by_url(self, url, session):
-        maxsize = int(tools.config.get("import_image_maxbytes", DEFAULT_IMAGE_MAXBYTES))
+        maxsize = tools.config.get("import_file_maxbytes")
         _logger.debug("Trying to import image from URL: %s", url)
         try:
-            response = session.get(url, timeout=int(tools.config.get("import_image_timeout", DEFAULT_IMAGE_TIMEOUT)))
+            response = session.get(url, timeout=tools.config.get("import_file_timeout"))
             response.raise_for_status()
 
             if response.headers.get('Content-Length') and int(response.headers['Content-Length']) > maxsize:

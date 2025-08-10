@@ -395,8 +395,6 @@ test("switching into a view with mode=edit lands in edit mode", async () => {
         "get_views",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "onchange",
         "name_create",
         "web_read",
@@ -762,6 +760,10 @@ test.tags("desktop");
 test("there is no flickering when switching between views", async () => {
     let def;
     onRpc(() => def);
+    Partner._views.list = `<list>
+                                <field name="display_name"/>
+                                <field name="foo"/>
+                            </list>`;
 
     await mountWithCleanup(WebClient);
     await getService("action").doAction(3);
@@ -783,7 +785,8 @@ test("there is no flickering when switching between views", async () => {
     await switchView("list");
     expect(".o_kanban_view").toHaveCount(0, { message: "shouldn't display the kanban anymore" });
     expect(".o_list_view").toHaveCount(1, { message: "should display an empty list view" });
-    expect(".o_list_view table").toHaveCount(0);
+    expect(".o_list_view table").toHaveCount(1);
+    expect(".o_list_view table .o_data_row").toHaveCount(5); // Cached values
 
     def.resolve();
     await animationFrame();
@@ -814,7 +817,8 @@ test("there is no flickering when switching between views", async () => {
     await contains(".o_control_panel .breadcrumb a").click();
     expect(".o_form_view").toHaveCount(0, { message: "shouldn't display the form anymore" });
     expect(".o_list_view").toHaveCount(1, { message: "should display an empty list" });
-    expect(".o_list_view table").toHaveCount(0);
+    expect(".o_list_view table").toHaveCount(1);
+    expect(".o_list_view table .o_data_row").toHaveCount(5); // Cached values
     expect(queryAllTexts(".breadcrumb-item, .o_breadcrumb .active")).toEqual(["Partners"]);
 
     def.resolve();
@@ -822,6 +826,41 @@ test("there is no flickering when switching between views", async () => {
     expect(".o_list_view").toHaveCount(1, { message: "should display the list view" });
     expect(".o_list_view table .o_data_row").toHaveCount(5);
     expect(queryAllTexts(".breadcrumb-item, .o_breadcrumb .active")).toEqual(["Partners"]);
+});
+
+test.tags("desktop");
+test("there is no flickering when reloading a view", async () => {
+    let def;
+    onRpc(() => def);
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(3);
+    expect(".o_list_view").toHaveCount(1);
+    expect(".o_list_view .o_data_row").toHaveCount(5);
+
+    MockServer.env["partner"].create([{ foo: "a new record" }]);
+    // reload the list view
+    def = new Deferred();
+    await switchView("list");
+    expect(".o_list_view .o_data_row").toHaveCount(5);
+
+    def.resolve();
+    await animationFrame();
+    expect(".o_list_view .o_data_row").toHaveCount(6);
+
+    // do the same in kanban view
+    await switchView("kanban");
+    expect(".o_kanban_view").toHaveCount(1);
+    expect(".o_kanban_view .o_kanban_record:not(.o_kanban_ghost)").toHaveCount(6);
+
+    MockServer.env["partner"].create([{ foo: "yet another record" }]);
+    def = new Deferred();
+    await switchView("kanban");
+    expect(".o_kanban_view .o_kanban_record:not(.o_kanban_ghost)").toHaveCount(6);
+
+    def.resolve();
+    await animationFrame();
+    expect(".o_kanban_view .o_kanban_record:not(.o_kanban_ghost)").toHaveCount(7);
 });
 
 test.tags("desktop");
@@ -906,16 +945,10 @@ test("execute_action of type object are handled", async () => {
     expect.assertions(4);
     serverState.userContext = { some_key: 2 };
 
-    onRpc("partner", "object", async function ({ args, kwargs }) {
-        expect(kwargs).toEqual(
+    onRpc("partner", "object", function ({ args, kwargs }) {
+        expect(kwargs).toMatchObject(
             {
-                context: {
-                    lang: "en",
-                    uid: 7,
-                    tz: "taht",
-                    allowed_company_ids: [1],
-                    some_key: 2,
-                },
+                context: { some_key: 2 },
             },
             { message: "should call route with correct arguments" }
         );
@@ -2291,6 +2324,7 @@ test("executing a window action with onchange warning does not hide it", async (
     await mountWithCleanup(WebClient);
     await getService("action").doAction(3);
     await clickListNew();
+    await waitFor(".modal.o_technical_modal");
     expect(".modal.o_technical_modal").toHaveCount(1, {
         message: "Warning modal should be opened",
     });
@@ -2358,7 +2392,7 @@ test("do not restore after action button clicked", async () => {
     expect(".o_statusbar_buttons button[name=do_something]").toBeVisible();
 
     await contains(".o_statusbar_buttons button[name=do_something]").click();
-    expect(".o_form_buttons_view .o_form_button_save").not.toBeVisible();
+    expect(".o_control_panel_main_buttons .o_form_button_save").not.toHaveCount();
 });
 
 test("debugManager is active for views", async () => {
@@ -2373,8 +2407,8 @@ test("debugManager is active for views", async () => {
 
 test.tags("desktop");
 test("reload a view via the view switcher keep state", async () => {
-    onRpc("formatted_read_group", () => {
-        expect.step("formatted_read_group");
+    onRpc("formatted_read_grouping_sets", () => {
+        expect.step("formatted_read_grouping_sets");
     });
 
     await mountWithCleanup(WebClient);
@@ -2396,8 +2430,8 @@ test("reload a view via the view switcher keep state", async () => {
     await switchView("pivot");
     expect(".o_pivot_measure_row").toHaveClass("o_pivot_sort_order_asc");
     expect.verifySteps([
-        "formatted_read_group", // initial formatted_read_group
-        "formatted_read_group", // formatted_read_group at reload after switch view
+        "formatted_read_grouping_sets", // initial formatted_read_grouping_sets
+        "formatted_read_grouping_sets", // formatted_read_grouping_sets at reload after switch view
     ]);
 });
 

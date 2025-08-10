@@ -4,7 +4,8 @@ import { animationFrame } from "@odoo/hoot-mock";
 import { contains } from "@web/../tests/web_test_helpers";
 import { base64Img, setupEditor } from "./_helpers/editor";
 import { getContent, setContent } from "./_helpers/selection";
-import { undo } from "./_helpers/user_actions";
+import { insertText, undo } from "./_helpers/user_actions";
+import { expectElementCount } from "./_helpers/ui_expectations";
 
 test("image can be selected", async () => {
     const { plugins } = await setupEditor(`
@@ -32,27 +33,27 @@ test("can shape an image", async () => {
     }
 
     await click(buttons["shape_rounded"]);
-    await animationFrame();
+    await waitFor(buttons["shape_rounded"] + ".active");
     expect(buttons["shape_rounded"]).toHaveClass("active");
     expect(img).toHaveClass("rounded");
 
     await click(buttons["shape_rounded"]);
-    await animationFrame();
+    await waitFor(buttons["shape_rounded"] + ":not(.active)");
     expect(buttons["shape_rounded"]).not.toHaveClass("active");
     expect(img).not.toHaveClass("rounded");
 
     await click(buttons["shape_circle"]);
-    await animationFrame();
+    await waitFor(buttons["shape_circle"] + ".active");
     expect(buttons["shape_circle"]).toHaveClass("active");
     expect(img).toHaveClass("rounded-circle");
 
     await click(buttons["shape_shadow"]);
-    await animationFrame();
+    await waitFor(buttons["shape_shadow"] + ".active");
     expect(buttons["shape_shadow"]).toHaveClass("active");
     expect(img).toHaveClass("shadow");
 
     await click(buttons["shape_thumbnail"]);
-    await animationFrame();
+    await waitFor(buttons["shape_thumbnail"] + ".active");
     expect(buttons["shape_thumbnail"]).toHaveClass("active");
     expect(img).toHaveClass("img-thumbnail");
 });
@@ -71,20 +72,17 @@ test("shape_circle and shape_rounded are mutually exclusive", async () => {
     }
 
     await click(buttons["shape_rounded"]);
-    await animationFrame();
-    expect(buttons["shape_rounded"]).toHaveClass("active");
+    await waitFor(buttons["shape_rounded"] + ".active");
     expect(img).toHaveClass("rounded");
 
     await click(buttons["shape_circle"]);
-    await animationFrame();
-    expect(buttons["shape_circle"]).toHaveClass("active");
+    await waitFor(buttons["shape_circle"] + ".active");
     expect(img).toHaveClass("rounded-circle");
     expect(buttons["shape_rounded"]).not.toHaveClass("active");
     expect(img).not.toHaveClass("rounded");
 
     await click(buttons["shape_rounded"]);
-    await animationFrame();
-    expect(buttons["shape_rounded"]).toHaveClass("active");
+    await waitFor(buttons["shape_rounded"] + ".active");
     expect(img).toHaveClass("rounded");
     expect(buttons["shape_circle"]).not.toHaveClass("active");
     expect(img).not.toHaveClass("rounded-circle");
@@ -99,12 +97,10 @@ test("can undo a shape", async () => {
     await waitFor(".o-we-toolbar");
 
     await click(".o-we-toolbar button[name='shape_rounded']");
-    await animationFrame();
-    expect(".o-we-toolbar button[name='shape_rounded']").toHaveClass("active");
+    await expectElementCount(".o-we-toolbar button[name='shape_rounded'].active", 1);
     expect("img").toHaveClass("rounded");
     undo(editor);
-    await animationFrame();
-    expect(".o-we-toolbar button[name='shape_rounded']").not.toHaveClass("active");
+    await expectElementCount(".o-we-toolbar button[name='shape_rounded'].active", 0);
     expect("img").not.toHaveClass("rounded");
 });
 
@@ -118,10 +114,10 @@ test("can add an image description & tooltip", async () => {
     await click(".o-we-toolbar .btn-group[name='image_description'] button");
     await animationFrame();
 
-    expect(".modal-body").toHaveCount(1);
+    expect(".o-we-image-description-popover").toHaveCount(1);
     await contains("input[name='description']").edit("description modified");
     await contains("input[name='tooltip']").edit("tooltip modified");
-    await click(".modal-footer button");
+    await click(".o-we-image-description-popover button");
     await animationFrame();
     expect("img").toHaveAttribute("alt", "description modified");
     expect("img").toHaveAttribute("title", "tooltip modified");
@@ -137,12 +133,12 @@ test("can edit an image description & tooltip", async () => {
     await click(".o-we-toolbar .btn-group[name='image_description'] button");
     await animationFrame();
 
-    expect(".modal-body").toHaveCount(1);
+    expect(".o-we-image-description-popover").toHaveCount(1);
     expect("input[name='description']").toHaveValue("description");
     expect("input[name='tooltip']").toHaveValue("tooltip");
     await contains("input[name='description']").edit("description modified");
     await contains("input[name='tooltip']").edit("tooltip modified");
-    await click(".modal-footer button");
+    await click(".o-we-image-description-popover button");
     await animationFrame();
     expect("img").toHaveAttribute("alt", "description modified");
     expect("img").toHaveAttribute("title", "tooltip modified");
@@ -202,34 +198,34 @@ test("Can change the padding of an image", async () => {
 
     await click(".o-we-toolbar div[name='image_padding'] .dropdown-toggle");
     await animationFrame();
-    await click(".o_popover span:contains('Small')");
+    await click(".o-dropdown--menu span:contains('Small')");
     await animationFrame();
     expect("img").toHaveClass("p-1");
 
     await click(".o-we-toolbar div[name='image_padding'] .dropdown-toggle");
     await animationFrame();
-    await click(".o_popover span:contains('Medium')");
+    await click(".o-dropdown--menu span:contains('Medium')");
     await animationFrame();
     expect("img").not.toHaveClass("p-1");
     expect("img").toHaveClass("p-2");
 
     await click(".o-we-toolbar div[name='image_padding'] .dropdown-toggle");
     await animationFrame();
-    await click(".o_popover span:contains('Large')");
+    await click(".o-dropdown--menu span:contains('Large')");
     await animationFrame();
     expect("img").not.toHaveClass("p-2");
     expect("img").toHaveClass("p-3");
 
     await click(".o-we-toolbar div[name='image_padding'] .dropdown-toggle");
     await animationFrame();
-    await click(".o_popover span:contains('XL')");
+    await click(".o-dropdown--menu span:contains('XL')");
     await animationFrame();
     expect("img").not.toHaveClass("p-3");
     expect("img").toHaveClass("p-5");
 
     await click(".o-we-toolbar div[name='image_padding'] .dropdown-toggle");
     await animationFrame();
-    await click(".o_popover span:contains('None')");
+    await click(".o-dropdown--menu span:contains('None')");
     await animationFrame();
     expect("img").not.toHaveClass("p-5");
 });
@@ -243,7 +239,7 @@ test("Can undo the image padding", async () => {
 
     await click(".o-we-toolbar div[name='image_padding'] .dropdown-toggle");
     await animationFrame();
-    await click(".o_popover span:contains('Small')");
+    await click(".o-dropdown--menu span:contains('Small')");
     await animationFrame();
     expect("img").toHaveClass("p-1");
 
@@ -325,6 +321,45 @@ test("Image transformation disappear on escape", async () => {
     expect(transfoContainers.length).toBe(0);
 });
 
+test("Image transformation disappears on backspace/delete", async () => {
+    const { editor } = await setupEditor(`
+        <img class="img-fluid test-image" src="${base64Img}">
+    `);
+    click("img.test-image");
+    await expectElementCount(".o-we-toolbar", 1);
+    await contains(
+        ".o-we-toolbar div[name='image_modifiers'] button[name='image_transform']"
+    ).click();
+    await expectElementCount(".transfo-container", 1);
+    press("backspace");
+    await expectElementCount(".transfo-container", 0);
+    await waitForNone(".o-we-toolbar[data-namespace='image']");
+    undo(editor);
+    click("img.test-image");
+    await waitFor(".o-we-toolbar");
+    await expectElementCount(".o-we-toolbar", 1);
+    await contains(
+        ".o-we-toolbar div[name='image_modifiers'] button[name='image_transform']"
+    ).click();
+    await expectElementCount(".transfo-container", 1);
+    press("delete");
+    await expectElementCount(".transfo-container", 0);
+});
+
+test("Image transformation disappears on character key press", async () => {
+    const { editor } = await setupEditor(`
+        <img class="img-fluid test-image" src="${base64Img}">
+    `);
+    click("img.test-image");
+    await expectElementCount(".o-we-toolbar", 1);
+    await contains(
+        ".o-we-toolbar div[name='image_modifiers'] button[name='image_transform']"
+    ).click();
+    await expectElementCount(".transfo-container", 1);
+    insertText(editor, "a");
+    await expectElementCount(".transfo-container", 0);
+});
+
 test("Image transformation scalers position", async () => {
     await setupEditor(`
         <p><img class="img-fluid test-image" src="${base64Img}"></p>
@@ -352,11 +387,10 @@ test("Image transformation scalers position", async () => {
         }
     };
     click("img.test-image");
-    await waitFor(".o-we-toolbar");
-    expect(".o-we-toolbar").toHaveCount(1);
+    await expectElementCount(".o-we-toolbar", 1);
     click(".o-we-toolbar div[name='image_modifiers'] button[name='image_transform']");
     await animationFrame();
-    expect(".o-we-toolbar").toHaveCount(1);
+    await expectElementCount(".o-we-toolbar", 1);
     expect(".transfo-container").toHaveCount(1);
     checkScalersPositions(queryOne("img"));
     // resize by 25% update the position of the scalers
@@ -497,7 +531,7 @@ test("can undo adding link to image", async () => {
 
 test("can remove the link of an image", async () => {
     await setupEditor(`
-        <a href="#"><img src="${base64Img}"></a>
+        <a href="http://test.test/"><img src="${base64Img}"></a>
     `);
     const img = queryOne("img");
     await click("img");
@@ -506,12 +540,12 @@ test("can remove the link of an image", async () => {
     await click("button[name='unlink']");
     await animationFrame();
     expect(img.parentElement.tagName).toBe("DIV");
-    expect(".o-we-linkpopover").toHaveCount(0);
+    await expectElementCount(".o-we-linkpopover", 0);
 });
 
 test("can undo link removing of an image", async () => {
     const { editor } = await setupEditor(`
-        <a href="#"><img src="${base64Img}"></a>
+        <a href="http://test.test/"><img src="${base64Img}"></a>
     `);
     const img = queryOne("img");
     await click("img");

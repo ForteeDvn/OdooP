@@ -91,30 +91,25 @@ class TestWebsiteSaleProductConfigurator(HttpCase, WebsiteSaleCommon):
         product_short = self.env['product.template'].create({
             'name': 'Short (TEST)',
             'website_published': True,
+            'attribute_line_ids': [
+                Command.create({
+                    'attribute_id': always_attribute.id,
+                    'value_ids': [(4, always_S.id), (4, always_M.id)],
+                }),
+                Command.create({
+                    'attribute_id': dynamic_attribute.id,
+                    'value_ids': [(4, dynamic_S.id), (4, dynamic_M.id)],
+                }),
+                Command.create({
+                    'attribute_id': never_attribute.id,
+                    'value_ids': [(4, never_S.id), (4, never_M.id)],
+                }),
+                Command.create({
+                    'attribute_id': never_attribute_custom.id,
+                    'value_ids': [(4, never_custom_no.id), (4, never_custom_yes.id)],
+                }),
+            ]
         })
-
-        self.env['product.template.attribute.line'].create([
-            {
-                'product_tmpl_id': product_short.id,
-                'attribute_id': always_attribute.id,
-                'value_ids': [(4, always_S.id), (4, always_M.id)],
-            },
-            {
-                'product_tmpl_id': product_short.id,
-                'attribute_id': dynamic_attribute.id,
-                'value_ids': [(4, dynamic_S.id), (4, dynamic_M.id)],
-            },
-            {
-                'product_tmpl_id': product_short.id,
-                'attribute_id': never_attribute.id,
-                'value_ids': [(4, never_S.id), (4, never_M.id)],
-            },
-            {
-                'product_tmpl_id': product_short.id,
-                'attribute_id': never_attribute_custom.id,
-                'value_ids': [(4, never_custom_no.id), (4, never_custom_yes.id)],
-            },
-        ])
 
         # Add an optional product to trigger the modal window
         optional_product = self.env['product.template'].create({
@@ -129,7 +124,7 @@ class TestWebsiteSaleProductConfigurator(HttpCase, WebsiteSaleCommon):
         # Check the name of the created sale order line
         new_sale_order = self.env['sale.order'].search([]) - old_sale_order
         new_order_line = new_sale_order.order_line
-        self.assertEqual(new_order_line.name, 'Short (TEST) (M always, M dynamic)\n\nNever attribute size: M never\nNever attribute size custom: Yes never custom: TEST')
+        self.assertEqual(new_order_line.name, 'Short (TEST) (M always, M dynamic)\nNever attribute size: M never\nNever attribute size custom: Yes never custom: TEST')
 
     def test_product_configurator_force_dialog(self):
         """ Test that the product configurator is shown if forced. """

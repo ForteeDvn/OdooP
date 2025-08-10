@@ -102,7 +102,7 @@ export class PosOrderline extends Base {
     }
 
     get company() {
-        return this.models["res.company"].getFirst();
+        return this.config.company_id;
     }
 
     get config() {
@@ -228,7 +228,7 @@ export class PosOrderline extends Base {
 
         if (this.refunded_orderline_id?.uuid in allLineToRefundUuids) {
             const refundDetails = allLineToRefundUuids[this.refunded_orderline_id.uuid];
-            const maxQtyToRefund = refundDetails.line.qty - refundDetails.line.refunded_qty;
+            const maxQtyToRefund = refundDetails.line.qty - refundDetails.line.refundedQty;
             if (quant > 0) {
                 return {
                     title: _t("Positive quantity not allowed"),
@@ -362,10 +362,7 @@ export class PosOrderline extends Base {
             price_unit: priceUnit,
             discount: discount,
             tax_ids: this.tax_ids,
-            product_id: accountTaxHelpers.eval_taxes_computation_prepare_product_values(
-                this.config._product_default_values,
-                product
-            ),
+            product_id: product,
             ...customValues,
         };
         if (order.fiscal_position_id) {
@@ -471,14 +468,6 @@ export class PosOrderline extends Base {
 
     getTaxDetails() {
         return this.allPrices.taxDetails;
-    }
-
-    getTotalTaxesIncludedInPrice() {
-        const productTaxes = this._getProductTaxesAfterFiscalPosition();
-        const taxDetails = this.getTaxDetails();
-        return productTaxes
-            .filter((tax) => tax.price_include)
-            .reduce((sum, tax) => sum + taxDetails[tax.id].amount, 0);
     }
 
     /**
@@ -729,6 +718,14 @@ export class PosOrderline extends Base {
     }
     get canBeRemoved() {
         return this.product_id.uom_id.isZero(this.qty);
+    }
+    get refundedQty() {
+        return (
+            this.refund_orderline_ids?.reduce(
+                (acc, line) => (line.order_id.state !== "cancel" ? acc - line.qty : acc),
+                0
+            ) || 0
+        );
     }
 }
 

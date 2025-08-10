@@ -1,13 +1,11 @@
-# -*- coding: utf-8 -*-
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import logging
 import os
 
 from odoo import _, api, fields, models, SUPERUSER_ID
-from odoo.addons.event.tools.esc_label_tools import print_event_attendees, setup_printer, layout_96x82
-from odoo.osv import expression
-from odoo.tools import email_normalize, email_normalize_all, formataddr
-from odoo.exceptions import AccessError, ValidationError
+from odoo.fields import Domain
+from odoo.tools import email_normalize, formataddr
+from odoo.exceptions import ValidationError
 _logger = logging.getLogger(__name__)
 
 
@@ -60,7 +58,7 @@ class EventRegistration(models.Model):
         string='Attended Date', compute='_compute_date_closed',
         readonly=False, store=True)
     event_begin_date = fields.Datetime("Event Start Date", compute="_compute_event_begin_date", search="_search_event_begin_date")
-    event_end_date = fields.Datetime("Event End Date", compute="_compute_event_end_date")
+    event_end_date = fields.Datetime("Event End Date", compute="_compute_event_end_date", search="_search_event_end_date")
     event_date_range = fields.Char("Date Range", compute="_compute_date_range")
     event_organizer_id = fields.Many2one(string='Event Organizer', related='event_id.organizer_id', readonly=True)
     event_user_id = fields.Many2one(string='Event Responsible', related='event_id.user_id', readonly=True)
@@ -107,6 +105,7 @@ class EventRegistration(models.Model):
                 )
             ])
 
+    @api.model
     def default_get(self, fields):
         ret_vals = super().default_get(fields)
         utm_mixin_fields = ("campaign_id", "medium_id", "source_id")
@@ -180,7 +179,7 @@ class EventRegistration(models.Model):
 
     @api.model
     def _search_event_begin_date(self, operator, value):
-        return expression.OR([
+        return Domain.OR([
             ["&", ("event_slot_id", "!=", False), ("event_slot_id.start_datetime", operator, value)],
             ["&", ("event_slot_id", "=", False), ("event_id.date_begin", operator, value)],
         ])
@@ -189,6 +188,13 @@ class EventRegistration(models.Model):
     def _compute_event_end_date(self):
         for registration in self:
             registration.event_end_date = registration.event_slot_id.end_datetime or registration.event_id.date_end
+
+    @api.model
+    def _search_event_end_date(self, operator, value):
+        return Domain.OR([
+            ["&", ("event_slot_id", "!=", False), ("event_slot_id.end_datetime", operator, value)],
+            ["&", ("event_slot_id", "=", False), ("event_id.date_end", operator, value)],
+        ])
 
     @api.constrains('event_id', 'event_slot_id')
     def _check_event_slot(self):
@@ -433,18 +439,6 @@ class EventRegistration(models.Model):
 
     def _get_registration_summary(self):
         self.ensure_one()
-        if self.event_id.badge_format == "96x82" and self.env.get("iot.device") is not None:
-            badge_printers = self.env["iot.device"].search([("subtype", "=", "label_printer")])
-            iot_printers = badge_printers.mapped(lambda printer: {
-                "id": printer.id,
-                "name": printer.name,
-                "identifier": printer.identifier,
-                "iotIdentifier": printer.iot_id.identifier,
-                "ip": printer.iot_id.ip,
-                "ipUrl": printer.iot_id.ip_url
-            })
-        else:
-            iot_printers = []
         return {
             'id': self.id,
             'name': self.name,
@@ -455,25 +449,5 @@ class EventRegistration(models.Model):
             'event_display_name': self.event_id.display_name,
             'registration_answers': self.registration_answer_ids.filtered('value_answer_id').mapped('display_name'),
             'company_name': self.company_name,
-            'iot_printers': iot_printers,
             'badge_format': self.event_id.badge_format
         }
-
-    def _get_registration_print_details(self):
-        return {
-            'name': self.name,
-            'ticket_name': self.event_ticket_id.name if self.event_ticket_id else None,
-            'ticket_color': self.event_ticket_id.color if self.event_ticket_id else None,
-            'registration_answers': self.registration_answer_choice_ids.mapped('display_name'),
-            'company_name': self.company_name
-        }
-
-    def _generate_esc_label_badges(self):
-        command = setup_printer(layout_96x82)
-
-        attendees_per_event = self.grouped("event_id").items()
-        for (event, attendees) in attendees_per_event:
-            attendees_details = attendees.mapped(lambda attendee: attendee._get_registration_print_details())
-            command.concat(print_event_attendees(event._get_event_print_details(), attendees_details, layout_96x82))
-
-        return command.to_string()

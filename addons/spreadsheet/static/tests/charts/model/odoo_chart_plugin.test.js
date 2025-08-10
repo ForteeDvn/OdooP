@@ -18,6 +18,7 @@ import {
     mockService,
     makeServerError,
     fields,
+    onRpc,
     patchWithCleanup,
 } from "@web/../tests/web_test_helpers";
 import * as spreadsheet from "@odoo/o-spreadsheet";
@@ -30,8 +31,76 @@ import {
     Partner,
 } from "@spreadsheet/../tests/helpers/data";
 import { waitForDataLoaded } from "@spreadsheet/helpers/model";
+import { setGlobalFilterValue } from "../../helpers/commands";
 
 const { toZone } = spreadsheet.helpers;
+
+const cumulativeDateServerData = getBasicServerData();
+cumulativeDateServerData.models.partner.records = [
+    { date: "2020-01-01", probability: 10 },
+    { date: "2021-01-01", probability: 2 },
+    { date: "2022-01-01", probability: 3 },
+    { date: "2022-03-01", probability: 4 },
+    { date: "2022-06-01", probability: 5 },
+];
+
+const cumulativeChartDefinition = {
+    type: "odoo_line",
+    metaData: {
+        groupBy: ["date"],
+        measure: "probability",
+        order: null,
+        resModel: "partner",
+    },
+    searchParams: {
+        comparison: null,
+        context: {},
+        domain: [
+            ["date", ">=", "2022-01-01"],
+            ["date", "<=", "2022-12-31"],
+        ],
+        groupBy: [],
+        orderBy: [],
+    },
+    cumulative: true,
+    title: { text: "Partners" },
+    dataSourceId: "42",
+    id: "42",
+};
+
+const action = {
+    domain: [
+        "&",
+        "&",
+        ["date", ">=", "2022-01-01"],
+        ["date", "<=", "2022-12-31"],
+        "&",
+        ["date", ">=", "2022-01-01"],
+        ["date", "<", "2022-02-01"],
+    ],
+    name: "January 2022 / Probability",
+    res_model: "partner",
+    target: "current",
+    type: "ir.actions.act_window",
+    views: [
+        [false, "list"],
+        [false, "form"],
+    ],
+};
+
+const fakeActionService = {
+    doAction: async (request, options = {}) => {
+        if (request.type === "ir.actions.act_window") {
+            expect.step("do-action");
+            expect(request).toEqual(action);
+        }
+    },
+    loadAction(actionRequest) {
+        expect.step("load-action");
+        expect(actionRequest).toBe("test.my_action");
+        return action;
+    },
+};
 
 describe.current.tags("headless");
 defineSpreadsheetModels();
@@ -195,7 +264,8 @@ test("Area charts are supported", async () => {
     const definition = model.getters.getChartDefinition(chartId);
     model.dispatch("UPDATE_CHART", {
         definition: { ...definition, fillArea: true, stacked: false },
-        figureId: chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
+        chartId,
         sheetId,
     });
     let runtime = model.getters.getChartRuntime(chartId).chartJsConfig;
@@ -204,7 +274,8 @@ test("Area charts are supported", async () => {
     expect(runtime.data.datasets[0].fill).toBe("origin");
     model.dispatch("UPDATE_CHART", {
         definition: { ...definition, fillArea: true, stacked: true },
-        figureId: chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
+        chartId,
         sheetId,
     });
     runtime = model.getters.getChartRuntime(chartId).chartJsConfig;
@@ -237,7 +308,8 @@ test("Data reloaded strictly upon domain update", async () => {
             ...definition,
             searchParams: { ...definition.searchParams, domain: [["1", "=", "1"]] },
         },
-        figureId: chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
+        chartId,
         sheetId,
     });
     // force runtime computation
@@ -252,7 +324,8 @@ test("Data reloaded strictly upon domain update", async () => {
             ...newDefinition,
             background: "#00FF00",
         },
-        figureId: chartId,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
         sheetId,
     });
     // force runtime computation
@@ -289,6 +362,53 @@ test("Data reloaded upon domain update for charts other than pie/bar/line", asyn
     expect.verifySteps(["formatted_read_group"]); // Data re-loaded on domain update
 });
 
+test("Updating the domain keeps the global filters domain", async () => {
+    let lastReadGroupDomain = undefined;
+    const { model } = await createSpreadsheetWithChart({
+        type: "odoo_line",
+        mockRPC: async function (route, args) {
+            if (args.method === "formatted_read_group") {
+                expect.step("formatted_read_group");
+                lastReadGroupDomain = args.kwargs.domain;
+            }
+        },
+    });
+    const sheetId = model.getters.getActiveSheetId();
+    const chartId = model.getters.getChartIds(model.getters.getActiveSheetId())[0];
+    const definition = model.getters.getChartDefinition(chartId);
+    const filter = {
+        id: "42",
+        type: "relation",
+        label: "filter",
+        modelName: "product",
+        defaultValue: { operator: "in", ids: [41] },
+    };
+    await addGlobalFilter(model, filter, {
+        chart: { [chartId]: { chain: "product", type: "many2one" } },
+    });
+
+    model.getters.getChartRuntime(chartId); // force runtime computation
+    await waitForDataLoaded(model);
+    expect.verifySteps(["formatted_read_group"]);
+    expect(lastReadGroupDomain).toEqual([["product", "in", [41]]]);
+
+    const updatedDefinition = {
+        ...definition,
+        searchParams: { ...definition.searchParams, domain: [["1", "=", "1"]] },
+    };
+    model.dispatch("UPDATE_CHART", {
+        definition: updatedDefinition,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
+        sheetId,
+    });
+
+    model.getters.getChartRuntime(chartId); // force runtime computation
+    await waitForDataLoaded(model);
+    expect.verifySteps(["formatted_read_group"]);
+    expect(lastReadGroupDomain).toEqual(["&", ["1", "=", "1"], ["product", "in", [41]]]);
+});
+
 test("Can import/export an Odoo chart", async () => {
     const { model } = await createModelWithDataSource();
     insertChartInSpreadsheet(model, "odoo_line");
@@ -321,6 +441,7 @@ test("can import (export) contextual domain", async function () {
                         height: 335,
                         tag: "chart",
                         data: {
+                            chartId,
                             type: "odoo_line",
                             title: { text: "Partners" },
                             legendPosition: "top",
@@ -394,7 +515,8 @@ test("charts with no legend", async () => {
             ...pie,
             legendPosition: "none",
         },
-        figureId: pieChartId,
+        chartId: pieChartId,
+        figureId: model.getters.getFigureIdFromChartId(pieChartId),
         sheetId,
     });
     model.dispatch("UPDATE_CHART", {
@@ -402,7 +524,8 @@ test("charts with no legend", async () => {
             ...bar,
             legendPosition: "none",
         },
-        figureId: barChartId,
+        chartId: barChartId,
+        figureId: model.getters.getFigureIdFromChartId(barChartId),
         sheetId,
     });
     model.dispatch("UPDATE_CHART", {
@@ -410,7 +533,8 @@ test("charts with no legend", async () => {
             ...line,
             legendPosition: "none",
         },
-        figureId: lineChartId,
+        chartId: lineChartId,
+        figureId: model.getters.getFigureIdFromChartId(lineChartId),
         sheetId,
     });
     expect(
@@ -434,7 +558,8 @@ test("Bar chart with stacked attribute is supported", async () => {
             ...definition,
             stacked: true,
         },
-        figureId: chartId,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
         sheetId,
     });
     expect(model.getters.getChartRuntime(chartId).chartJsConfig.options.scales.x.stacked).toBe(
@@ -448,7 +573,8 @@ test("Bar chart with stacked attribute is supported", async () => {
             ...definition,
             stacked: false,
         },
-        figureId: chartId,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
         sheetId,
     });
     expect(model.getters.getChartRuntime(chartId).chartJsConfig.options.scales.x.stacked).toBe(
@@ -463,7 +589,7 @@ test("Can copy/paste Odoo chart", async () => {
     const { model } = await createSpreadsheetWithChart({ type: "odoo_pie" });
     const sheetId = model.getters.getActiveSheetId();
     const chartId = model.getters.getChartIds(sheetId)[0];
-    model.dispatch("SELECT_FIGURE", { figureId: chartId });
+    model.dispatch("SELECT_FIGURE", { figureId: model.getters.getFigureIdFromChartId(chartId) });
     model.dispatch("COPY");
     model.dispatch("PASTE", { target: [toZone("A1")] });
     const chartIds = model.getters.getChartIds(sheetId);
@@ -484,7 +610,7 @@ test("Can cut/paste Odoo chart", async () => {
     const sheetId = model.getters.getActiveSheetId();
     const chartId = model.getters.getChartIds(sheetId)[0];
     const chartRuntime = model.getters.getChartRuntime(chartId);
-    model.dispatch("SELECT_FIGURE", { figureId: chartId });
+    model.dispatch("SELECT_FIGURE", { figureId: model.getters.getFigureIdFromChartId(chartId) });
     model.dispatch("CUT");
     model.dispatch("PASTE", { target: [toZone("A1")] });
     const chartIds = model.getters.getChartIds(sheetId);
@@ -525,7 +651,8 @@ test("Line chart with stacked attribute is supported", async () => {
             ...definition,
             stacked: true,
         },
-        figureId: chartId,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
         sheetId,
     });
     expect(model.getters.getChartRuntime(chartId).chartJsConfig.options.scales.x.stacked).toBe(
@@ -539,7 +666,8 @@ test("Line chart with stacked attribute is supported", async () => {
             ...definition,
             stacked: false,
         },
-        figureId: chartId,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
         sheetId,
     });
     expect(model.getters.getChartRuntime(chartId).chartJsConfig.options.scales.x.stacked).toBe(
@@ -563,7 +691,7 @@ test("Load odoo chart spreadsheet with models that cannot be accessed", async fu
             }
         },
     });
-    const chartId = model.getters.getFigures(model.getters.getActiveSheetId())[0].id;
+    const chartId = model.getters.getChartIds(model.getters.getActiveSheetId())[0];
     const chartDataSource = model.getters.getChartDataSource(chartId);
     await waitForDataLoaded(model);
     const data = chartDataSource.getData();
@@ -590,7 +718,8 @@ test("Line chart to support cumulative data", async () => {
             ...definition,
             cumulative: true,
         },
-        figureId: chartId,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
         sheetId,
     });
     await waitForDataLoaded(model);
@@ -602,7 +731,8 @@ test("Line chart to support cumulative data", async () => {
             ...definition,
             cumulative: false,
         },
-        figureId: chartId,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
         sheetId,
     });
     await waitForDataLoaded(model);
@@ -612,39 +742,11 @@ test("Line chart to support cumulative data", async () => {
 });
 
 test("cumulative line chart with past data before domain period without cumulated start", async () => {
-    const serverData = getBasicServerData();
-    serverData.models.partner.records = [
-        { date: "2020-01-01", probability: 10 },
-        { date: "2021-01-01", probability: 2 },
-        { date: "2022-01-01", probability: 3 },
-        { date: "2022-03-01", probability: 4 },
-        { date: "2022-06-01", probability: 5 },
-    ];
     const { model } = await createSpreadsheetWithChart({
         type: "odoo_line",
-        serverData,
+        serverData: cumulativeDateServerData,
         definition: {
-            type: "odoo_line",
-            metaData: {
-                groupBy: ["date"],
-                measure: "probability",
-                order: null,
-                resModel: "partner",
-            },
-            searchParams: {
-                comparison: null,
-                context: {},
-                domain: [
-                    ["date", ">=", "2022-01-01"],
-                    ["date", "<=", "2022-12-31"],
-                ],
-                groupBy: [],
-                orderBy: [],
-            },
-            cumulative: true,
-            title: { text: "Partners" },
-            dataSourceId: "42",
-            id: "42",
+            ...cumulativeChartDefinition,
         },
     });
     const sheetId = model.getters.getActiveSheetId();
@@ -659,40 +761,13 @@ test("cumulative line chart with past data before domain period without cumulate
 });
 
 test("cumulative line chart with past data before domain period with cumulated start", async () => {
-    const serverData = getBasicServerData();
-    serverData.models.partner.records = [
-        { date: "2020-01-01", probability: 10 },
-        { date: "2021-01-01", probability: 2 },
-        { date: "2022-01-01", probability: 3 },
-        { date: "2022-03-01", probability: 4 },
-        { date: "2022-06-01", probability: 5 },
-    ];
     const { model } = await createSpreadsheetWithChart({
         type: "odoo_line",
-        serverData,
+        serverData: cumulativeDateServerData,
         definition: {
-            type: "odoo_line",
-            metaData: {
-                groupBy: ["date"],
-                measure: "probability",
-                order: null,
-                resModel: "partner",
-            },
-            searchParams: {
-                comparison: null,
-                context: {},
-                domain: [
-                    ["date", ">=", "2022-01-01"],
-                    ["date", "<=", "2022-12-31"],
-                ],
-                groupBy: [],
-                orderBy: [],
-            },
+            ...cumulativeChartDefinition,
             cumulative: true,
             cumulatedStart: true,
-            title: { text: "Partners" },
-            dataSourceId: "42",
-            id: "42",
         },
     });
     const sheetId = model.getters.getActiveSheetId();
@@ -707,42 +782,14 @@ test("cumulative line chart with past data before domain period with cumulated s
 });
 
 test("update existing chart to cumulate past data", async () => {
-    const serverData = getBasicServerData();
-    serverData.models.partner.records = [
-        { date: "2020-01-01", probability: 10 },
-        { date: "2021-01-01", probability: 2 },
-        { date: "2022-01-01", probability: 3 },
-        { date: "2022-03-01", probability: 4 },
-        { date: "2022-06-01", probability: 5 },
-    ];
-    const definition = {
-        type: "odoo_line",
-        metaData: {
-            groupBy: ["date"],
-            measure: "probability",
-            order: null,
-            resModel: "partner",
-        },
-        searchParams: {
-            comparison: null,
-            context: {},
-            domain: [
-                ["date", ">=", "2022-01-01"],
-                ["date", "<=", "2022-12-31"],
-            ],
-            groupBy: [],
-            orderBy: [],
-        },
-        cumulative: true,
-        cumulatedStart: false,
-        title: "Partners",
-        dataSourceId: "42",
-        id: "42",
-    };
     const { model } = await createSpreadsheetWithChart({
         type: "odoo_line",
-        serverData,
-        definition,
+        serverData: cumulativeDateServerData,
+        definition: {
+            ...cumulativeChartDefinition,
+            cumulative: true,
+            cumulatedStart: false,
+        },
     });
     const sheetId = model.getters.getActiveSheetId();
     const chartId = model.getters.getChartIds(sheetId)[0];
@@ -756,10 +803,11 @@ test("update existing chart to cumulate past data", async () => {
 
     model.dispatch("UPDATE_CHART", {
         definition: {
-            ...definition,
+            ...cumulativeChartDefinition,
             cumulatedStart: true,
         },
-        figureId: chartId,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
         sheetId,
     });
     await waitForDataLoaded(model);
@@ -791,7 +839,8 @@ test("Odoo chart legend color changes with background color update", async () =>
             ...definition,
             background: "#000000",
         },
-        figureId: chartId,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
         sheetId,
     });
     expect(
@@ -822,80 +871,23 @@ test("Odoo chart datasource display name has a default when the chart title is e
             ...definition,
             title: { text: "" },
         },
-        figureId: chartId,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
         sheetId,
     });
     expect(model.getters.getOdooChartDisplayName(chartId)).toBe("(#1) Odoo Line Chart");
 });
 
 test("See records when clicking on a bar chart bar", async () => {
-    const action = {
-        domain: [
-            "&",
-            "&",
-            ["date", ">=", "2022-01-01"],
-            ["date", "<=", "2022-12-31"],
-            "&",
-            ["date", ">=", "2022-01-01"],
-            ["date", "<", "2022-02-01"],
-        ],
-        name: "January 2022 / Probability",
-        res_model: "partner",
-        target: "current",
-        type: "ir.actions.act_window",
-        views: [
-            [false, "list"],
-            [false, "form"],
-        ],
-    };
-    const fakeActionService = {
-        doAction: async (request, options = {}) => {
-            if (request.type === "ir.actions.act_window") {
-                expect.step("do-action");
-                expect(request).toEqual(action);
-            }
-        },
-        loadAction(actionRequest) {
-            expect.step("load-action");
-            expect(actionRequest).toBe("test.my_action");
-            return action;
-        },
-    };
     mockService("action", fakeActionService);
-    const serverData = getBasicServerData();
-    serverData.models.partner.records = [
-        { date: "2020-01-01", probability: 10 },
-        { date: "2021-01-01", probability: 2 },
-        { date: "2022-01-01", probability: 3 },
-        { date: "2022-03-01", probability: 4 },
-        { date: "2022-06-01", probability: 5 },
-    ];
     const { model } = await createSpreadsheetWithChart({
         type: "odoo_bar",
-        serverData,
+        serverData: cumulativeDateServerData,
         definition: {
+            ...cumulativeChartDefinition,
             type: "odoo_bar",
-            metaData: {
-                groupBy: ["date"],
-                measure: "probability",
-                order: null,
-                resModel: "partner",
-            },
-            searchParams: {
-                comparison: null,
-                context: {},
-                domain: [
-                    ["date", ">=", "2022-01-01"],
-                    ["date", "<=", "2022-12-31"],
-                ],
-                groupBy: [],
-                orderBy: [],
-            },
             actionXmlId: "test.my_action",
             cumulative: true,
-            title: { text: "Partners" },
-            dataSourceId: "42",
-            id: "42",
         },
     });
     const sheetId = model.getters.getActiveSheetId();
@@ -934,65 +926,76 @@ test("See records in new tab on middle click of chart element", async () => {
     expect.verifySteps(["do-action-new-window"]);
 });
 
+test("See records when clicking on a line chart point", async () => {
+    mockService("action", fakeActionService);
+    const { model } = await createSpreadsheetWithChart({
+        type: "odoo_line",
+        serverData: cumulativeDateServerData,
+        definition: {
+            ...cumulativeChartDefinition,
+            actionXmlId: "test.my_action",
+            cumulative: true,
+        },
+    });
+    const sheetId = model.getters.getActiveSheetId();
+    const chartId = model.getters.getChartIds(sheetId)[0];
+    await waitForDataLoaded(model);
+    const runtime = model.getters.getChartRuntime(chartId);
+    expect.verifySteps([]);
+
+    const event = { type: "click", native: new Event("click") };
+    await runtime.chartJsConfig.options.onClick(event, [{ datasetIndex: 0, index: 0 }]);
+    await animationFrame();
+    expect.verifySteps(["load-action", "do-action"]);
+});
+
+test("Actions not triggered by trendline clicks", async () => {
+    mockService("action", fakeActionService);
+    const { model } = await createSpreadsheetWithChart({
+        type: "odoo_line",
+        serverData: cumulativeDateServerData,
+        definition: {
+            ...cumulativeChartDefinition,
+            cumulative: true,
+            trend: "polynomial",
+        },
+    });
+
+    const sheetId = model.getters.getActiveSheetId();
+    const chartId = model.getters.getChartIds(sheetId)[0];
+    await waitForDataLoaded(model);
+    const runtime = model.getters.getChartRuntime(chartId);
+    expect.verifySteps([]);
+
+    const trendlineDatasetIndex = runtime.chartJsConfig.data.datasets.length;
+    const event = { type: "click", native: new Event("click") };
+    await runtime.chartJsConfig.options.onClick(event, [
+        { datasetIndex: trendlineDatasetIndex, index: 0 },
+    ]);
+    await animationFrame();
+    expect.verifySteps([]);
+});
+
 test("See records when clicking on a pie chart slice", async () => {
     const fakeActionService = {
         doAction: async (request, options = {}) => {
             if (request.type === "ir.actions.act_window") {
                 expect.step("do-action");
                 expect(request).toEqual({
-                    domain: [
-                        "&",
-                        "&",
-                        ["date", ">=", "2022-01-01"],
-                        ["date", "<=", "2022-12-31"],
-                        "&",
-                        ["date", ">=", "2022-01-01"],
-                        ["date", "<", "2022-02-01"],
-                    ],
+                    ...action,
                     name: "January 2022",
-                    res_model: "partner",
-                    target: "current",
-                    type: "ir.actions.act_window",
-                    views: [
-                        [false, "list"],
-                        [false, "form"],
-                    ],
                 });
             }
         },
     };
     mockService("action", fakeActionService);
-    const serverData = getBasicServerData();
-    serverData.models.partner.records = [
-        { date: "2020-01-01", probability: 10 },
-        { date: "2021-01-01", probability: 2 },
-        { date: "2022-01-01", probability: 3 },
-        { date: "2022-03-01", probability: 4 },
-        { date: "2022-06-01", probability: 5 },
-    ];
     const { model } = await createSpreadsheetWithChart({
         type: "odoo_pie",
-        serverData,
+        serverData: cumulativeDateServerData,
         definition: {
+            ...cumulativeChartDefinition,
             type: "odoo_pie",
-            metaData: {
-                groupBy: ["date"],
-                measure: "probability",
-                resModel: "partner",
-            },
-            searchParams: {
-                context: {},
-                domain: [
-                    ["date", ">=", "2022-01-01"],
-                    ["date", "<=", "2022-12-31"],
-                ],
-                groupBy: [],
-                orderBy: [],
-            },
             cumulative: true,
-            title: { text: "Partners" },
-            dataSourceId: "42",
-            id: "42",
         },
     });
     const sheetId = model.getters.getActiveSheetId();
@@ -1136,6 +1139,129 @@ test("See records when clicking on a geo chart country", async () => {
     expect.verifySteps(["do-action"]);
 });
 
+test("See records when clicking on a sunburst chart slice", async () => {
+    let lastActionCalled = undefined;
+    const fakeActionService = {
+        doAction: async (request, options = {}) => (lastActionCalled = request),
+    };
+    mockService("action", fakeActionService);
+    const serverData = getBasicServerData();
+    serverData.models.partner.records = [
+        { date: "2020-01-01", probability: 10, bar: true },
+        { date: "2020-02-01", probability: 2, bar: true },
+        { date: "2020-01-01", probability: 4, bar: false },
+        { date: "2020-02-01", probability: 5, bar: false },
+    ];
+    const { model } = await createSpreadsheetWithChart({
+        type: "odoo_sunburst",
+        serverData,
+        definition: {
+            type: "odoo_sunburst",
+            metaData: {
+                groupBy: ["date:month", "bar"],
+                measure: "probability",
+                order: null,
+                resModel: "partner",
+            },
+            searchParams: { context: {}, domain: [], groupBy: [], orderBy: [] },
+            title: { text: "Partners" },
+            dataSourceId: "42",
+            id: "42",
+        },
+    });
+    const sheetId = model.getters.getActiveSheetId();
+    const chartId = model.getters.getChartIds(sheetId)[0];
+    await waitForDataLoaded(model);
+    const runtime = model.getters.getChartRuntime(chartId);
+
+    // Leaf value
+    let mockChart = { data: { datasets: [{ data: [{ groups: ["January 2020", "false"] }] }] } };
+    const event = { type: "click", native: new Event("click") };
+    await runtime.chartJsConfig.options.onClick(event, [{ datasetIndex: 0, index: 0 }], mockChart);
+    expect(lastActionCalled?.domain).toEqual([
+        "&",
+        "&",
+        ["date", ">=", "2020-01-01"],
+        ["date", "<", "2020-02-01"],
+        ["bar", "=", false],
+    ]);
+
+    // Non-leaf value
+    mockChart = { data: { datasets: [{ data: [{ groups: ["February 2020"] }] }] } };
+    await runtime.chartJsConfig.options.onClick(event, [{ datasetIndex: 0, index: 0 }], mockChart);
+    expect(lastActionCalled?.domain).toEqual([
+        "&",
+        ["date", ">=", "2020-02-01"],
+        ["date", "<", "2020-03-01"],
+    ]);
+});
+
+test("See records when clicking on a treemap chart item", async () => {
+    let lastActionCalled = undefined;
+    const fakeActionService = {
+        doAction: async (request, options = {}) => (lastActionCalled = request),
+    };
+    mockService("action", fakeActionService);
+    const serverData = getBasicServerData();
+    serverData.models.partner.records = [
+        { date: "2020-01-01", probability: 10, bar: true },
+        { date: "2020-02-01", probability: 2, bar: true },
+        { date: "2020-01-01", probability: 4, bar: false },
+        { date: "2020-02-01", probability: 5, bar: false },
+    ];
+    const { model } = await createSpreadsheetWithChart({
+        type: "odoo_treemap",
+        serverData,
+        definition: {
+            type: "odoo_treemap",
+            metaData: {
+                groupBy: ["date:month", "bar"],
+                measure: "probability",
+                order: null,
+                resModel: "partner",
+            },
+            searchParams: { context: {}, domain: [], groupBy: [], orderBy: [] },
+            title: { text: "Partners" },
+            dataSourceId: "42",
+            id: "42",
+        },
+    });
+    const sheetId = model.getters.getActiveSheetId();
+    const chartId = model.getters.getChartIds(sheetId)[0];
+    await waitForDataLoaded(model);
+    const runtime = model.getters.getChartRuntime(chartId);
+
+    function buildMockTreemapChart(groups) {
+        const depth = groups.length - 1;
+        const data = {};
+        for (let i = 0; i <= depth; i++) {
+            data[i] = groups[i];
+        }
+        return { data: { datasets: [{ data: [{ l: depth, _data: data }] }] } };
+    }
+
+    // Leaf value
+    let mockChart = buildMockTreemapChart(["January 2020", "false"]);
+    const event = { type: "click", native: new Event("click") };
+    await runtime.chartJsConfig.options.onClick(event, [{ datasetIndex: 0, index: 0 }], mockChart);
+    expect(lastActionCalled?.domain).toEqual([
+        "&",
+        "&",
+        ["date", ">=", "2020-01-01"],
+        ["date", "<", "2020-02-01"],
+        ["bar", "=", false],
+    ]);
+
+    // Non-leaf value
+    mockChart = buildMockTreemapChart(["February 2020"]);
+    await runtime.chartJsConfig.options.onClick(event, [{ datasetIndex: 0, index: 0 }], mockChart);
+    expect(lastActionCalled?.domain).toEqual([
+        "&",
+        ["date", ">=", "2020-02-01"],
+        ["date", "<", "2020-03-01"],
+    ]);
+});
+
 test("import/export action xml id", async () => {
     const { model } = await createSpreadsheetWithChart({
         type: "odoo_bar",
@@ -1177,7 +1303,8 @@ test("Show values is taken into account in the runtime", async () => {
             ...definition,
             showValues: true,
         },
-        figureId: chartId,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
         sheetId,
     });
     const runtime = model.getters.getChartRuntime(chartId);
@@ -1201,7 +1328,8 @@ test("Odoo line and bar charts display only horizontal grid lines", async () => 
             ...lineChartDefinition,
             type: "odoo_bar",
         },
-        figureId: chartId,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
         sheetId,
     });
 
@@ -1238,7 +1366,8 @@ test("Can configure the chart datasets", async () => {
 
     model.dispatch("UPDATE_CHART", {
         definition: { ...definition, dataSets: [{ label: "My dataset" }, { label: "Second" }] },
-        figureId: chartId,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
         sheetId,
     });
     definition = model.getters.getChartDefinition(chartId);
@@ -1249,7 +1378,8 @@ test("Can configure the chart datasets", async () => {
             ...definition,
             searchParams: { ...searchParams, domain: [["bar", "=", false]] },
         },
-        figureId: chartId,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
         sheetId,
     });
     model.dispatch("REFRESH_ALL_DATA_SOURCES");
@@ -1278,7 +1408,8 @@ test("Chart data source is updated when changing chart type", async () => {
             ...model.getters.getChartDefinition(chartId),
             type: "odoo_line",
         },
-        figureId: chartId,
+        chartId,
+        figureId: model.getters.getFigureIdFromChartId(chartId),
         sheetId,
     });
     expect.verifySteps(["changeChartType"]);
@@ -1331,4 +1462,358 @@ test("Long labels are only truncated in the axis callback, not in the data given
     const scaleCallback = config.options.scales.x.ticks.callback.bind(fakeChart);
     expect(scaleCallback("Guy")).toBe("Guy");
     expect(scaleCallback("Guy with a very very very long name")).toBe("Guy with a very very…");
+});
+
+test("can change chart granularity", async () => {
+    const { model } = await createSpreadsheetWithChart({
+        type: "odoo_bar",
+        definition: {
+            metaData: {
+                groupBy: ["date:month"],
+                measure: "probability",
+                resModel: "partner",
+            },
+        },
+    });
+    const sheetId = model.getters.getActiveSheetId();
+    const chartId = model.getters.getChartIds(sheetId)[0];
+    model.dispatch("UPDATE_CHART_GRANULARITY", {
+        chartId,
+        granularity: "year",
+    });
+    expect(model.getters.getChartDefinition(chartId).metaData.groupBy).toEqual(["date:year"]);
+});
+
+test("changing chart granularity reloads data source once with global filter", async () => {
+    onRpc("partner", "formatted_read_group", ({ kwargs }) => {
+        expect.step(kwargs.groupby[0]);
+        expect(kwargs.domain.length).toBe(3, { message: "Global filter domain is applied" });
+    });
+    const { model } = await createSpreadsheetWithChart({
+        type: "odoo_bar",
+        definition: {
+            metaData: {
+                groupBy: ["date:month"],
+                measure: "probability",
+                resModel: "partner",
+            },
+        },
+    });
+    const sheetId = model.getters.getActiveSheetId();
+    const chartId = model.getters.getChartIds(sheetId)[0];
+    await addGlobalFilter(
+        model,
+        { id: "42", type: "date", label: "Date", defaultValue: "last_90_days" },
+        {
+            chart: { [chartId]: { chain: "date", type: "date" } },
+        }
+    );
+    model.getters.getChartRuntime(chartId); // load the data
+    await animationFrame();
+    expect.verifySteps(["date:month"]);
+    model.dispatch("UPDATE_CHART_GRANULARITY", {
+        chartId,
+        granularity: "year",
+    });
+    model.getters.getChartRuntime(chartId); // load the data
+    await animationFrame();
+    expect.verifySteps(["date:year"]);
+});
+
+test("available granularities without filter", async () => {
+    const { model } = await createSpreadsheetWithChart({
+        type: "odoo_bar",
+        definition: {
+            metaData: {
+                groupBy: ["date:month"],
+                measure: "probability",
+                resModel: "partner",
+                order: null,
+            },
+        },
+    });
+    const sheetId = model.getters.getActiveSheetId();
+    const chartId = model.getters.getChartIds(sheetId)[0];
+
+    expect(model.getters.getAvailableChartGranularities(chartId).map((g) => g.value)).toEqual([
+        "week",
+        "month",
+        "quarter",
+        "year",
+    ]);
+});
+
+test("no available granularities when not grouped by a date", async () => {
+    const { model } = await createSpreadsheetWithChart({
+        type: "odoo_bar",
+        definition: {
+            metaData: {
+                groupBy: ["name"],
+                measure: "probability",
+                resModel: "partner",
+                order: null,
+            },
+        },
+    });
+    const sheetId = model.getters.getActiveSheetId();
+    const chartId = model.getters.getChartIds(sheetId)[0];
+    expect(model.getters.getAvailableChartGranularities(chartId)).toEqual([]);
+});
+
+test("available granularities with a date filter", async () => {
+    const { model } = await createSpreadsheetWithChart({
+        type: "odoo_bar",
+        definition: {
+            metaData: {
+                groupBy: ["date:month"],
+                measure: "probability",
+                resModel: "partner",
+                order: null,
+            },
+        },
+    });
+    const sheetId = model.getters.getActiveSheetId();
+    const chartId = model.getters.getChartIds(sheetId)[0];
+    const filterId = "42";
+    await addGlobalFilter(
+        model,
+        { id: filterId, type: "date", label: "Date" },
+        {
+            chart: { [chartId]: { chain: "date", type: "date" } },
+        }
+    );
+    model.updateMode("dashboard");
+    expect(model.getters.getAvailableChartGranularities(chartId).map((g) => g.value)).toEqual([
+        "week",
+        "month",
+        "quarter",
+        "year",
+    ]);
+    await setGlobalFilterValue(model, {
+        id: filterId,
+        value: { type: "relative", period: "last_90_days" },
+    });
+    expect(model.getters.getAvailableChartGranularities(chartId).map((g) => g.value)).toEqual([
+        "day",
+        "week",
+        "month",
+        "quarter",
+    ]);
+    await setGlobalFilterValue(model, {
+        id: filterId,
+        value: { type: "relative", period: "today" },
+    });
+    expect(model.getters.getAvailableChartGranularities(chartId).map((g) => g.value)).toEqual([
+        "day",
+    ]);
+});
+
+test("hour is an available granularity with a filtered datetime field", async () => {
+    const { model } = await createSpreadsheetWithChart({
+        type: "odoo_bar",
+        definition: {
+            metaData: {
+                groupBy: ["create_date:month"],
+                measure: "probability",
+                resModel: "partner",
+                order: null,
+            },
+        },
+    });
+    const sheetId = model.getters.getActiveSheetId();
+    const chartId = model.getters.getChartIds(sheetId)[0];
+    const filterId = "42";
+    await addGlobalFilter(
+        model,
+        { id: filterId, type: "date", label: "Date" },
+        {
+            chart: { [chartId]: { chain: "create_date", type: "datetime" } },
+        }
+    );
+    model.updateMode("dashboard");
+    expect(model.getters.getAvailableChartGranularities(chartId).map((g) => g.value)).toEqual([
+        "week",
+        "month",
+        "quarter",
+        "year",
+    ]);
+    await setGlobalFilterValue(model, {
+        id: filterId,
+        value: { type: "relative", period: "today" },
+    });
+    expect(model.getters.getAvailableChartGranularities(chartId).map((g) => g.value)).toEqual([
+        "hour",
+        "day",
+    ]);
+});
+
+test("filtering a chart axis changes its granularity", async () => {
+    const { model } = await createSpreadsheetWithChart({
+        type: "odoo_bar",
+        definition: {
+            metaData: {
+                groupBy: ["create_date:year"],
+                measure: "probability",
+                resModel: "partner",
+                order: null,
+            },
+        },
+    });
+    const sheetId = model.getters.getActiveSheetId();
+    const chartId = model.getters.getChartIds(sheetId)[0];
+    const filterId = "42";
+    await addGlobalFilter(
+        model,
+        { id: filterId, type: "date", label: "Date" },
+        {
+            chart: { [chartId]: { chain: "create_date", type: "datetime" } },
+        }
+    );
+    model.updateMode("dashboard");
+
+    const cases = [
+        [{ type: "year", year: 2024 }, ["create_date:month"]],
+        [{ type: "quarter", year: 2024, quarter: 1 }, ["create_date:month"]],
+        [{ type: "month", year: 2024, month: 1 }, ["create_date:day"]],
+        [{ type: "relative", period: "last_12_months" }, ["create_date:month"]],
+        [{ type: "relative", period: "last_90_days" }, ["create_date:day"]],
+        [{ type: "relative", period: "last_30_days" }, ["create_date:day"]],
+        [{ type: "relative", period: "last_7_days" }, ["create_date:day"]],
+        [{ type: "relative", period: "today" }, ["create_date:hour"]],
+    ];
+
+    for (const [value, expectedGroupBy] of cases) {
+        await setGlobalFilterValue(model, {
+            id: filterId,
+            value,
+        });
+        expect(model.getters.getChartDefinition(chartId).metaData.groupBy).toEqual(
+            expectedGroupBy,
+            {
+                message: `Expected groupBy to be ${expectedGroupBy} for value ${JSON.stringify(
+                    value
+                )}`,
+            }
+        );
+    }
+});
+
+test("filtering doesn't change its granularity if not the horizontal axis", async () => {
+    const { model } = await createSpreadsheetWithChart({
+        type: "odoo_bar",
+        definition: {
+            metaData: {
+                groupBy: ["create_date:year"],
+                measure: "probability",
+                resModel: "partner",
+                order: null,
+            },
+        },
+    });
+    const sheetId = model.getters.getActiveSheetId();
+    const chartId = model.getters.getChartIds(sheetId)[0];
+    const filterId = "42";
+    await addGlobalFilter(
+        model,
+        { id: filterId, type: "date", label: "Date" },
+        {
+            chart: { [chartId]: { chain: "date", type: "date" } }, // the horizontal axis is create_date, not date
+        }
+    );
+    model.updateMode("dashboard");
+
+    await setGlobalFilterValue(model, {
+        id: filterId,
+        value: { type: "relative", period: "last_7_days" },
+    });
+    expect(model.getters.getChartDefinition(chartId).metaData.groupBy).toEqual([
+        "create_date:year",
+    ]);
+});
+
+test("filtering preserves manually changed granularity", async () => {
+    const { model } = await createSpreadsheetWithChart({
+        type: "odoo_bar",
+        definition: {
+            metaData: {
+                groupBy: ["create_date:year"],
+                measure: "probability",
+                resModel: "partner",
+                order: null,
+            },
+        },
+    });
+    const sheetId = model.getters.getActiveSheetId();
+    const chartId = model.getters.getChartIds(sheetId)[0];
+    const filterId = "42";
+    await addGlobalFilter(
+        model,
+        { id: filterId, type: "date", label: "Date" },
+        {
+            chart: { [chartId]: { chain: "create_date", type: "datetime" } },
+        }
+    );
+    model.updateMode("dashboard");
+    await setGlobalFilterValue(model, {
+        id: filterId,
+        value: { type: "relative", period: "last_90_days" },
+    });
+    expect(model.getters.getChartDefinition(chartId).metaData.groupBy).toEqual(["create_date:day"]);
+    model.dispatch("UPDATE_CHART_GRANULARITY", {
+        chartId,
+        granularity: "week", // Manually change granularity to from day to week
+    });
+
+    // filtering on an equivalent range should not change the granularity
+    await setGlobalFilterValue(model, {
+        id: filterId,
+        value: {
+            type: "range",
+            from: "2025-01-24",
+            to: "2025-04-23",
+        },
+    });
+    expect(model.getters.getChartDefinition(chartId).metaData.groupBy).toEqual([
+        "create_date:week",
+    ]);
+
+    // changing to a non-compatible range should change the granularity
+    await setGlobalFilterValue(model, {
+        id: filterId,
+        value: { type: "relative", period: "today" },
+    });
+    expect(model.getters.getChartDefinition(chartId).metaData.groupBy).toEqual([
+        "create_date:hour",
+    ]);
+});
+
+test("filtering on 'day' doesn't change to hour if not datetime", async () => {
+    const { model } = await createSpreadsheetWithChart({
+        type: "odoo_bar",
+        definition: {
+            metaData: {
+                groupBy: ["date:year"],
+                measure: "probability",
+                resModel: "partner",
+                order: null,
+            },
+        },
+    });
+    const sheetId = model.getters.getActiveSheetId();
+    const chartId = model.getters.getChartIds(sheetId)[0];
+    const filterId = "42";
+    await addGlobalFilter(
+        model,
+        { id: filterId, type: "date", label: "Date" },
+        {
+            chart: { [chartId]: { chain: "date", type: "date" } },
+        }
+    );
+    model.updateMode("dashboard");
+
+    await setGlobalFilterValue(model, {
+        id: filterId,
+        value: { type: "relative", period: "today" },
+    });
+    expect(model.getters.getChartDefinition(chartId).metaData.groupBy).toEqual(["date:day"]);
 });

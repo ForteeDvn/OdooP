@@ -6,9 +6,9 @@
             <field name="name">im_livechat.report.channel.pivot</field>
             <field name="model">im_livechat.report.channel</field>
             <field name="arch" type="xml">
-                <pivot string="Livechat Support Statistics" sample="1" display_quantity="1">
+                <pivot js_class="im_livechat.report_channel_pivot" string="Livechat Support Statistics" sample="1" display_quantity="1">
                     <field name="has_call" type="measure" invisible="1"/>
-                    <field name="call_duration_hour" type="measure" widget="float_time"/>
+                    <field name="call_duration_hour" type="measure" widget="float_time" options="{'displaySeconds': True}"/>
                     <field name="partner_id" type="row"/>
                     <field name="percentage_of_calls" type="measure" widget="percentage"/>
                     <field name="time_to_answer" string="Response Time (hh:mm:ss)" type="measure" widget="float_time" options="{'displaySeconds': True}" />
@@ -27,6 +27,8 @@
                     <field name="start_date" string="Session Date"/>
                     <field name="channel_name" string="Participants"/>
                     <field name="country_id"/>
+                    <field name="lang_id"/>
+                    <field name="session_expertise_ids" string="Expertises" widget="many2many_tags"/>
                     <field name="duration" widget="float_time"/>
                     <field name="nbr_message" string="# Messages"/>
                     <field name="rating_text" string="Rating Text"/>
@@ -89,10 +91,10 @@
                     <separator />
                     <filter name="filter_start_date" string="Date" date="start_date"/>
                     <filter name="filter_date_last_month" invisible="1" string="Date: Last month"
-                        domain="[('start_date', '&gt;=', (context_today() + relativedelta(months=-1)).strftime('%Y-%m-%d'))]"/>
+                        domain="[('start_date', '&gt;=', 'today -1m')]"/>
                     <filter name="filter_date_last_week" invisible="1" string="Date: Last week"
-                        domain="[('start_date', '&gt;=', (context_today() + relativedelta(weeks=-1)).strftime('%Y-%m-%d'))]"/>
-                    <group expand="0" string="Group By...">
+                        domain="[('start_date', '&gt;=', 'today -1w')]"/>
+                    <group>
                         <filter name="group_by_channel" string="Channel" domain="[]" context="{'group_by':'livechat_channel_id'}"/>
                         <filter name="group_by_operator" string="Agent" domain="[]" context="{'group_by': 'partner_id'}"/>
                         <filter name="group_by_agent_requesting_help" domain="[]" context="{'group_by': 'agent_requesting_help_history'}"/>
@@ -110,24 +112,6 @@
                         <filter name="group_by_month" string="Date" domain="[]" context="{'group_by':'start_date:month'}" />
                     </group>
                 </search>
-            </field>
-        </record>
-
-        <record id="im_livechat_report_operator_action" model="ir.actions.act_window">
-            <field name="name">Agents</field>
-            <field name="res_model">im_livechat.report.channel</field>
-            <field name="view_mode">pivot,graph</field>
-            <field name="context">
-                {
-                    "search_default_filter_date_last_month": 1,
-                    "pivot_measures": ["__count", "time_to_answer", "duration", "rating", "number_of_calls"],
-                    "im_livechat.hide_partner_company": True,
-                }
-            </field>
-            <field name="search_view_id" ref="im_livechat_report_channel_view_search"/>
-            <field name="help" type="html">
-                <p class="o_view_nocontent_empty_folder">No data yet!</p>
-                <p>Track and improve live chat performance with insights on session activity, response times, customer ratings, and call interactions.</p>
             </field>
         </record>
 
@@ -159,13 +143,6 @@
                 <p>Track and improve live chat performance with insights on session activity, response times, customer ratings, and call interactions.</p>
             </field>
         </record>
-
-        <menuitem
-            id="menu_reporting_livechat_operator"
-            name="Agents"
-            parent="menu_reporting_livechat"
-            sequence="10"
-            action="im_livechat_report_operator_action"/>
 
         <menuitem
             id="menu_reporting_livechat_channel"

@@ -3,10 +3,9 @@
 import logging
 from uuid import uuid4
 
-from werkzeug.urls import url_join
-
 from odoo import api, fields, models, tools, _
 from odoo.addons.sms.tools.sms_api import SmsApi
+from odoo.tools.urls import urljoin as url_join
 
 _logger = logging.getLogger(__name__)
 
@@ -201,5 +200,5 @@ class SmsSms(models.Model):
 
     @api.autovacuum
     def _gc_device(self):
-        self._cr.execute("DELETE FROM sms_sms WHERE to_delete = TRUE")
-        _logger.info("GC'd %d sms marked for deletion", self._cr.rowcount)
+        self.env.cr.execute("DELETE FROM sms_sms WHERE to_delete = TRUE")
+        _logger.info("GC'd %d sms marked for deletion", self.env.cr.rowcount)

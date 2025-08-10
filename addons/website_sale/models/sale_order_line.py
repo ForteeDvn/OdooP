@@ -25,6 +25,15 @@ class SaleOrderLine(models.Model):
     def get_description_following_lines(self):
         return self.name.splitlines()[1:]
 
+    def _get_combination_name(self):
+        return self.product_id.product_template_attribute_value_ids._get_combination_name()
+
+    def _get_line_header(self):
+        if not self.product_template_attribute_value_ids:
+            return self.name_short
+        # not display_name because we don't want the combination name or the code.
+        return self.product_id.name
+
     def _get_order_date(self):
         self.ensure_one()
         if self.order_id.website_id and self.state == 'draft':
@@ -47,6 +56,19 @@ class SaleOrderLine(models.Model):
         return self.tax_ids.compute_all(
             self.price_unit, self.currency_id, 1, self.product_id, self.order_partner_id,
         )[tax_display]
+
+    def _get_selected_combo_items(self):
+        if self.product_id.type == 'combo':
+            return [{
+                'id': linked_line.combo_item_id.id,
+                'no_variant_ptav_ids': linked_line.product_no_variant_attribute_value_ids.ids,
+                'custom_ptavs': [{
+                    'id': pcav.custom_product_template_attribute_value_id.id,
+                    'value': pcav.custom_value,
+                } for pcav in linked_line.product_custom_attribute_value_ids]
+            } for linked_line in self.linked_line_ids]
+
+        return None
 
     def _get_displayed_quantity(self):
         rounded_uom_qty = round(self.product_uom_qty,
@@ -81,3 +103,14 @@ class SaleOrderLine(models.Model):
             raise UserError(self.env._(
                 "The given product does not have a price therefore it cannot be added to cart.",
             ))
+
+    def _should_show_strikethrough_price(self):
+        """ Compute whether the strikethrough price should be shown.
+
+        The strikethrough price should be shown if there is a discount on a sellable line for
+        which a price unit is non-zero.
+
+        :return: Whether the strikethrough price should be shown.
+        :rtype: bool
+        """
+        return self.discount and self._is_sellable() and self._get_displayed_unit_price()

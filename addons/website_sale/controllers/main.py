@@ -12,12 +12,11 @@ from werkzeug.urls import url_decode, url_encode, url_parse
 
 from odoo import fields
 from odoo.exceptions import ValidationError
-from odoo.fields import Command
+from odoo.fields import Command, Domain
 from odoo.http import request, route
-from odoo.osv import expression
 from odoo.tools import SQL, clean_context, float_round, groupby, lazy, str2bool
 from odoo.tools.json import scriptsafe as json_scriptsafe
-from odoo.tools.translate import _
+from odoo.tools.translate import _, LazyTranslate
 
 from odoo.addons.payment.controllers import portal as payment_portal
 from odoo.addons.sale.controllers import portal as sale_portal
@@ -29,6 +28,8 @@ from odoo.addons.website_sale.models.website import (
     PRICELIST_SELECTED_SESSION_CACHE_KEY,
     PRICELIST_SESSION_CACHE_KEY,
 )
+
+_lt = LazyTranslate(__name__)
 
 
 def handle_product_params_error(exc, product, category=None, **kwargs):
@@ -159,26 +160,28 @@ class WebsiteSale(payment_portal.PaymentPortal):
         if search:
             for srch in search.split(" "):
                 subdomains = [
-                    [('name', 'ilike', srch)],
-                    [('product_variant_ids.default_code', 'ilike', srch)]
+                    Domain('name', 'ilike', srch),
+                    Domain('variants_default_code', 'ilike', srch),
                 ]
                 if search_in_description:
-                    subdomains.append([('website_description', 'ilike', srch)])
-                    subdomains.append([('description_sale', 'ilike', srch)])
+                    subdomains.extend((
+                        Domain('website_description', 'ilike', srch),
+                        Domain('description_sale', 'ilike', srch),
+                    ))
                 extra_subdomain = self._add_search_subdomains_hook(srch)
                 if extra_subdomain:
                     subdomains.append(extra_subdomain)
-                domains.append(expression.OR(subdomains))
+                domains.append(Domain.OR(subdomains))
 
         if category:
-            domains.append([('public_categ_ids', 'child_of', int(category))])
+            domains.append(Domain('public_categ_ids', 'child_of', int(category)))
 
         if attribute_value_dict:
             domains.extend(
                 request.env['product.template']._get_attribute_value_domain(attribute_value_dict)
             )
 
-        return expression.AND(domains)
+        return Domain.AND(domains)
 
     def sitemap_shop(env, rule, qs):
         website = env['website'].get_current_website()
@@ -192,7 +195,7 @@ class WebsiteSale(payment_portal.PaymentPortal):
 
         Category = env['product.public.category']
         dom = sitemap_qs2dom(qs, f'{SHOP_PATH}/category', Category._rec_name)
-        dom += website.website_domain()
+        dom &= website.website_domain()
         for cat in Category.search(dom):
             loc = f'{SHOP_PATH}/category/{env["ir.http"]._slug(cat)}'
             if not qs or qs.lower() in loc:
@@ -207,7 +210,7 @@ class WebsiteSale(payment_portal.PaymentPortal):
 
         ProductTemplate = env['product.template']
         dom = sitemap_qs2dom(qs, SHOP_PATH, ProductTemplate._rec_name)
-        dom += website.sale_product_domain()
+        dom &= Domain(website.sale_product_domain())
         for product in ProductTemplate.search(dom):
             loc = f'{SHOP_PATH}/{env["ir.http"]._slug(product)}'
             if not qs or qs.lower() in loc:
@@ -279,6 +282,7 @@ class WebsiteSale(payment_portal.PaymentPortal):
         type='http',
         auth='public',
         website=True,
+        list_as_website_content=_lt("Shop"),
         sitemap=sitemap_shop,
         # Sends a 404 error in case of any Access error instead of 403.
         handle_params_access_error=lambda e, **kwargs: NotFound.code,
@@ -310,7 +314,7 @@ class WebsiteSale(payment_portal.PaymentPortal):
         website = request.env['website'].get_current_website()
         website_domain = website.website_domain()
 
-        ppg = website.shop_ppg or 20
+        ppg = website.shop_ppg or 21
         ppr = website.shop_ppr or 4
         gap = website.shop_gap or "16px"
 
@@ -378,8 +382,7 @@ class WebsiteSale(payment_portal.PaymentPortal):
             domain = self._get_shop_domain(search, category, attribute_value_dict)
 
             # This is ~4 times more efficient than a search for the cheapest and most expensive products
-            query = Product._where_calc(domain)
-            Product._apply_ir_rules(query, 'read')
+            query = Product._search(domain)
             sql = query.select(
                 SQL(
                     "COALESCE(MIN(list_price), 0) * %(conversion_rate)s, COALESCE(MAX(list_price), 0) * %(conversion_rate)s",
@@ -404,24 +407,23 @@ class WebsiteSale(payment_portal.PaymentPortal):
 
         ProductTag = request.env['product.tag']
         if filter_by_tags_enabled and search_product:
-            all_tags = ProductTag.search(
-                expression.AND([
-                    [('product_ids.is_published', '=', True), ('visible_to_customers', '=', True)],
-                    website_domain
-                ])
-            )
+            all_tags = ProductTag.search(Domain.AND([
+                Domain('product_ids.is_published', '=', True),
+                Domain('visible_to_customers', '=', True),
+                website_domain,
+            ]))
         else:
             all_tags = ProductTag
 
         Category = request.env['product.public.category']
-        categs_domain = [('parent_id', '=', False)] + website_domain
+        categs_domain = Domain('parent_id', '=', False) & website_domain
         if not self.env.user._is_internal():
-            categs_domain = expression.AND([categs_domain, [('has_published_products', '=', True)]])
+            categs_domain &= Domain('has_published_products', '=', True)
         if search:
             search_categories = Category.search(
-                [('product_tmpl_ids', 'in', search_product.ids)] + website_domain
+                Domain('product_tmpl_ids', 'in', search_product.ids) & website_domain
             ).parents_and_self
-            categs_domain.append(('id', 'in', search_categories.ids))
+            categs_domain &= Domain('id', 'in', search_categories.ids)
         else:
             search_categories = Category
         categs = lazy(lambda: Category.search(categs_domain))
@@ -438,9 +440,9 @@ class WebsiteSale(payment_portal.PaymentPortal):
                 ('visibility', '=', 'visible'),
             ]))
         else:
-            attributes = lazy(lambda: ProductAttribute.browse(attribute_ids))
+            attributes = lazy(lambda: ProductAttribute.browse(attribute_ids).sorted())
 
-        if website.viewref('website_sale.products_list_view').active:
+        if website.is_view_active('website_sale.products_list_view'):
             layout_mode = 'list'
         else:
             layout_mode = 'grid'
@@ -459,6 +461,9 @@ class WebsiteSale(payment_portal.PaymentPortal):
         ) or ''
 
         values = {
+            'auto_assign_ribbons': lazy(
+                lambda: self.env['product.ribbon'].sudo().search([('assign', '!=', 'manual')])
+            ),
             'search': fuzzy_search_term or search,
             'original_search': fuzzy_search_term and search,
             'order': post.get('order', ''),
@@ -484,6 +489,7 @@ class WebsiteSale(payment_portal.PaymentPortal):
             'float_round': float_round,
             'shop_path': SHOP_PATH,
             'product_query_string': self._get_product_query_string(**post),
+            'previewed_attribute_values': lazy(products._get_previewed_attribute_values),
         }
         if filter_by_price_enabled:
             values['min_price'] = min_price or available_min_price
@@ -581,6 +587,7 @@ class WebsiteSale(payment_portal.PaymentPortal):
         # Compatibility pre-v14
         # Redirect to the "correct" product URL, which doesn't include `/product`, and where the
         # category has been removed from the query parameters and added to the path.
+        category = int(category) if str(category).isdigit() else False
         category = self._validate_and_get_category(category)
         query = self._get_filtered_query_string(
             request.httprequest.query_string.decode(), keys_to_remove=['category']
@@ -754,6 +761,10 @@ class WebsiteSale(payment_portal.PaymentPortal):
     def _prepare_product_values(self, product, category, **kwargs):
         ProductCategory = request.env['product.public.category']
         product_markup_data = [product._to_markup_data(request.website)]
+        category = (
+            category and ProductCategory.browse(int(category)).exists()
+            or product.public_categ_ids[:1]
+        )
         if category:
             # Add breadcrumb's SEO data.
             product_markup_data.append(self._prepare_breadcrumb_markup_data(
@@ -946,7 +957,7 @@ class WebsiteSale(payment_portal.PaymentPortal):
     # === CHECKOUT FLOW - ADDRESS METHODS === #
 
     @route(
-        '/shop/checkout', type='http', methods=['GET'], auth='public', website=True, sitemap=False
+        '/shop/checkout', type='http', methods=['GET'], auth='public', website=True, sitemap=False, list_as_website_content=_lt("Shop Checkout")
     )
     def shop_checkout(self, try_skip_step=None, **query_params):
         """ Display the checkout page.
@@ -981,12 +992,13 @@ class WebsiteSale(payment_portal.PaymentPortal):
                 ):
                     order_sudo._set_delivery_method(delivery_method, rate=rate)
 
-        if try_skip_step and can_skip_delivery:
-            return request.redirect('/shop/confirm_order')
-
         checkout_page_values.update(
             request.website._get_checkout_step_values()
         )
+        if try_skip_step and can_skip_delivery:
+            return request.redirect(
+                checkout_page_values['next_website_checkout_step_href']
+            )
 
         return request.render('website_sale.checkout', checkout_page_values)
 
@@ -1340,7 +1352,7 @@ class WebsiteSale(payment_portal.PaymentPortal):
             self._include_country_and_state_in_address(shipping_address)
             shipping_address, _side_values = self._parse_form_data(shipping_address)
 
-            if order_sudo.partner_shipping_id.name.endswith(order_sudo.name):
+            if order_sudo.name in order_sudo.partner_shipping_id.name:
                 # The existing partner was created by `process_express_checkout_delivery_choice`, it
                 # means that the partner is missing information, so we update it.
                 order_sudo.partner_shipping_id.write(shipping_address)
@@ -1440,24 +1452,9 @@ class WebsiteSale(payment_portal.PaymentPortal):
 
         order_sudo._update_address(partner_id, partner_fnames)
 
-    @route(['/shop/confirm_order'], type='http', auth="public", website=True, sitemap=False)
-    def shop_confirm_order(self, **post):
-        order_sudo = request.cart
-
-        if redirection := self._check_cart_and_addresses(order_sudo):
-            return redirection
-
-        order_sudo._recompute_taxes()
-        order_sudo._recompute_prices()
-        extra_step = request.website.viewref('website_sale.extra_info')
-        if extra_step.active:
-            return request.redirect("/shop/extra_info")
-
-        return request.redirect("/shop/payment")
-
     # === CHECKOUT FLOW - EXTRA STEP METHODS === #
 
-    @route(['/shop/extra_info'], type='http', auth="public", website=True, sitemap=False)
+    @route(['/shop/extra_info'], type='http', auth="public", website=True, sitemap=False, list_as_website_content=_lt("Shop Checkout - Extra Information"))
     def extra_info(self, **post):
         # Check that this option is activated
         extra_step = request.website.viewref('website_sale.extra_info')
@@ -1524,7 +1521,7 @@ class WebsiteSale(payment_portal.PaymentPortal):
             ))
         return errors
 
-    @route('/shop/payment', type='http', auth='public', website=True, sitemap=False)
+    @route('/shop/payment', type='http', auth='public', website=True, sitemap=False, list_as_website_content=_lt("Shop Payment"))
     def shop_payment(self, **post):
         """ Payment step. This page proposes several payment means based on available
         payment.provider. State at this point :
@@ -1540,6 +1537,7 @@ class WebsiteSale(payment_portal.PaymentPortal):
         if redirection := self._check_cart_and_addresses(order_sudo):
             return redirection
 
+        order_sudo._recompute_cart()
         render_values = self._get_shop_payment_values(order_sudo, **post)
         render_values['only_services'] = order_sudo and order_sudo.only_services
 
@@ -1547,8 +1545,7 @@ class WebsiteSale(payment_portal.PaymentPortal):
             render_values.pop('payment_methods_sudo', '')
             render_values.pop('tokens_sudo', '')
 
-        # As the initial page sending us to payment is /shop/confirm_order
-        render_values.update(request.website._get_checkout_step_values('/shop/confirm_order'))
+        render_values.update(request.website._get_checkout_step_values())
 
         return request.render("website_sale.payment", render_values)
 
@@ -1584,14 +1581,9 @@ class WebsiteSale(payment_portal.PaymentPortal):
         if order_sudo.amount_total and not tx_sudo:
             return request.redirect(self._get_shop_path())
 
-        if not order_sudo.amount_total and not tx_sudo:
-            if order_sudo.state != 'sale':
-                # Only confirm the order if it wasn't already confirmed.
-                order_sudo._validate_order()
-
-            # clean context and session, then redirect to the portal page
-            request.website.sale_reset()
-            return request.redirect(order_sudo.get_portal_url())
+        if not order_sudo.amount_total and not tx_sudo and order_sudo.state != 'sale':
+            # Only confirm the order if it wasn't already confirmed.
+            order_sudo._validate_order()
 
         # clean context and session, then redirect to the confirmation page
         request.website.sale_reset()
@@ -1600,7 +1592,7 @@ class WebsiteSale(payment_portal.PaymentPortal):
 
         return request.redirect('/shop/confirmation')
 
-    @route(['/shop/confirmation'], type='http', auth="public", website=True, sitemap=False)
+    @route(['/shop/confirmation'], type='http', auth="public", website=True, sitemap=False, list_as_website_content=_lt("Shop Confirmation"))
     def shop_payment_confirmation(self, **post):
         """ End of checkout process controller. Confirmation is basically seing
         the status of a sale.order. State at this point :
@@ -1759,7 +1751,8 @@ class WebsiteSale(payment_portal.PaymentPortal):
         writable_fields = {
             'shop_ppg', 'shop_ppr', 'shop_default_sort', 'shop_gap',
             'product_page_image_layout', 'product_page_image_width',
-            'product_page_grid_columns', 'product_page_image_spacing'
+            'product_page_grid_columns', 'product_page_image_spacing',
+            'shop_opt_products_design_classes',
         }
         # Default ppg to 1.
         if 'ppg' in options and not options['ppg']:
@@ -1829,6 +1822,22 @@ class WebsiteSale(payment_portal.PaymentPortal):
                 domain += [('product_id.product_tmpl_id', '=', int(product_template_id))]
             request.env['website.track'].sudo().search(domain).unlink()
         return {}
+
+    @route('/snippets/category/set_image', type='jsonrpc', auth='user')
+    def set_category_image(self, category_id, attachment_id):
+        """
+        Set the cover image on the category.
+
+        :param int category_id: ID of the category to set the cover image.
+        :param int attachment_id: ID of the attachment containing the image data.
+        :raise Forbidden: If the user does not have website editing access
+        """
+        if not request.env.user.has_group('website.group_website_restricted_editor'):
+            raise Forbidden()
+        category = request.env['product.public.category'].browse(category_id).exists()
+        if category:
+            image_data = request.env['ir.attachment'].browse(attachment_id).datas
+            category.cover_image = image_data
 
     @staticmethod
     def _populate_currency_and_pricelist(kwargs):

@@ -12,14 +12,14 @@ from markupsafe import Markup
 from odoo.addons.base.models.ir_model import MODULE_UNINSTALL_FLAG
 from odoo.addons.resource.models.utils import HOURS_PER_DAY
 
-from odoo import api, Command, fields, models
+from odoo import api, fields, models
 from odoo.addons.base.models.res_partner import _tz_get
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tools.date_utils import float_to_time
+from odoo.fields import Command, Date, Domain
 from odoo.tools.float_utils import float_round, float_compare
 from odoo.tools.misc import format_date
 from odoo.tools.translate import _
-from odoo.osv import expression
 
 _logger = logging.getLogger(__name__)
 
@@ -76,23 +76,28 @@ class HrLeave(models.Model):
     _mail_post_access = 'read'
 
     @api.model
-    def default_get(self, fields_list):
-        defaults = super().default_get(fields_list)
+    def default_get(self, fields):
+        defaults = super().default_get(fields)
         defaults = self._default_get_request_dates(defaults)
-
-        lt = self.env['hr.leave.type']
-        if self.env.context.get('holiday_status_display_name', True) and 'holiday_status_id' in fields_list and not defaults.get('holiday_status_id'):
+        if self.env.context.get('holiday_status_display_name', True) and 'holiday_status_id' in fields and not defaults.get('holiday_status_id'):
             domain = ['|', ('requires_allocation', '=', False), ('has_valid_allocation', '=', True)]
-            if defaults.get('request_unit_hours'):
-                domain.append(('request_unit', '=', 'hour'))
-            lt = self.env['hr.leave.type'].search(domain, limit=1, order='sequence')
-            if lt:
-                defaults['holiday_status_id'] = lt.id
+            defaults['holiday_status_id'] = False
+            leave_types = self.env['hr.leave.type'].search(domain, order='sequence')
+            selected_leave_type = next(
+                (
+                    leave_type for leave_type in leave_types
+                    if (defaults.get('request_unit_hours') and leave_type['request_unit'] == 'hour') or (not defaults.get('request_unit_hours'))
+                ),
+                leave_types[0] if leave_types else None,
+            )
+            if selected_leave_type:
+                defaults['holiday_status_id'] = selected_leave_type.id
+                defaults['request_unit_hours'] = (selected_leave_type.request_unit == 'hour')
 
-        if 'request_date_from' in fields_list and 'request_date_from' not in defaults:
-            defaults['request_date_from'] = fields.Date.today()
-        if 'request_date_to' in fields_list and 'request_date_to' not in defaults:
-            defaults['request_date_to'] = fields.Date.today()
+        if 'request_date_from' in fields and 'request_date_from' not in defaults:
+            defaults['request_date_from'] = Date.today()
+        if 'request_date_to' in fields and 'request_date_to' not in defaults:
+            defaults['request_date_to'] = Date.today()
 
         return defaults
 
@@ -110,7 +115,7 @@ class HrLeave(models.Model):
         # Note:
         # Without the application of the timezone, days based on UTC datetimes
         # will be returned (and will therefore not be correct for the client).
-        client_tz = timezone(self._context.get('tz') or self.env.user.tz or 'UTC')
+        client_tz = timezone(self.env.context.get('tz') or self.env.user.tz or 'UTC')
         if values.get('date_from'):
             if not values.get('request_date_from'):
                 values['request_date_from'] = pytz.utc.localize(values['date_from']).astimezone(client_tz)
@@ -262,10 +267,10 @@ class HrLeave(models.Model):
         ])
         for holiday in self:
             conflicting_holidays = all_leaves.filtered_domain([
-                ('employee_id', '=', holiday.employee_id.id),
+                ('employee_id', 'in', holiday.employee_id.ids),
                 ('date_from', '<', holiday.date_to),
                 ('date_to', '>', holiday.date_from),
-                ('id', '!=', holiday.id),
+                ('id', 'not in', holiday.ids),
             ])
             if not conflicting_holidays:
                 holiday.dashboard_warning_message = False
@@ -323,13 +328,12 @@ class HrLeave(models.Model):
 
     def _search_description(self, operator, value):
         is_officer = self.env.user.has_group('hr_holidays.group_hr_holidays_user')
-        domain = [('private_name', operator, value)]
+        domain = Domain('private_name', operator, value)
 
         if not is_officer:
-            domain = expression.AND([domain, [('user_id', '=', self.env.user.id)]])
+            domain &= Domain('user_id', '=', self.env.user.id)
         query = self.sudo()._search(domain)
-        return [('id', 'in', query)]
-
+        return Domain('id', 'in', query)
 
     @api.depends('employee_id')
     def _compute_resource_calendar_id(self):
@@ -545,29 +549,15 @@ Contracts:
             if not leave.date_from or not leave.date_to or not calendar:
                 result[leave.id] = (0, 0)
                 continue
-            if calendar.flexible_hours:
-                days = (leave.date_to - leave.date_from).days + (1 if not leave.request_unit_half else 0.5)
-                public_holidays = self.env['resource.calendar.leaves'].search([
-                    ('resource_id', '=', False),
-                    ('calendar_id', '=', calendar.id),
-                    ('date_from', '<=', leave.date_to),
-                    ('date_to', '>=', leave.date_from)
-                ])
-                excluded_days = sum(
-                    (min(holiday.date_to, leave.date_to) - max(holiday.date_from, leave.date_from)).days + 1
-                    for holiday in public_holidays
-                )
-                days = days - excluded_days
-                hours = leave.request_hour_to - leave.request_hour_from if leave.request_unit_hours \
-                    else (days * calendar.hours_per_day)
-                result[leave.id] = (days, hours)
-                continue
-            hours, days = (0, 0)
             if leave.employee_id:
+                # For flexible employees, if it's a single day leave, we force it to the real duration since the virtual intervals might not match reality on that day, especially for custom hours
                 # sudo as is_flexible is on version model and employee does not have access to it.
-                if leave.employee_id.sudo().is_flexible and leave.leave_type_request_unit in ['day', 'half_day']:
-                    duration = leave.date_to - leave.date_from
-                    days = ceil(duration.total_seconds() / (24 * 3600))
+                if leave.employee_id.sudo().is_flexible and leave.date_to.date() == leave.date_from.date():
+                    hours = (leave.date_to - leave.date_from).total_seconds() / 3600
+                    if not leave.request_unit_hours:
+                        days = 1 if not leave.request_unit_half else 0.5
+                    else:
+                        days = (leave.date_to - leave.date_from).total_seconds() / 3600 / 24
                 elif leave.leave_type_request_unit == 'day' and check_leave_type:
                     # list of tuples (day, hours)
                     work_time_per_day_list = work_time_per_day_mapped[(leave.date_from, leave.date_to, calendar)][leave.employee_id.id]
@@ -669,14 +659,15 @@ Contracts:
 
     @api.depends('employee_id', 'holiday_status_id')
     def _compute_leaves(self):
-        date_from = fields.Date.from_string(self._context['default_request_date_from']) if 'default_request_date_from' in self._context else fields.Date.today()
+        date_from = fields.Date.from_string(self.env.context['default_request_date_from']) if 'default_request_date_from' in self.env.context else fields.Date.today()
         employee_days_per_allocation = self.employee_id._get_consumed_leaves(self.holiday_status_id, date_from)[0]
         for leave in self:
             virtual_remaining_leaves = 0
             max_leaves = 0
-            for allocation_dict in employee_days_per_allocation[leave.employee_id][leave.holiday_status_id].values():
-                max_leaves += allocation_dict['max_leaves']
-                virtual_remaining_leaves += allocation_dict['virtual_remaining_leaves']
+            for allocation, allocation_dict in employee_days_per_allocation[leave.employee_id][leave.holiday_status_id].items():
+                if allocation and (not allocation.date_to or allocation.date_to >= date_from):
+                    max_leaves += allocation_dict['max_leaves']
+                    virtual_remaining_leaves += allocation_dict['virtual_remaining_leaves']
             leave.virtual_remaining_leaves = virtual_remaining_leaves
             leave.max_leaves = max_leaves
 
@@ -780,8 +771,8 @@ Contracts:
         # Try to force the leave_type display_name when creating new records
         # This is called right after pressing create and returns the display_name for
         # most fields in the view.
-        if values and 'employee_id' in fields_spec and 'employee_id' not in self._context:
-            employee_id = get_employee_from_context(values, self._context, self.env.user.employee_id.id)
+        if values and 'employee_id' in fields_spec and 'employee_id' not in self.env.context:
+            employee_id = get_employee_from_context(values, self.env.context, self.env.user.employee_id.id)
             self = self.with_context(employee_id=employee_id)
         return super().onchange(values, field_names, fields_spec)
 
@@ -806,7 +797,7 @@ Contracts:
     @api.model_create_multi
     def create(self, vals_list):
         # Override to avoid automatic logging of creation
-        if not self._context.get('leave_fast_create'):
+        if not self.env.context.get('leave_fast_create'):
             leave_types = self.env['hr.leave.type'].browse([values.get('holiday_status_id') for values in vals_list if values.get('holiday_status_id')])
             mapped_validation_type = {leave_type.id: leave_type.leave_validation_type for leave_type in leave_types}
 
@@ -825,7 +816,7 @@ Contracts:
         self.env['hr.leave.allocation'].invalidate_model(['leaves_taken', 'max_leaves'])  # missing dependency on compute
 
         for holiday in holidays:
-            if not self._context.get('leave_fast_create'):
+            if not self.env.context.get('leave_fast_create'):
                 # Everything that is done here must be done using sudo because we might
                 # have different create and write rights
                 # eg : holidays_user can create a leave request with validation_type = 'manager' for someone else
@@ -839,11 +830,12 @@ Contracts:
                     holiday_sudo.action_approve()
                     holiday_sudo.message_subscribe(partner_ids=holiday._get_responsible_for_approval().partner_id.ids)
                     holiday_sudo.message_post(body=_("The time off has been automatically approved"), subtype_xmlid="mail.mt_comment") # Message from OdooBot (sudo)
-                elif not self._context.get('import_file'):
+                elif not self.env.context.get('import_file'):
                     holiday_sudo.activity_update()
         return holidays
 
-    def write(self, values):
+    def write(self, vals):
+        values = vals
         is_officer = self.env.user.has_group('hr_holidays.group_hr_holidays_user') or self.env.is_superuser()
         if not is_officer and values.keys() - {'attachment_ids', 'supported_attachment_ids', 'message_main_attachment_id'}:
             if any(hol.date_from.date() < fields.Date.today() and hol.employee_id.leave_manager_id != self.env.user
@@ -918,22 +910,6 @@ Contracts:
     ####################################################
     # Business methods
     ####################################################
-
-    @api.model
-    def action_open_records(self, leave_ids):
-        if len(leave_ids) == 1:
-            return {
-                'type': 'ir.actions.act_window',
-                'view_mode': 'form',
-                'res_id': leave_ids[0],
-                'res_model': 'hr.leave',
-            }
-        return {
-            'type': 'ir.actions.act_window',
-            'view_mode': [[False, 'list'], [False, 'form']],
-            'domain': [('id', 'in', leave_ids.ids)],
-            'res_model': 'hr.leave',
-        }
 
     def _prepare_resource_leave_vals(self):
         """Hook method for others to inject data
@@ -1289,7 +1265,7 @@ Contracts:
             state_result['validate'].update({'confirm', 'refuse'})
             state_result['refuse'].update({'confirm', 'validate'})
             state_result['cancel'].update({'confirm', 'validate', 'refuse'})
-        elif is_time_off_manager and not is_in_past:
+        elif is_time_off_manager:
             if validation_type != 'hr':
                 state_result['confirm'].add('refuse')
                 state_result['validate'].add('refuse')
@@ -1313,7 +1289,6 @@ Contracts:
             is_time_off_manager = holiday.employee_id.leave_manager_id == self.env.user
             dict_all_possible_state = holiday._get_next_states_by_state()
             validation_type = holiday.validation_type
-            is_in_past = holiday.date_from.date() < fields.Date.today()
             error_message = ""
             # Standard Check
             if holiday.state == state:
@@ -1322,11 +1297,6 @@ Contracts:
                 error_message = self.env._('Not possible state. State Approve is only used for leave needed 2 approvals')
             elif holiday.state == 'cancel':
                 error_message = self.env._('A cancelled leave cannot be modified.')
-
-            # Leave in past
-            elif is_in_past and not is_officer:
-                error_message = self.env._('Only a Time Off Officer can change the state of a leave in the past.')
-
             elif state not in dict_all_possible_state.get(holiday.state, {}):
                 if state == 'cancel':
                     error_message = self.env._('You can only cancel your own leave. You can cancel a leave only if this leave \
@@ -1413,7 +1383,7 @@ is approved, validated or refused.')
         to_clean, to_do, to_do_confirm_activity = self.env['hr.leave'], self.env['hr.leave'], self.env['hr.leave']
         activity_vals = []
         today = fields.Date.today()
-        model_id = self.env.ref('hr_holidays.model_hr_leave').id
+        model_id = self.env['ir.model']._get_id('hr.leave')
         confirm_activity = self.env.ref('hr_holidays.mail_act_leave_approval')
         approval_activity = self.env.ref('hr_holidays.mail_act_leave_second_approval')
         for holiday in self:
@@ -1432,12 +1402,12 @@ is approved, validated or refused.')
                             'Second approval request for %(leave_type)s',
                             leave_type=holiday.holiday_status_id.name,
                         )
-                        to_do_confirm_activity |= holiday
+                        to_do_confirm_activity += holiday
                     user_ids = holiday.sudo()._get_responsible_for_approval().ids
                     for user_id in user_ids:
                         date_deadline = (
                             (holiday.date_from -
-                             relativedelta(**{activity_type.delay_unit: activity_type.delay_count or 0})).date()
+                             relativedelta(**{activity_type.delay_unit or 'days': activity_type.delay_count or 0})).date()
                             if holiday.date_from else today)
                         if date_deadline < today:
                             date_deadline = today
@@ -1516,24 +1486,39 @@ is approved, validated or refused.')
         the earliest hour_from and latest hour_to that exist in the schedule.
         """
         self.ensure_one()
+
         domain = [
             ('calendar_id', '=', self.resource_calendar_id.id),
             ('display_type', '=', False),
             ('day_period', '!=', 'lunch'),
         ]
-        if day_period:
-            domain.append(('day_period', '=', day_period))
-        attendances = self.env['resource.calendar.attendance']._read_group(domain,
-            ['week_type', 'dayofweek'],
-            ['hour_from:min', 'hour_to:max'])
+        # In the case of flexible hours, we resort to centering the holiday hours around 12pm
+        if self.resource_calendar_id.flexible_hours:
+            hours_per_day = self.resource_calendar_id.hours_per_day
+            attendances = []
+            default_start = 12.0 - (hours_per_day / 2)
+            default_end = 12.0 + (hours_per_day / 2)
+            for week_type in [0, 1]:
+                for day in range(7):
+                    if day_period:
+                        attendances.append(DummyAttendance(default_start if day_period == 'morning' else 12, 12 if day_period == 'morning' else default_end, day, day_period, week_type))
+                    else:
+                        attendances.append(DummyAttendance(default_start, default_end, day, None, week_type))
+            attendances = sorted(attendances, key=lambda att: att.dayofweek)
+        else:
+            if day_period:
+                domain.append(('day_period', '=', day_period))
+            # Must be sorted by dayofweek ASC and day_period DESC
+            attendances = self.env['resource.calendar.attendance']._read_group(domain,
+                ['week_type', 'dayofweek'],
+                ['hour_from:min', 'hour_to:max'], order="dayofweek ASC")
 
-        # Must be sorted by dayofweek ASC and day_period DESC
-        attendances = sorted([DummyAttendance(hour_from, hour_to, dayofweek, None, week_type) for week_type, dayofweek, hour_from, hour_to in attendances], key=lambda att: att.dayofweek)
+            attendances = [DummyAttendance(hour_from, hour_to, dayofweek, None, week_type) for week_type, dayofweek, hour_from, hour_to in attendances]
 
-        # If we can't find any attendances on the exact days of the request,
-        # we default to the widest possible range that exists in the schedule.
-        default_start = min((attendance.hour_from for attendance in attendances), default=0)
-        default_end = max((attendance.hour_to for attendance in attendances), default=0)
+            # If we can't find any attendances on the exact days of the request,
+            # we default to the widest possible range that exists in the schedule.
+            default_start = min((attendance.hour_from for attendance in attendances), default=0)
+            default_end = max((attendance.hour_to for attendance in attendances), default=0)
 
         start_week_type = 0
         end_week_type = 0

@@ -3,7 +3,7 @@ import { _t } from "@web/core/l10n/translation";
 import { rpc } from "@web/core/network/rpc";
 import { cookie } from "@web/core/browser/cookie";
 import { utils as uiUtils } from "@web/core/ui/ui_service";
-import { scrollTo } from "@web_editor/js/common/scrolling";
+import { scrollTo } from "@web/core/utils/scrolling";
 
 import SurveyPreloadImageMixin from "@survey/js/survey_preload_image_mixin";
 import { SurveyImageZoomer } from "@survey/js/survey_image_zoomer";
@@ -47,7 +47,7 @@ publicWidget.registry.SurveyFormWidget = publicWidget.Widget.extend(SurveyPreloa
     start: function () {
         var self = this;
         this.fadeInOutDelay = 400;
-        return this._super.apply(this, arguments).then(function () {
+        return this._super.apply(this, arguments).then(async function () {
             self.options = self.$("form.o_survey-fill-form").data();
             self.readonly = self.options.readonly;
             self.selectedAnswers = self.options.selectedAnswers;
@@ -75,7 +75,7 @@ publicWidget.registry.SurveyFormWidget = publicWidget.Widget.extend(SurveyPreloa
                 (self.options.isStartScreen || self.options.hasAnswered || self.options.isPageDescription)) {
                 self.preventEnterSubmit = true;
             }
-            self._initSessionManagement();
+            await self._initSessionManagement();
 
             // Needs global selector as progress/navigation are not within the survey form, but need
             //to be updated at the same time
@@ -170,6 +170,28 @@ publicWidget.registry.SurveyFormWidget = publicWidget.Widget.extend(SurveyPreloa
     _onChangeChoiceItem: function (event) {
         const $target = $(event.currentTarget);
         const $choiceItemGroup = $target.closest('.o_survey_form_choice');
+
+        // Update survey button to "continue" if the current page/question is the last (without accounting for
+        // its own conditional questions) but a selected answer is triggering a conditional question on a next page.
+        const surveyLastTriggeringAnswers = this.$('.o_survey_form_content_data').data('surveyLastTriggeringAnswers');
+        if (surveyLastTriggeringAnswers) {
+            const currentSelectedAnswers = Array.from(document.querySelectorAll(`
+                .o_survey_form_choice[data-question-type='simple_choice_radio'] input:checked,
+                .o_survey_form_choice[data-question-type='multiple_choice'] input:checked
+            `)).map((input) => parseInt(input.value));
+            const submitButton = document.querySelector("button[type=submit]");
+            if (currentSelectedAnswers.some((answerId) => surveyLastTriggeringAnswers.includes(answerId))) {
+                // change to continue
+                submitButton.value = "next";
+                submitButton.textContent = _t("Continue");
+                submitButton.classList.replace("btn-secondary", "btn-primary");
+            } else {
+                // change to submit
+                submitButton.value = "finish";
+                submitButton.textContent = _t("Submit");
+                submitButton.classList.replace("btn-primary", "btn-secondary");
+            }
+        }
 
         this._applyCommentAreaVisibility($choiceItemGroup);
         const isQuestionComplete = this._checkConditionalQuestionsConfiguration($target, $choiceItemGroup);
@@ -928,15 +950,15 @@ publicWidget.registry.SurveyFormWidget = publicWidget.Widget.extend(SurveyPreloa
      *
      * @private
      */
-    _initSessionManagement: function () {
+    _initSessionManagement: async function () {
         var self = this;
         if (this.options.surveyToken && this.options.sessionInProgress) {
             this.call('bus_service', 'addChannel', this.options.surveyToken);
 
-            if (!this._checkisOnMainTab()) {
+            if (!(await this._checkisOnMainTab())) {
                 this.shouldReloadMasterTab = true;
-                this.masterTabCheckInterval = setInterval(function () {
-                     if (self._checkisOnMainTab()) {
+                this.masterTabCheckInterval = setInterval(async function () {
+                     if (await self._checkisOnMainTab()) {
                         clearInterval(self.masterTabCheckInterval);
                      }
                 }, 2000);
@@ -1039,8 +1061,8 @@ publicWidget.registry.SurveyFormWidget = publicWidget.Widget.extend(SurveyPreloa
     *
     * @private
     */
-    _checkisOnMainTab: function () {
-        var isOnMainTab = this.call('multi_tab', 'isOnMainTab');
+    _checkisOnMainTab: async function () {
+        var isOnMainTab = await this.call('multi_tab', 'isOnMainTab');
         var $errorModal = this.$('#MasterTabErrorModal');
         if (isOnMainTab) {
             // Force reload the page when survey is ready to be followed, to force restart long polling

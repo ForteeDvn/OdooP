@@ -36,17 +36,17 @@ class ResUsers(models.Model):
                     'user_id': self.env.uid,
                 })
                 activity_data = self.env.cr.dictfetchall()
-                
+
                 user_activities = {}
                 for act in activity_data:
                     if not user_activities.get(act['mailing_type']):
                         if act['mailing_type'] == 'sms':
-                            module = 'mass_mailing_sms'
+                            module_name = 'mass_mailing_sms'
                             name = _('SMS Marketing')
                         else:
-                            module = 'mass_mailing'
+                            module_name = 'mass_mailing'
                             name = _('Email Marketing')
-                        icon = module and modules.module.get_module_icon(module)
+                        icon = modules.Manifest.for_addon(module_name).icon
                         res_ids = set()
                         user_activities[act['mailing_type']] = {
                             'id': self.env['ir.model']._get('mailing.mailing').id,
@@ -54,6 +54,7 @@ class ResUsers(models.Model):
                             'model': 'mailing.mailing',
                             'type': 'activity',
                             'icon': icon,
+                            'domain': [('active', 'in', [True, False])],
                             'total_count': 0, 'today_count': 0, 'overdue_count': 0, 'planned_count': 0,
                             'res_ids': res_ids,
                             "view_type": view_type,
@@ -65,7 +66,10 @@ class ResUsers(models.Model):
 
                 for mailing_type in user_activities.keys():
                     user_activities[mailing_type].update({
-                        'domain': json.dumps([['activity_ids.res_id', 'in', list(user_activities[mailing_type]['res_ids'])]])
+                        'domain': json.dumps([
+                            ['active', 'in', [True, False]],
+                            ['activity_ids.res_id', 'in', list(user_activities[mailing_type]['res_ids'])],
+                        ])
                     })
                 activities.extend(list(user_activities.values()))
                 break

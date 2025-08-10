@@ -86,7 +86,7 @@ disableAnimations();
 describe.current.tags("desktop");
 defineTestMailModels();
 beforeEach(async () => {
-    mockDate("2023-4-8 10:00:00", 0);
+    mockDate("2023-04-08 10:00:00", 0);
     patchWithCleanup(DynamicList.prototype, {
         async load(params) {
             return patchActivityDomain(super.load.bind(this), params);
@@ -577,10 +577,10 @@ test("activity widget: cancel an activity from the widget", async () => {
         activity_ids: [mailActivityId],
         activity_type_id: mailActivityTypeId,
     });
-    onRpc("unlink", ({ args, route }) => {
+    onRpc("mail.activity", "unlink", ({ args, route }) => {
         expect(args).toEqual([[mailActivityId]]);
-        expect(route.includes("mail.activity")).toBe(true);
-        expect(route.includes("unlink")).toBe(true);
+        expect(route).toInclude("mail.activity");
+        expect(route).toInclude("unlink");
         asyncStep("unlink");
     });
     await start();

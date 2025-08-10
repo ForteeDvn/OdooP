@@ -115,27 +115,20 @@ You could use this simplified accounting in case you work with an (external) acc
             'account/static/src/js/tours/account.js',
             'account/static/src/js/search/search_bar/search_bar.js',
             'account/static/src/helpers/*.js',
-            'account/static/src/core/utils/*.js',
         ],
         # Unit test files
         'web.assets_unit_tests': [
             'account/static/tests/**/*',
-            ('remove', 'account/static/tests/legacy/**/*'),  # to remove when all legacy tests are ported
-            ('remove', 'account/static/tests/helpers/**/*'),
             ('remove', 'account/static/tests/tours/**/*'),
         ],
         'web.assets_frontend': [
             'account/static/src/interactions/**/*',
             'account/static/src/components/tests_shared_js_python/*',
             'account/static/src/helpers/*.js',
-            'account/static/src/core/utils/*.js',
         ],
         'web.assets_tests': [
+            'account/static/src/js/tours/tour_utils.js',
             'account/static/tests/tours/**/*',
-        ],
-        'web.qunit_suite_tests': [
-            'account/static/tests/helpers/*.js',
-            'account/static/tests/legacy/*.js',
         ],
         'web.report_assets_common': [
             'account/static/src/css/report_invoice.css',

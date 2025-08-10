@@ -27,7 +27,6 @@
                     <field name="rating_count"/>
                     <templates>
                         <t t-name="menu">
-                            <a type="object" name="action_view_rating" class="dropdown-item" role="menuitem">Ratings</a>
                             <a type="open" class="dropdown-item" role="menuitem">
                                 <span groups="im_livechat.im_livechat_group_manager">Configure Channel</span>
                                 <span groups="!im_livechat.im_livechat_group_manager">View Channel</span>
@@ -104,7 +103,7 @@
                                                     <main class="ps-1">
                                                         <div class="d-flex justify-content-between align-items-baseline">
                                                             <field name="name" class="fw-bold fs-5"/>
-                                                            <a class="btn p-0 opacity-75 opacity-100-hover" role="button" groups="im_livechat.im_livechat_group_user" type="delete">
+                                                            <a class="btn p-0 opacity-75 opacity-100-hover" role="button" groups="im_livechat.im_livechat_group_manager" type="delete">
                                                                 <i title="Remove operator" class="fa fa-fw fa-lg fa-close"/>
                                                             </a>
                                                         </div>
@@ -138,6 +137,7 @@
                                             <field name="title_color" widget="color" class="mb-4 w-auto o_im_livechat_field_widget_color"/>
                                             <widget name="colors_reset_button" options="{'default_colors': {'header_background_color': '#875A7B', 'title_color': '#FFFFFF'}}" />
                                         </div>
+                                        <field name="review_link" placeholder="Do not redirect visitors"/>
                                     </group>
                                 </group>
                                 <group string="Session Limits">
@@ -234,7 +234,7 @@
                         <group>
                             <field name="action" widget="radio"/>
                             <label for="chatbot_script_id" string="Chatbot" invisible="action == 'hide_button'"/>
-                            <div invisible="action == 'hide_button'">
+                            <div name="Chatbot" invisible="action == 'hide_button'">
                                 <field name="chatbot_script_id" class="oe_inline" style="width: 60% !important;"
                                        options="{'no_create': True, 'no_open': True}"/>
                             </div>
@@ -271,9 +271,22 @@
             id="menu_livechat_sessions"
             name="Sessions"
             parent="menu_livechat_root"
-            action="discuss_channel_action"
             groups="im_livechat_group_user"
             sequence="10"/>
+
+        <menuitem
+            id="menu_livechat_all_conversations"
+            name="All Conversations"
+            action="discuss_channel_action"
+            parent="menu_livechat_sessions"
+            sequence="25"/>
+
+        <menuitem
+            id="menu_livechat_looking_for_help"
+            name="Looking for Help"
+            action="discuss_channel_looking_for_help_action"
+            parent="menu_livechat_sessions"
+            sequence="50"/>
 
         <menuitem
             id="menu_reporting_livechat"

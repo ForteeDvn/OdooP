@@ -779,8 +779,8 @@ class TestPrivateReadGroup(common.TransactionCase):
             )],
         )
 
-    def test_auto_join(self):
-        """ Test what happens when grouping with a domain using a one2many field with auto_join. """
+    def test_field_bypass_search_access(self):
+        """ Test what happens when grouping with a domain using a one2many field with bypass_search_access. """
         model = self.env['test_read_group.order']
         records = model.create([{
             'line_ids': [Command.create({'value': 1}), Command.create({'value': 2})],
@@ -801,8 +801,8 @@ class TestPrivateReadGroup(common.TransactionCase):
         result2 = model._read_group(domain2, aggregates=['__count'])
         self.assertEqual(result1, [(2,)])
 
-        # same requests, with auto_join
-        self.patch(type(model).line_ids, 'auto_join', True)
+        # same requests, with bypass_search_access
+        self.patch(type(model).line_ids, 'bypass_search_access', True)
 
         self.assertEqual(len(model.search(domain1)), 2)
         self.assertEqual(len(model.search(domain2)), 2)
@@ -922,6 +922,125 @@ class TestPrivateReadGroup(common.TransactionCase):
                 [
                     (mario, ['Super Mario Bros.', 'Paper Mario']),
                     (User, ["Luigi's Mansion", 'Donkey Kong']),
+                ],
+            )
+
+    def test_groupby_many2many_active_test_domain(self):
+        Tag = self.env['test_read_group.tag']
+        active_tag, archive_tag = Tag.create([
+            {'name': 'Active tag', 'active': True},
+            {'name': 'Archive tag', 'active': False},
+        ])
+        tasks = self.env['test_read_group.task'].create([
+            {
+                'name': "Both tags",
+                'tag_ids': [Command.set((active_tag + archive_tag).ids)],
+            },
+            {
+                'name': "Active tag",
+                'tag_ids': [Command.set(active_tag.ids)],
+            },
+            {
+                'name': "Archive tag",
+                'tag_ids': [Command.set(archive_tag.ids)],
+            },
+            {
+                'name': "No tag",
+            },
+        ])
+
+        with self.assertQueries([
+            """
+            SELECT "test_read_group_task__tag_ids"."tag_id",
+                ARRAY_AGG("test_read_group_task"."name" ORDER BY "test_read_group_task"."id")
+            FROM "test_read_group_task"
+            LEFT JOIN "test_read_group_task_tag_rel" AS "test_read_group_task__tag_ids"
+                ON (
+                    "test_read_group_task"."id" = "test_read_group_task__tag_ids"."task_id"
+                    AND "test_read_group_task__tag_ids"."tag_id" IN (
+                        SELECT
+                            "test_read_group_tag"."id"
+                        FROM
+                            "test_read_group_tag"
+                        WHERE
+                            "test_read_group_tag"."active" IS TRUE
+                    )
+                )
+            WHERE "test_read_group_task"."id" IN %s
+            GROUP BY "test_read_group_task__tag_ids"."tag_id"
+            ORDER BY "test_read_group_task__tag_ids"."tag_id" ASC
+            """,
+        ]):
+            self.assertEqual(
+                tasks._read_group(
+                    [('id', 'in', tasks.ids)],
+                    ['tag_ids'],
+                    ['name:array_agg'],
+                ),
+                [
+                    (active_tag, ["Both tags", "Active tag"]),
+                    (Tag, ["Archive tag", "No tag"]),
+                ],
+            )
+
+        with self.assertQueries([
+            """
+            SELECT "test_read_group_task__active_tag_ids"."tag_id",
+                ARRAY_AGG("test_read_group_task"."name" ORDER BY "test_read_group_task"."id")
+            FROM "test_read_group_task"
+            LEFT JOIN "test_read_group_task_tag_rel" AS "test_read_group_task__active_tag_ids"
+                ON (
+                    "test_read_group_task"."id" = "test_read_group_task__active_tag_ids"."task_id"
+                    AND "test_read_group_task__active_tag_ids"."tag_id" IN (
+                        SELECT
+                            "test_read_group_tag"."id"
+                        FROM
+                            "test_read_group_tag"
+                        WHERE
+                            "test_read_group_tag"."active" IS TRUE
+                    )
+                )
+            WHERE "test_read_group_task"."id" IN %s
+            GROUP BY "test_read_group_task__active_tag_ids"."tag_id"
+            ORDER BY "test_read_group_task__active_tag_ids"."tag_id" ASC
+            """,
+        ]):
+            self.assertEqual(
+                tasks._read_group(
+                    [('id', 'in', tasks.ids)],
+                    ['active_tag_ids'],
+                    ['name:array_agg'],
+                ),
+                [
+                    (active_tag, ["Both tags", "Active tag"]),
+                    (Tag, ["Archive tag", "No tag"]),
+                ],
+            )
+
+        with self.assertQueries([
+            """
+            SELECT "test_read_group_task__all_tag_ids"."tag_id",
+                ARRAY_AGG("test_read_group_task"."name" ORDER BY "test_read_group_task"."id")
+            FROM "test_read_group_task"
+            LEFT JOIN "test_read_group_task_tag_rel" AS "test_read_group_task__all_tag_ids"
+                ON (
+                    "test_read_group_task"."id" = "test_read_group_task__all_tag_ids"."task_id"
+                )
+            WHERE "test_read_group_task"."id" IN %s
+            GROUP BY "test_read_group_task__all_tag_ids"."tag_id"
+            ORDER BY "test_read_group_task__all_tag_ids"."tag_id" ASC
+            """,
+        ]):
+            self.assertEqual(
+                tasks._read_group(
+                    [('id', 'in', tasks.ids)],
+                    ['all_tag_ids'],
+                    ['name:array_agg'],
+                ),
+                [
+                    (active_tag, ["Both tags", "Active tag"]),
+                    (archive_tag, ["Both tags", "Archive tag"]),
+                    (Tag, ["No tag"]),
                 ],
             )
 

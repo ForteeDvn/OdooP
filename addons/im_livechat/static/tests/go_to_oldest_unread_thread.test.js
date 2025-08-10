@@ -28,43 +28,42 @@ test("tab on discuss composer goes to oldest unread livechat", async () => {
     const guestId_3 = pyEnv["mail.guest"].create({ name: "Visitor 13" });
     const channelIds = pyEnv["discuss.channel"].create([
         {
-            anonymous_name: "Visitor 11",
             channel_member_ids: [
-                Command.create({ partner_id: serverState.partnerId }),
-                Command.create({ guest_id: guestId_1 }),
+                Command.create({
+                    partner_id: serverState.partnerId,
+                    livechat_member_type: "agent",
+                }),
+                Command.create({ guest_id: guestId_1, livechat_member_type: "visitor" }),
             ],
             channel_type: "livechat",
-            livechat_active: true,
             livechat_operator_id: serverState.partnerId,
             name: "Livechat 1",
         },
         {
-            anonymous_name: "Visitor 12",
             channel_member_ids: [
                 Command.create({
                     partner_id: serverState.partnerId,
                     message_unread_counter: 1,
                     last_interest_dt: "2021-01-02 10:00:00",
+                    livechat_member_type: "agent",
                 }),
-                Command.create({ guest_id: guestId_2 }),
+                Command.create({ guest_id: guestId_2, livechat_member_type: "visitor" }),
             ],
             channel_type: "livechat",
-            livechat_active: true,
             livechat_operator_id: serverState.partnerId,
             name: "Livechat 2",
         },
         {
-            anonymous_name: "Visitor 13",
             channel_member_ids: [
                 Command.create({
                     partner_id: serverState.partnerId,
                     message_unread_counter: 1,
                     last_interest_dt: "2021-01-01 10:00:00",
+                    livechat_member_type: "agent",
                 }),
-                Command.create({ guest_id: guestId_3 }),
+                Command.create({ guest_id: guestId_3, livechat_member_type: "visitor" }),
             ],
             channel_type: "livechat",
-            livechat_active: true,
             livechat_operator_id: serverState.partnerId,
             name: "Livechat 3",
         },
@@ -119,10 +118,10 @@ test("Tab livechat picks ended livechats last", async () => {
                 Command.create({
                     partner_id: serverState.partnerId,
                     last_interest_dt: `2021-01-02 10:00:0${idx}`,
+                    livechat_member_type: "agent",
                 }),
-                Command.create({ guest_id: guestId }),
+                Command.create({ guest_id: guestId, livechat_member_type: "visitor" }),
             ],
-            livechat_active: true,
             livechat_channel_id: livechatChannelId,
             livechat_operator_id: serverState.partnerId,
             create_uid: serverState.publicUserId,
@@ -137,13 +136,13 @@ test("Tab livechat picks ended livechats last", async () => {
         }))
     );
     /**
-     * channel id | last_interest_dt    | livechat_active | unread
+     * channel id | last_interest_dt    | livechat_end_dt | unread
      * -----------+---------------------+-----------------+--------
-     *          0 | 2021-01-02 10:00:00 | true            | true
-     *          1 | 2021-01-02 10:00:01 | true            | true
-     *          2 | 2021-01-02 10:00:02 | true            | true
-     *          3 | 2021-01-02 10:00:03 | true            | true
-     *          4 | 2021-01-02 10:00:04 | true            | true
+     *          0 | 2021-01-02 10:00:00 | false           | true
+     *          1 | 2021-01-02 10:00:01 | false           | true
+     *          2 | 2021-01-02 10:00:02 | false           | true
+     *          3 | 2021-01-02 10:00:03 | false           | true
+     *          4 | 2021-01-02 10:00:04 | false           | true
      */
     patchUiSize({ width: 1920 });
     setupChatHub({ folded: [channelIds[0], channelIds[1], channelIds[2], channelIds[3]] });
@@ -183,13 +182,13 @@ test("Tab livechat picks ended livechats last", async () => {
     );
     await waitFor(".o-mail-ChatBubble[name='Visitor 3'] .badge:contains('2')", { timeout: 3000 });
     /**
-     * channel id | last_interest_dt    | livechat_active | unread
+     * channel id | last_interest_dt    | livechat_end_dt | unread
      * -----------+---------------------+-----------------+--------
-     *          0 | 2021-01-02 10:00:00 | true            | true
-     *          1 | 2021-01-02 10:05:10 | false           | true
-     *          2 | 2021-01-02 10:00:02 | true            | true
-     *          3 | 2021-01-02 10:05:15 | true            | true
-     *          4 | 2021-01-02 10:00:04 | true            | false
+     *          0 | 2021-01-02 10:00:00 | false           | true
+     *          1 | 2021-01-02 10:05:10 | now()           | true
+     *          2 | 2021-01-02 10:00:02 | false           | true
+     *          3 | 2021-01-02 10:05:15 | false           | true
+     *          4 | 2021-01-02 10:00:04 | false           | false
      */
     await press("Tab");
     await contains(".o-mail-ChatWindow", { count: 2 });
@@ -217,13 +216,13 @@ test("Tab livechat picks ended livechats last", async () => {
         timeout: 3000,
     });
     /**
-     * channel id | last_interest_dt    | livechat_active | unread
+     * channel id | last_interest_dt    | livechat_end_dt | unread
      * -----------+---------------------+-----------------+--------
-     *          0 | 2021-01-02 10:05:20 | true            | true
-     *          1 | 2021-01-02 10:05:10 | false           | true
-     *          2 | 2021-01-02 10:00:02 | true            | false
-     *          3 | 2021-01-02 10:05:15 | true            | true
-     *          4 | 2021-01-02 10:00:04 | true            | false
+     *          0 | 2021-01-02 10:05:20 | false           | true
+     *          1 | 2021-01-02 10:05:10 | now()           | true
+     *          2 | 2021-01-02 10:00:02 | false           | false
+     *          3 | 2021-01-02 10:05:15 | false           | true
+     *          4 | 2021-01-02 10:00:04 | false           | false
      */
     await press("Tab");
     await contains(".o-mail-ChatWindow:contains('Visitor 3') .o-mail-Message:contains('Hello')");
@@ -244,27 +243,27 @@ test("switching to folded chat window unfolds it", async () => {
     const guestId_2 = pyEnv["mail.guest"].create({ name: "Visitor 12" });
     const channelIds = pyEnv["discuss.channel"].create([
         {
-            anonymous_name: "Visitor 11",
             channel_member_ids: [
-                Command.create({ partner_id: serverState.partnerId }),
-                Command.create({ guest_id: guestId_1 }),
+                Command.create({
+                    partner_id: serverState.partnerId,
+                    livechat_member_type: "agent",
+                }),
+                Command.create({ guest_id: guestId_1, livechat_member_type: "visitor" }),
             ],
             channel_type: "livechat",
-            livechat_active: true,
             livechat_operator_id: serverState.partnerId,
             name: "Livechat 1",
         },
         {
-            anonymous_name: "Visitor 12",
             channel_member_ids: [
                 Command.create({
                     partner_id: serverState.partnerId,
                     last_interest_dt: "2021-01-02 10:00:00",
+                    livechat_member_type: "agent",
                 }),
-                Command.create({ guest_id: guestId_2 }),
+                Command.create({ guest_id: guestId_2, livechat_member_type: "visitor" }),
             ],
             channel_type: "livechat",
-            livechat_active: true,
             livechat_operator_id: serverState.partnerId,
             name: "Livechat 2",
         },
@@ -297,27 +296,27 @@ test("switching to hidden chat window unhides it", async () => {
     ]);
     const channelIds = pyEnv["discuss.channel"].create([
         {
-            anonymous_name: "Visitor 11",
             channel_member_ids: [
-                Command.create({ partner_id: serverState.partnerId }),
-                Command.create({ guest_id: guestId_1 }),
+                Command.create({
+                    partner_id: serverState.partnerId,
+                    livechat_member_type: "agent",
+                }),
+                Command.create({ guest_id: guestId_1, livechat_member_type: "visitor" }),
             ],
             channel_type: "livechat",
-            livechat_active: true,
             livechat_operator_id: serverState.partnerId,
             name: "Livechat 1",
         },
         {
-            anonymous_name: "Visitor 12",
             channel_member_ids: [
                 Command.create({
                     partner_id: serverState.partnerId,
                     last_interest_dt: "2021-01-02 10:00:00",
+                    livechat_member_type: "agent",
                 }),
-                Command.create({ guest_id: guestId_2 }),
+                Command.create({ guest_id: guestId_2, livechat_member_type: "visitor" }),
             ],
             channel_type: "livechat",
-            livechat_active: true,
             livechat_operator_id: serverState.partnerId,
             name: "Livechat 2",
         },
@@ -352,28 +351,28 @@ test("tab on composer doesn't switch thread if user is typing", async () => {
     const guestId_2 = pyEnv["mail.guest"].create({ name: "Visitor 12" });
     const channelIds = pyEnv["discuss.channel"].create([
         {
-            anonymous_name: "Visitor 11",
             channel_member_ids: [
-                Command.create({ partner_id: serverState.partnerId }),
-                Command.create({ guest_id: guestId_1 }),
+                Command.create({
+                    partner_id: serverState.partnerId,
+                    livechat_member_type: "agent",
+                }),
+                Command.create({ guest_id: guestId_1, livechat_member_type: "visitor" }),
             ],
             channel_type: "livechat",
-            livechat_active: true,
             livechat_operator_id: serverState.partnerId,
             name: "Livechat 1",
         },
         {
-            anonymous_name: "Visitor 12",
             channel_member_ids: [
                 Command.create({
                     partner_id: serverState.partnerId,
                     message_unread_counter: 1,
                     last_interest_dt: "2021-01-02 10:00:00",
+                    livechat_member_type: "agent",
                 }),
-                Command.create({ guest_id: guestId_2 }),
+                Command.create({ guest_id: guestId_2, livechat_member_type: "visitor" }),
             ],
             channel_type: "livechat",
-            livechat_active: true,
             livechat_operator_id: serverState.partnerId,
             name: "Livechat 2",
         },
@@ -391,24 +390,26 @@ test("tab on composer doesn't switch thread if no unread thread", async () => {
     const guestId_2 = pyEnv["mail.guest"].create({ name: "Visitor 12" });
     const channelIds = pyEnv["discuss.channel"].create([
         {
-            anonymous_name: "Visitor 11",
             channel_member_ids: [
-                Command.create({ partner_id: serverState.partnerId }),
-                Command.create({ guest_id: guestId_1 }),
+                Command.create({
+                    partner_id: serverState.partnerId,
+                    livechat_member_type: "agent",
+                }),
+                Command.create({ guest_id: guestId_1, livechat_member_type: "visitor" }),
             ],
             channel_type: "livechat",
-            livechat_active: true,
             livechat_operator_id: serverState.partnerId,
             name: "Livechat 1",
         },
         {
-            anonymous_name: "Visitor 12",
             channel_member_ids: [
-                Command.create({ partner_id: serverState.partnerId }),
-                Command.create({ guest_id: guestId_2 }),
+                Command.create({
+                    partner_id: serverState.partnerId,
+                    livechat_member_type: "agent",
+                }),
+                Command.create({ guest_id: guestId_2, livechat_member_type: "visitor" }),
             ],
             channel_type: "livechat",
-            livechat_active: true,
             livechat_operator_id: serverState.partnerId,
             name: "Livechat 2",
         },

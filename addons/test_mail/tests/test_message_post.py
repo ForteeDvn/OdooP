@@ -66,7 +66,6 @@ class TestMessagePostCommon(MailCommon, TestRecipients):
             'message_id': tools.mail.generate_tracking_message_id('dummy-generate'),
             'message_type': 'comment',
             'model': cls.test_record._name,
-            'record_name': False,
             'reply_to': 'wrong.alias@test.example.com',
             'subtype_id': cls.env['ir.model.data']._xmlid_to_res_id('mail.mt_comment'),
             'subject': 'Notify Test',
@@ -981,7 +980,6 @@ class TestMessagePost(TestMessagePostCommon, CronMixinCase):
                     'model': test_record._name,
                     'notified_partner_ids': self.partner_employee_2,
                     'parent_id': creation_msg,
-                    'record_name': test_record.name,
                     'reply_to': formataddr((self.partner_employee.name, f'{self.alias_catchall}@{self.alias_domain}')),
                     'res_id': test_record.id,
                     'subject': test_record.name,
@@ -1256,7 +1254,7 @@ class TestMessagePost(TestMessagePostCommon, CronMixinCase):
         -> we don't want XML nor Octet-Stream files to be set as message_main_attachment
         """
         xml_attachment, octet_attachment, pdf_attachment = (
-            [('List1', b'<xml>My xml attachment</xml>')],
+            [('List1', b'<?xml version="1.0" ?><xml>My xml attachment</xml>')],
             [('List2', b'\x00\x01My octet-stream attachment\x03\x04')],
             [('List3', b'%PDF My pdf attachment')])
 

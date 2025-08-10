@@ -31,7 +31,6 @@ class TestMoveCancelPropagation(PurchaseTestCommon):
             'picking_type_id': cls.picking_type_out.id,
         })
         cls.move = cls.env['stock.move'].create({
-            'name': product.name,
             'product_id': product.id,
             'product_uom_qty': 10,
             'product_uom': product.uom_id.id,
@@ -131,6 +130,7 @@ class TestMoveCancelPropagation(PurchaseTestCommon):
 
         # Check the status of picking after canceling po.
         self.assertNotEqual(self.move.picking_id.state, 'cancel')
+        self.assertEqual(self.move.procure_method, 'make_to_stock')
 
     def test_04_cancel_confirm_purchase_order_two_steps_push(self):
         """ Check the picking and moves status related PO, When canceling purchase order
@@ -196,6 +196,7 @@ class TestMoveCancelPropagation(PurchaseTestCommon):
         purchase_order.button_cancel()
 
         self.assertNotEqual(self.move.picking_id.state, 'cancel')
+        self.assertEqual(self.move.procure_method, 'make_to_stock')
 
     def test_06_cancel_confirm_purchase_order_three_steps_push(self):
         """ Check the picking and moves status related PO, When canceling purchase order
@@ -259,7 +260,6 @@ class TestMoveCancelPropagation(PurchaseTestCommon):
             'picking_type_id': self.picking_type_out.id,
         })
         customer_move = self.env['stock.move'].create({
-            'name': 'move out',
             'location_id': self.stock_location.id,
             'location_dest_id': self.customer_location.id,
             'product_id': product_car.id,

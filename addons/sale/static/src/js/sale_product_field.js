@@ -41,12 +41,18 @@ async function applyProduct(record, product) {
 
     // We use `_update` (not locked) instead of `update` (locked) so that multiple records can be
     // updated in parallel (for performance).
-    await record._update({
+    const update_values = {
         product_id: { id: product.id, display_name: product.display_name },
         product_uom_qty: product.quantity,
         product_no_variant_attribute_value_ids: [x2ManyCommands.set(noVariantPTAVIds)],
         product_custom_attribute_value_ids: customAttributesCommands,
-    });
+    }
+    if (product.uom) {
+        // only update uom field if uom are enabled (uom_data provided), otherwise we don't have the display_name
+        // and the value isn't expected to change anyway.
+        update_values.product_uom_id = product.uom;
+    }
+    await record._update(update_values);
 }
 
 export class SaleOrderLineProductField extends ProductLabelSectionAndNoteField {
@@ -131,6 +137,28 @@ export class SaleOrderLineProductField extends ProductLabelSectionAndNoteField {
             "text-warning":
                 !this.isSection() && !this.isNote() && !this.productName && !this.isDownpayment,
         };
+    }
+
+    get label() {
+        let label = this.props.record.data.name;
+        if (this.translatedProductName && label.startsWith(this.translatedProductName)) {
+            // Remove the translated name as it is already shown to the salesman on the SOL.
+            label = label.slice(this.translatedProductName.length + 1);  // + "\n"
+        } else {
+            label = super.label;
+        }
+        return label;
+    }
+
+    get translatedProductName() {
+        return this.props.record.data.translated_product_name;
+    }
+
+    parseLabel(value) {
+        if (!this.translatedProductName) {
+            return super.parseLabel(value);
+        }
+        return value && this.translatedProductName.concat("\n", value) || this.translatedProductName;
     }
 
     get m2oProps() {
@@ -322,9 +350,7 @@ export class SaleOrderLineProductField extends ProductLabelSectionAndNoteField {
      * @return {Number[]} The sale order line's PTAV ids.
      */
     _getVariantPtavIds(saleOrderLine) {
-        return saleOrderLine.product_template_attribute_value_ids.records.map(
-            record => record.resId
-        );
+        return saleOrderLine.product_template_attribute_value_ids.currentIds;
     }
 
     /**
@@ -334,9 +360,7 @@ export class SaleOrderLineProductField extends ProductLabelSectionAndNoteField {
      * @return {Number[]} The sale order line's `no_variant` PTAV ids.
      */
     _getNoVariantPtavIds(saleOrderLine) {
-        return saleOrderLine.product_no_variant_attribute_value_ids.records.map(
-            record => record.resId
-        );
+        return saleOrderLine.product_no_variant_attribute_value_ids.currentIds;
     }
 
     /**
@@ -388,6 +412,7 @@ export const saleOrderLineProductField = {
         { name: 'product_type', type: 'selection' },
         { name: 'service_tracking', type: 'selection' },
         { name: 'product_template_attribute_value_ids', type: 'many2many' },
+        { name: 'translated_product_name', type: 'char' },
     ],
 };
 

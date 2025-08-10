@@ -5,13 +5,13 @@
     <!-- BackgroundToggler -->
     <BuilderRow label.translate="Background" t-if="props.withColors or props.withImages">
     <!-- todo adapt when colorpicker is implemented: snippet_options_background_color_widget-->
-        <t t-if="props.withColors" t-call="website.BackgroundColorWidgetOption"/>
+        <t t-if="props.withColors" t-call="html_builder.BackgroundColorWidgetOption"/>
         <t t-if="props.withImages">
             <BuilderButton
                 action="'toggleBgImage'"
                 title.translate="Image"
                 preview="false"
-                className="'ms-auto fa fa-fw fa-camera'"
+                className="'ms-auto fa fa-fw fa-camera px-2'"
                 id="'toggle_bg_image_id'"
             />
             <t t-if="props.withShapes">
@@ -20,6 +20,7 @@
                     preview="false"
                     id="'toggle_bg_shape_id'"
                     iconImg="'/html_builder/static/img/options/bg_shape.svg'"
+                    className="'px-2'"
                     title.translate="Shape"
                 />
             </t>
@@ -38,10 +39,4 @@
         <BackgroundShapeOption t-if="props.withShapes"/>
     </t>
 </t>
-
-<!-- TODO: handle bg_color_opt-->
-<t t-name="website.BackgroundColorWidgetOption">
-    <BuilderColorPicker title.translate="Color" styleAction="'background-color'"/>
-</t>
-
 </templates>

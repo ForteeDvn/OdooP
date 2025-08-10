@@ -8,8 +8,9 @@ from dateutil.relativedelta import relativedelta
 
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
-from odoo.osv import expression
+from odoo.fields import Domain
 from odoo.tools.barcode import check_barcode_encoding
+from odoo.tools.float_utils import float_compare
 from odoo.tools.mail import html2plaintext, is_html_empty
 
 PY_OPERATORS = {
@@ -74,7 +75,7 @@ class ProductProduct(models.Model):
     free_qty = fields.Float(
         'Free To Use Quantity ', compute='_compute_quantities', search='_search_free_qty',
         digits='Product Unit', compute_sudo=False,
-        help="Forecast quantity (computed as Quantity On Hand "
+        help="Available quantity (computed as Quantity On Hand "
              "- reserved quantity)\n"
              "In a context with a single Stock Location, this includes "
              "goods stored in this location, or any of its children.\n"
@@ -151,7 +152,7 @@ class ProductProduct(models.Model):
     )
     def _compute_quantities(self):
         products = self.with_context(prefetch_fields=False).filtered(lambda p: p.type != 'service').with_context(prefetch_fields=True)
-        res = products._compute_quantities_dict(self._context.get('lot_id'), self._context.get('owner_id'), self._context.get('package_id'), self._context.get('from_date'), self._context.get('to_date'))
+        res = products._compute_quantities_dict(self.env.context.get('lot_id'), self.env.context.get('owner_id'), self.env.context.get('package_id'), self.env.context.get('from_date'), self.env.context.get('to_date'))
         for product in products:
             product.with_context(skip_qty_available_update=True).update(res[product.id])
         # Services need to be set with 0.0 for all quantities
@@ -192,7 +193,6 @@ class ProductProduct(models.Model):
             date_date_expected_domain_to = [('date', '<=', to_date)]
             domain_move_in += date_date_expected_domain_to
             domain_move_out += date_date_expected_domain_to
-
         Move = self.env['stock.move'].with_context(active_test=False)
         Quant = self.env['stock.quant'].with_context(active_test=False)
         domain_move_in_todo = [('state', 'in', ('waiting', 'confirmed', 'assigned', 'partially_available'))] + domain_move_in
@@ -200,6 +200,10 @@ class ProductProduct(models.Model):
         moves_in_res = {product.id: product_qty for product, product_qty in Move._read_group(domain_move_in_todo, ['product_id'], ['product_qty:sum'])}
         moves_out_res = {product.id: product_qty for product, product_qty in Move._read_group(domain_move_out_todo, ['product_id'], ['product_qty:sum'])}
         quants_res = {product.id: (quantity, reserved_quantity) for product, quantity, reserved_quantity in Quant._read_group(domain_quant, ['product_id'], ['quantity:sum', 'reserved_quantity:sum'])}
+        expired_unreserved_quants_res = {}
+        if self.env.context.get('with_expiration'):
+            domain_quant += [('removal_date', '<=', self.env.context['with_expiration'])]
+            expired_unreserved_quants_res = {product.id: quantity - reserved_quantity for product, quantity, reserved_quantity in Quant._read_group(domain_quant, ['product_id'], ['quantity:sum', 'reserved_quantity:sum'])}
         if dates_in_the_past:
             # Calculate the moves that were done before now to calculate back in time (as most questions will be recent ones)
             domain_move_in_done = [('state', '=', 'done'), ('date', '>', to_date)] + domain_move_in_done
@@ -230,12 +234,13 @@ class ProductProduct(models.Model):
             else:
                 qty_available = quants_res.get(origin_product_id, [0.0])[0]
             reserved_quantity = quants_res.get(origin_product_id, [False, 0.0])[1]
+            expired_unreserved_qty = expired_unreserved_quants_res.get(origin_product_id, 0.0)
             res[product_id]['qty_available'] = product.uom_id.round(qty_available)
-            res[product_id]['free_qty'] = product.uom_id.round(qty_available - reserved_quantity)
+            res[product_id]['free_qty'] = product.uom_id.round(qty_available - reserved_quantity - expired_unreserved_qty)
             res[product_id]['incoming_qty'] = product.uom_id.round(moves_in_res.get(origin_product_id, 0.0))
             res[product_id]['outgoing_qty'] = product.uom_id.round(moves_out_res.get(origin_product_id, 0.0))
             res[product_id]['virtual_available'] = product.uom_id.round(
-                qty_available + res[product_id]['incoming_qty'] - res[product_id]['outgoing_qty'],
+                qty_available + res[product_id]['incoming_qty'] - res[product_id]['outgoing_qty'] - expired_unreserved_qty,
             )
 
         return res
@@ -250,12 +255,13 @@ class ProductProduct(models.Model):
             return
         for product in self:
             if (
-                product.type == "consu" and product.is_storable and product.qty_available > 0
+                product.type == "consu" and product.is_storable and float_compare(product.qty_available,
+                     0.0, precision_rounding=product.uom_id.rounding) >= 0
             ):
                 warehouse = self.env['stock.warehouse'].search(
                     [('company_id', '=', self.env.company.id)], limit=1
                 )
-                self.env['stock.quant'].with_context(inventory_mode=True).create({
+                self.env['stock.quant'].with_context(inventory_mode=True, from_inverse_qty=True).create({
                     'product_id': product.id,
                     'location_id': warehouse.lot_stock_id.id,
                     'inventory_quantity': product.qty_available,
@@ -285,19 +291,26 @@ class ProductProduct(models.Model):
         return self.ids
 
     def _get_description(self, picking_type_id):
-        """ return product receipt/delivery/picking description depending on
-        picking type passed as argument.
+        """
+            Return product description based on the picking type:
+            * For outgoing pickings, we always use the product name.
+            * For all other pickings, we try to use the product description (if one has been set),
+              otherwise we fall back to the product name.
         """
         self.ensure_one()
-        picking_code = picking_type_id.code
-        description = html2plaintext(self.description) if not is_html_empty(self.description) else self.name
-        if picking_code == 'incoming':
-            return self.description_pickingin or description
-        if picking_code == 'outgoing':
-            return self.description_pickingout or self.name
-        if picking_code == 'internal':
-            return self.description_picking or description
-        return description
+        if picking_type_id.code == 'outgoing':
+            return self.display_name
+        return html2plaintext(self.description) if not is_html_empty(self.description) else self.display_name
+
+    def _get_picking_description(self, picking_type_id):
+        """
+        Return product receipt/delivery/picking description depending on picking type passed as argument.
+        """
+        return {
+            'incoming': self.description_pickingin,
+            'outgoing': self.description_pickingout,
+            'internal': self.description_picking
+        }.get(picking_type_id.code, '')
 
     def _get_domain_locations(self):
         '''
@@ -315,9 +328,9 @@ class ProductProduct(models.Model):
                 if isinstance(item, int):
                     ids.add(item)
                 else:
-                    domains.append([(self.env[model]._rec_name, 'ilike', item)])
+                    domains.append(Domain(self.env[model]._rec_name, 'ilike', item))
             if domains:
-                ids |= set(self.env[model].search(expression.OR(domains)).ids)
+                ids |= set(self.env[model].search(Domain.OR(domains)).ids)
             return ids
 
         # We may receive a location or warehouse from the context, either by explicit
@@ -352,31 +365,31 @@ class ProductProduct(models.Model):
 
         return self._get_domain_locations_new(location_ids)
 
-    def _get_domain_locations_new(self, location_ids):
+    def _get_domain_locations_new(self, location_ids) -> tuple[Domain, Domain, Domain]:
         if not location_ids:
-            return [[expression.FALSE_LEAF]] * 3
+            return (Domain.FALSE,) * 3
         locations = self.env['stock.location'].browse(location_ids)
-        # TDE FIXME: should move the support of child_of + auto_join directly in expression
+        # TDE FIXME: should move the support of child_of + bypass_search_access directly in expression
         # this optimizes [('location_id', 'child_of', locations.ids)]
         # by avoiding the ORM to search for children locations and injecting a
         # lot of location ids into the main query
         if self.env.context.get('strict'):
-            loc_domain = [('location_id', 'in', locations.ids)]
-            dest_loc_domain = [('location_dest_id', 'in', locations.ids)]
+            loc_domain = Domain('location_id', 'in', locations.ids)
+            dest_loc_domain = Domain('location_dest_id', 'in', locations.ids)
         elif locations:
-            paths_domain = expression.OR([[('parent_path', '=like', loc.parent_path + '%')] for loc in locations])
-            loc_domain = [('location_id', 'any', paths_domain)]
-            dest_loc_domain = [
+            paths_domain = Domain.OR(Domain('parent_path', '=like', loc.parent_path + '%') for loc in locations)
+            loc_domain = Domain('location_id', 'any', paths_domain)
+            dest_loc_domain = Domain([
                 '|',
+                ('location_dest_id', 'any', paths_domain),
                 '&', ('location_final_id', '!=', False), ('location_final_id', 'any', paths_domain),
-                '&', ('location_final_id', '=', False), ('location_dest_id', 'any', paths_domain),
-            ]
+            ])
 
         # returns: (domain_quant_loc, domain_move_in_loc, domain_move_out_loc)
         return (
             loc_domain,
-            dest_loc_domain + ['!'] + loc_domain,
-            loc_domain + ['!'] + dest_loc_domain,
+            dest_loc_domain & ~loc_domain,
+            loc_domain & ~dest_loc_domain,
         )
 
     def _search_qty_available(self, operator, value):
@@ -476,17 +489,17 @@ class ProductProduct(models.Model):
     @api.model
     def view_header_get(self, view_id, view_type):
         res = super().view_header_get(view_id, view_type)
-        if not res and self._context.get('active_id') and self._context.get('active_model') == 'stock.location':
+        if not res and self.env.context.get('active_id') and self.env.context.get('active_model') == 'stock.location':
             return _(
                 'Products: %(location)s',
-                location=self.env['stock.location'].browse(self._context['active_id']).name,
+                location=self.env['stock.location'].browse(self.env.context['active_id']).name,
             )
         return res
 
     @api.model
     def fields_get(self, allfields=None, attributes=None):
         res = super().fields_get(allfields, attributes)
-        context_location = self._context.get('location') or self._context.get('search_location')
+        context_location = self.env.context.get('location') or self.env.context.get('search_location')
         if context_location and isinstance(context_location, int):
             location = self.env['stock.location'].browse(context_location)
             if location.usage == 'supplier':
@@ -527,7 +540,7 @@ class ProductProduct(models.Model):
                 'search_default_product_id': self.ids[0]
             })
         else:
-            action['domain'] = expression.AND([action.get('domain') or [], [('product_id', 'in', self.ids)]])
+            action['domain'] = Domain(action.get('domain') or Domain.TRUE) & Domain('product_id', 'in', self.ids)
         return action
 
     def action_view_routes(self):
@@ -566,7 +579,7 @@ class ProductProduct(models.Model):
         action['domain'] = [
             ('product_id', '=', self.id),
             '|', ('location_id', '=', False),
-                 ('location_id', 'any', self.env['stock.location']._check_company_domain(self._context['allowed_company_ids']))
+                 ('location_id', 'any', self.env['stock.location']._check_company_domain(self.env.context['allowed_company_ids']))
         ]
         action['context'] = {
             'default_product_id': self.id,
@@ -615,12 +628,12 @@ class ProductProduct(models.Model):
         action = self.env["ir.actions.actions"]._for_xml_id("stock.stock_forecasted_product_product_action")
         return action
 
-    def write(self, values):
-        if 'active' in values:
-            self.filtered(lambda p: p.active != values['active']).with_context(active_test=False).orderpoint_ids.write({
-                'active': values['active']
+    def write(self, vals):
+        if 'active' in vals:
+            self.filtered(lambda p: p.active != vals['active']).with_context(active_test=False).orderpoint_ids.write({
+                'active': vals['active']
             })
-        return super().write(values)
+        return super().write(vals)
 
     def _get_quantity_in_progress(self, location_ids=False, warehouse_ids=False):
         return defaultdict(float), defaultdict(float)
@@ -658,7 +671,7 @@ class ProductProduct(models.Model):
 
         :rtype: defaultdict(float)
         """
-        domain_quant = expression.AND([self._get_domain_locations()[0], [('product_id', 'in', self.ids)]])
+        domain_quant = Domain.AND([self._get_domain_locations()[0], [('product_id', 'in', self.ids)]])
         quants_groupby = self.env['stock.quant']._read_group(domain_quant, ['product_id'], ['quantity:sum'])
         currents = defaultdict(float)
         currents.update({product.id: quantity for product, quantity in quants_groupby})
@@ -681,13 +694,11 @@ class ProductProduct(models.Model):
     def _count_returned_sn_products_domain(self, sn_lot, or_domains):
         if not or_domains:
             return None
-        base_domain = [
+        return Domain([
             ('lot_id', '=', sn_lot.id),
             ('quantity', '=', 1),
             ('state', '=', 'done'),
-        ]
-        or_domains = expression.OR(or_domains)
-        return expression.AND([base_domain, or_domains])
+        ]) & Domain.OR(or_domains)
 
     def _update_uom(self, to_uom_id):
         for uom, product, moves in self.env['stock.move']._read_group(
@@ -1122,7 +1133,7 @@ class ProductTemplate(models.Model):
         action['domain'] = [
             ('product_id.product_tmpl_id', '=', self.id),
             '|', ('location_id', '=', False),
-                 ('location_id', 'any', self.env['stock.location']._check_company_domain(self._context['allowed_company_ids']))
+                 ('location_id', 'any', self.env['stock.location']._check_company_domain(self.env.context['allowed_company_ids']))
         ]
         action['context'] = {
             'default_product_tmpl_id': self.id,
@@ -1211,13 +1222,13 @@ class ProductCategory(models.Model):
         if operator != 'in':
             return NotImplemented
 
-        domain = expression.TRUE_DOMAIN
+        domain = Domain.TRUE
         active_model = self.env.context.get('active_model')
         if active_model in ('product.template', 'product.product') and self.env.context.get('active_id'):
             product = self.env[active_model].browse(self.env.context.get('active_id'))
             product = product.exists()
             if product:
-                domain = [('id', '=', product.categ_id.id)]
+                domain = Domain('id', '=', product.categ_id.id)
         return domain
 
 
@@ -1227,13 +1238,16 @@ class UomUom(models.Model):
     package_type_id = fields.Many2one('stock.package.type', string='Package Type')
     route_ids = fields.Many2many(related='package_type_id.route_ids', string='Routes', help='Routes propagated from the package type')
 
-    def write(self, values):
+    def write(self, vals):
         # Users can not update the factor if open stock moves are based on it
         keys_to_protect = {'factor', 'relative_factor', 'relative_uom_id'}
-        if any(key in values for key in keys_to_protect):
+        if any(key in vals for key in keys_to_protect):
             changed = self.filtered(
-                lambda u: any(f in values and u[f] != values[f] for f in {'factor', 'relative_factor'}) or
-                          'relative_uom_id' in values and u.relative_uom_id.id != int(values['relative_uom_id']))
+                lambda u: any(
+                    f in vals and u[f] != vals[f]
+                    for f in ('factor', 'relative_factor')
+                ) or ('relative_uom_id' in vals and u.relative_uom_id.id != int(vals['relative_uom_id']))
+            )
             if changed:
                 error_msg = _(
                     "You cannot change the ratio of this unit of measure"
@@ -1255,7 +1269,7 @@ class UomUom(models.Model):
                     ('quantity', '!=', 0),
                 ]):
                     raise UserError(error_msg)
-        return super().write(values)
+        return super().write(vals)
 
     def _adjust_uom_quantities(self, qty, quant_uom):
         """ This method adjust the quantities of a procurement if its UoM isn't the same

@@ -4,7 +4,6 @@ import { Plugin } from "@html_editor/plugin";
 import { reactive } from "@odoo/owl";
 import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { redirect } from "@web/core/utils/urls";
-import { FormOptionRedraw } from "./form_option_redraw";
 import { FormFieldOptionRedraw } from "./form_field_option_redraw";
 import { FormOptionAddFieldButton } from "./form_option_add_field_button";
 import {
@@ -33,14 +32,31 @@ import {
     setActiveProperties,
     setVisibilityDependency,
     getParsedDataFor,
+    rerenderField,
 } from "./utils";
 import { SyncCache } from "@html_builder/utils/sync_cache";
 import { _t } from "@web/core/l10n/translation";
 import { renderToElement } from "@web/core/utils/render";
+import { selectElements } from "@html_editor/utils/dom_traversal";
+import { BuilderAction } from "@html_builder/core/builder_action";
+import { FormOption } from "./form_option";
 
+const DEFAULT_EMAIL_TO_VALUE = "info@yourcompany.example.com";
 export class FormOptionPlugin extends Plugin {
     static id = "websiteFormOption";
-    static dependencies = ["builderActions", "builder-options", "savePlugin"];
+    static dependencies = ["builderActions", "builderOptions", "savePlugin"];
+    static shared = [
+        "prepareFormModel",
+        "getModelsCache",
+        "applyFormModel",
+        "addHiddenField",
+        "fetchAuthorizedFields",
+        "loadFieldOptionData",
+        "prepareFields",
+        "replaceField",
+        "prepareConditionInputs",
+        "setLabelsMark",
+    ];
     resources = {
         builder_header_middle_buttons: [
             {
@@ -87,7 +103,7 @@ export class FormOptionPlugin extends Plugin {
         },
         builder_options: [
             {
-                OptionComponent: FormOptionRedraw,
+                OptionComponent: FormOption,
                 props: {
                     fetchModels: this.fetchModels.bind(this),
                     prepareFormModel: this.prepareFormModel.bind(this),
@@ -96,6 +112,7 @@ export class FormOptionPlugin extends Plugin {
                 },
                 selector: ".s_website_form",
                 applyTo: "form",
+                cleanForSave: this.whitelistForms.bind(this),
             },
             {
                 OptionComponent: FormFieldOptionRedraw,
@@ -112,32 +129,44 @@ export class FormOptionPlugin extends Plugin {
                 exclude: ".s_website_form_no_submit_options",
             },
         ],
-        builder_actions: this.getActions(),
-        system_classes: ["o_builder_form_show_message"],
-        normalize_handlers: (el) => {
-            for (const formEl of el.querySelectorAll(".s_website_form form")) {
-                // Disable text edition
-                formEl.contentEditable = "false";
-                // Identify editable elements of the form: buttons, description,
-                // recaptcha and columns which are not fields.
-                const formEditableSelector = [
-                    ".s_website_form_send",
-                    ".s_website_form_field_description",
-                    ".s_website_form_recaptcha",
-                    ".row > div:not(.s_website_form_field, .s_website_form_submit, .s_website_form_field *, .s_website_form_submit *)",
-                ]
-                    .map((selector) => `:scope ${selector}`)
-                    .join(", ");
-                for (const formEditableEl of formEl.querySelectorAll(formEditableSelector)) {
-                    formEditableEl.contentEditable = "true";
-                }
-            }
+        builder_actions: {
+            // Form actions
+            // Components that use this action MUST await fetchModels before they start.
+            SelectAction,
+            // Select the value of a field (hidden) that will be used on the model as a preset.
+            // ie: The Job you apply for if the form is on that job's page.
+            AddActionFieldAction,
+            PromptSaveRedirectAction,
+            UpdateLabelsMarkAction,
+            SetMarkAction,
+            OnSuccessAction,
+            ToggleEndMessageAction,
+            FormToggleRecaptchaLegalAction,
+            // Field actions
+            CustomFieldAction,
+            ExistingFieldAction,
+            SelectTypeAction,
+            ExistingFieldSelectTypeAction,
+            MultiCheckboxDisplayAction,
+            SetLabelTextAction,
+            SelectLabelPositionAction,
+            ToggleDescriptionAction,
+            SelectTextareaValueAction,
+            ToggleRequiredAction,
+            SetVisibilityAction,
+            SetVisibilityDependencyAction,
+            SetFormCustomFieldValueListAction,
+            PropertyAction,
         },
-        clean_for_save_handlers: ({ root: el }) => {
-            // Maybe useless if all contenteditable are removed
-            for (const formEl of el.querySelectorAll(".s_website_form form")) {
-                formEl.removeAttribute("contenteditable");
-            }
+        force_not_editable_selector: ".s_website_form form",
+        force_editable_selector: [
+            ".s_website_form_send",
+            ".s_website_form_field_description",
+            ".s_website_form_recaptcha",
+            ".row > div:not(.s_website_form_field, .s_website_form_submit, .s_website_form_field *, .s_website_form_submit *)",
+        ].map((selector) => `.s_website_form form ${selector}`),
+        clean_for_save_handlers: ({ root: rootEl }) => {
+            this.removeSuccessMessagePreviews(rootEl);
         },
         dropzone_selector: [
             {
@@ -152,400 +181,9 @@ export class FormOptionPlugin extends Plugin {
             },
         ],
         so_content_addition_selector: [".s_website_form"],
+        on_snippet_dropped_handlers: this.onSnippetDropped.bind(this),
+        on_cloned_handlers: this.onCloned.bind(this),
     };
-    getActions() {
-        return {
-            // Form actions
-            // Components that use this action MUST await fetchModels before they start.
-            selectAction: {
-                load: async ({ editingElement: el, value: modelId }) => {
-                    const modelCantChange = !!el.getAttribute("hide-change-model");
-                    if (modelCantChange) {
-                        return;
-                    }
-                    const activeForm = this.getModelsCache(el).find(
-                        (model) => model.id === parseInt(modelId)
-                    );
-                    return { formInfo: await this.prepareFormModel(el, activeForm) };
-                },
-                apply: ({ editingElement: el, value: modelId, loadResult }) => {
-                    if (!loadResult) {
-                        return;
-                    }
-                    const models = this.getModelsCache(el);
-                    const targetModelName = getModelName(el);
-                    const activeForm = models.find((m) => m.model === targetModelName);
-                    this.applyFormModel(el, activeForm, parseInt(modelId), loadResult.formInfo);
-                },
-                isApplied: ({ editingElement: el, value: modelId }) => {
-                    const models = this.getModelsCache(el);
-                    const targetModelName = getModelName(el);
-                    const activeForm = models.find((m) => m.model === targetModelName);
-                    return parseInt(modelId) === activeForm.id;
-                },
-            },
-            // Select the value of a field (hidden) that will be used on the model as a preset.
-            // ie: The Job you apply for if the form is on that job's page.
-            addActionField: {
-                load: async ({ editingElement: el }) => this.fetchAuthorizedFields(el),
-                apply: ({ editingElement: el, value, params, loadResult: authorizedFields }) => {
-                    // Remove old property fields.
-                    for (const [fieldName, field] of Object.entries(authorizedFields)) {
-                        if (field._property) {
-                            for (const inputEl of el.querySelectorAll(`[name="${fieldName}"]`)) {
-                                inputEl.closest(".s_website_form_field").remove();
-                            }
-                        }
-                    }
-                    const fieldName = params.fieldName;
-                    if (params.isSelect === "true") {
-                        value = parseInt(value);
-                    }
-                    this.addHiddenField(el, value, fieldName);
-                },
-                // TODO clear ? if field is a boolean ?
-                getValue: ({ editingElement: el, params }) => {
-                    const value = el.querySelector(
-                        `.s_website_form_dnone input[name="${params.fieldName}"]`
-                    )?.value;
-                    if (params.fieldName === "email_to") {
-                        // For email_to, we try to find a value in this order:
-                        // 1. The current value of the input
-                        // 2. The data-for value if it exists
-                        // 3. The default value (`defaultEmailToValue`)
-                        if (value && value !== this.defaultEmailToValue) {
-                            return value;
-                        }
-                        // Get the email_to value from the data-for attribute if it exists.
-                        // We use it if there is no value on the email_to input.
-                        const formId = el.id;
-                        const dataForValues = getParsedDataFor(formId, el.ownerDocument);
-                        return dataForValues?.["email_to"] || this.defaultEmailToValue;
-                    }
-                    if (value) {
-                        return value;
-                    } else {
-                        return params.isSelect ? "0" : "";
-                    }
-                },
-                isApplied: ({ editingElement, params, value }) => {
-                    const getAction = this.dependencies.builderActions.getAction;
-                    const currentValue = getAction("addActionField").getValue({
-                        editingElement,
-                        params,
-                    });
-                    return currentValue === value;
-                },
-            },
-            promptSaveRedirect: {
-                apply: async ({ params: { mainParam } }) => {
-                    const redirectToAction = (action) => {
-                        redirect(`/odoo/action-${encodeURIComponent(action)}`);
-                    };
-
-                    new Promise((resolve) => {
-                        const message = _t(
-                            "You are about to be redirected. Your changes will be saved."
-                        );
-                        this.services.dialog.add(ConfirmationDialog, {
-                            body: message,
-                            confirmLabel: _t("Save and Redirect"),
-                            confirm: async () => {
-                                await this.dependencies.savePlugin.save();
-                                await this.config.closeEditor();
-                                redirectToAction(mainParam);
-                                resolve();
-                            },
-                            cancel: () => resolve(),
-                        });
-                    });
-                },
-            },
-            updateLabelsMark: {
-                apply: ({ editingElement: el }) => {
-                    this.setLabelsMark(el);
-                },
-                isApplied: () => true,
-            },
-            setMark: {
-                apply: ({ editingElement: el, value }) => {
-                    el.dataset.mark = value.trim();
-                    this.setLabelsMark(el);
-                },
-                getValue: ({ editingElement: el }) => {
-                    const mark = getMark(el);
-                    return mark;
-                },
-            },
-            onSuccess: {
-                apply: ({ editingElement: el, value }) => {
-                    el.dataset.successMode = value;
-                    let messageEl = el.parentElement.querySelector(".s_website_form_end_message");
-                    if (value === "message") {
-                        if (!messageEl) {
-                            messageEl = renderToElement("website.s_website_form_end_message");
-                            el.insertAdjacentElement("afterend", messageEl);
-                        }
-                    } else {
-                        messageEl?.remove();
-                        messageEl?.classList.remove("o_builder_form_show_message");
-                        el.classList.remove("o_builder_form_show_message");
-                    }
-                },
-                isApplied: ({ editingElement: el, value }) => {
-                    const currentValue = el.dataset.successMode;
-                    return currentValue === value;
-                },
-            },
-            toggleEndMessage: {
-                apply: ({ editingElement: el }) => {
-                    const messageEl = el.parentElement.querySelector(".s_website_form_end_message");
-                    messageEl.classList.add("o_builder_form_show_message");
-                    el.classList.add("o_builder_form_show_message");
-                    this.dependencies["builder-options"].updateContainers(messageEl);
-                },
-                clean: ({ editingElement: el }) => {
-                    const messageEl = el.parentElement.querySelector(".s_website_form_end_message");
-                    messageEl.classList.remove("o_builder_form_show_message");
-                    el.classList.remove("o_builder_form_show_message");
-                    this.dependencies["builder-options"].updateContainers(el);
-                },
-                isApplied: ({ editingElement: el, value }) =>
-                    el.classList.contains("o_builder_form_show_message"),
-            },
-            formToggleRecaptchaLegal: {
-                apply: ({ editingElement: el }) => {
-                    const labelWidth = el.querySelector(".s_website_form_label").style.width;
-                    const legalEl = renderToElement("website.s_website_form_recaptcha_legal", {
-                        labelWidth: labelWidth,
-                    });
-                    legalEl.setAttribute("contentEditable", true);
-                    el.querySelector(".s_website_form_submit").insertAdjacentElement(
-                        "beforebegin",
-                        legalEl
-                    );
-                },
-                clean: ({ editingElement: el }) => {
-                    const recaptchaLegalEl = el.querySelector(".s_website_form_recaptcha");
-                    recaptchaLegalEl.remove();
-                },
-                isApplied: ({ editingElement: el }) => {
-                    const recaptchaLegalEl = el.querySelector(".s_website_form_recaptcha");
-                    return !!recaptchaLegalEl;
-                },
-            },
-            // Field actions
-            customField: {
-                load: this.prepareFields.bind(this),
-                apply: ({ editingElement: fieldEl, value, loadResult: fields }) => {
-                    const oldLabelText = fieldEl.querySelector(
-                        ".s_website_form_label_content"
-                    ).textContent;
-                    const field = getCustomField(value, oldLabelText);
-                    setActiveProperties(fieldEl, field);
-                    this.replaceField(fieldEl, field, fields);
-                },
-                isApplied: ({ editingElement: fieldEl, value }) => {
-                    const currentValue = isFieldCustom(fieldEl) ? getFieldType(fieldEl) : "";
-                    return currentValue === value;
-                },
-            },
-            existingField: {
-                load: this.prepareFields.bind(this),
-                apply: ({ editingElement: fieldEl, value, loadResult: fields }) => {
-                    const field = fields[value];
-                    setActiveProperties(fieldEl, field);
-                    this.replaceField(fieldEl, field, fields);
-                },
-                isApplied: ({ editingElement: fieldEl, value }) => {
-                    const currentValue = isFieldCustom(fieldEl) ? "" : getFieldName(fieldEl);
-                    return currentValue === value;
-                },
-            },
-            selectType: {
-                load: this.prepareFields.bind(this),
-                apply: ({ editingElement: fieldEl, value, loadResult: fields }) => {
-                    const field = getActiveField(fieldEl, { fields });
-                    field.type = value;
-                    this.replaceField(fieldEl, field, fields);
-                },
-                isApplied: ({ editingElement: fieldEl, value }) => {
-                    const currentValue = getFieldType(fieldEl);
-                    return currentValue === value;
-                },
-            },
-            existingFieldSelectType: {
-                load: this.prepareFields.bind(this),
-                apply: ({ editingElement: fieldEl, value, loadResult: fields }) => {
-                    const field = getActiveField(fieldEl, { fields });
-                    field.type = value;
-                    this.replaceField(fieldEl, field, fields);
-                },
-                isApplied: ({ editingElement: fieldEl, value }) => {
-                    const currentValue = getFieldType(fieldEl);
-                    return currentValue === value;
-                },
-            },
-            multiCheckboxDisplay: {
-                apply: ({ editingElement: fieldEl, value }) => {
-                    const targetEl = getMultipleInputs(fieldEl);
-                    const isHorizontal = value === "horizontal";
-                    for (const el of targetEl.querySelectorAll(".checkbox, .radio")) {
-                        el.classList.toggle("col-lg-4", isHorizontal);
-                        el.classList.toggle("col-md-6", isHorizontal);
-                    }
-                    targetEl.dataset.display = value;
-                },
-                isApplied: ({ editingElement: fieldEl, value }) => {
-                    const targetEl = getMultipleInputs(fieldEl);
-                    const currentValue = targetEl ? targetEl.dataset.display : "";
-                    return currentValue === value;
-                },
-            },
-            setLabelText: {
-                apply: ({ editingElement: fieldEl, value }) => {
-                    const labelEl = fieldEl.querySelector(".s_website_form_label_content");
-                    labelEl.textContent = value;
-                    if (isFieldCustom(fieldEl)) {
-                        value = getQuotesEncodedName(value);
-                        const multiple = fieldEl.querySelector(".s_website_form_multiple");
-                        if (multiple) {
-                            multiple.dataset.name = value;
-                        }
-                        const inputEls = fieldEl.querySelectorAll(".s_website_form_input");
-                        const previousInputName = fieldEl.name;
-                        inputEls.forEach((el) => (el.name = value));
-
-                        // Synchronize the fields whose visibility depends on this field
-                        const dependentEls = fieldEl
-                            .closest("form")
-                            .querySelectorAll(
-                                `.s_website_form_field[data-visibility-dependency="${CSS.escape(
-                                    previousInputName
-                                )}"]`
-                            );
-                        for (const dependentEl of dependentEls) {
-                            if (findCircular(fieldEl, dependentEl)) {
-                                // For all the fields whose visibility depends on this
-                                // field, check if the new name creates a circular
-                                // dependency and remove the problematic conditional
-                                // visibility if it is the case. E.g. a field (A) depends on
-                                // another (B) and the user renames "B" by "A".
-                                deleteConditionalVisibility(dependentEl);
-                            } else {
-                                dependentEl.dataset.visibilityDependency = value;
-                            }
-                        }
-                        /* TODO: make sure this is handled on non-preview:
-                        if (!previewMode) {
-                            // TODO: @owl-options is this still true ?
-                            // As the field label changed, the list of available visibility
-                            // dependencies needs to be updated in order to not propose a
-                            // field that would create a circular dependency.
-                            this.rerender = true;
-                        }
-                        */
-                    }
-                },
-                getValue: ({ editingElement: fieldEl }) => {
-                    const labelEl = fieldEl.querySelector(".s_website_form_label_content");
-                    return labelEl.textContent;
-                },
-            },
-            selectLabelPosition: {
-                load: this.prepareFields.bind(this),
-                apply: ({ editingElement: fieldEl, value, loadResult: fields }) => {
-                    const field = getActiveField(fieldEl, { fields });
-                    field.formatInfo.labelPosition = value;
-                    this.replaceField(fieldEl, field, fields);
-                },
-                isApplied: ({ editingElement: fieldEl, value }) => {
-                    const currentValue = getLabelPosition(fieldEl);
-                    return currentValue === value;
-                },
-            },
-            toggleDescription: {
-                load: this.prepareFields.bind(this),
-                apply: ({ editingElement: fieldEl, loadResult: fields, value }) => {
-                    const description = fieldEl.querySelector(".s_website_form_field_description");
-                    const hasDescription = !!description;
-                    const field = getActiveField(fieldEl, { fields });
-                    field.description = !hasDescription; // Will be changed to default description in qweb
-                    this.replaceField(fieldEl, field, fields);
-                },
-                isApplied: ({ editingElement: fieldEl }) => {
-                    const description = fieldEl.querySelector(".s_website_form_field_description");
-                    return !!description;
-                },
-            },
-            selectTextareaValue: {
-                apply: ({ editingElement: fieldEl, value }) => {
-                    fieldEl.textContent = value;
-                    fieldEl.value = value;
-                },
-                getValue: ({ editingElement: fieldEl }) => fieldEl.textContent,
-            },
-            toggleRequired: {
-                apply: ({ editingElement: fieldEl, params: { mainParam: activeValue } }) => {
-                    fieldEl.classList.add(activeValue);
-                    fieldEl
-                        .querySelectorAll("input, select, textarea")
-                        .forEach((el) => el.toggleAttribute("required", true));
-                    this.setLabelsMark(fieldEl.closest("form"));
-                },
-                clean: ({ editingElement: fieldEl, params: { mainParam: activeValue } }) => {
-                    fieldEl.classList.remove(activeValue);
-                    fieldEl
-                        .querySelectorAll("input, select, textarea")
-                        .forEach((el) => el.removeAttribute("required"));
-                    this.setLabelsMark(fieldEl.closest("form"));
-                },
-                isApplied: ({ editingElement: fieldEl, params: { mainParam: activeValue } }) =>
-                    fieldEl.classList.contains(activeValue),
-            },
-            setVisibility: {
-                load: this.prepareConditionInputs.bind(this),
-                apply: ({ editingElement: fieldEl, value, loadResult: conditionInputs }) => {
-                    if (value === "conditional") {
-                        for (const conditionInput of conditionInputs) {
-                            if (conditionInput.name) {
-                                // Set a default visibility dependency
-                                setVisibilityDependency(fieldEl, conditionInput.name);
-                                return;
-                            }
-                        }
-                        this.services.dialog.add(ConfirmationDialog, {
-                            body: _t("There is no field available for this option."),
-                        });
-                    }
-                    deleteConditionalVisibility(fieldEl);
-                },
-                isApplied: () => true,
-            },
-            setVisibilityDependency: {
-                apply: ({ editingElement: fieldEl, value }) => {
-                    setVisibilityDependency(fieldEl, value);
-                },
-                isApplied: ({ editingElement: fieldEl, value }) => {
-                    const currentValue = fieldEl.dataset.visibilityDependency || "";
-                    return currentValue === value;
-                },
-            },
-            setFormCustomFieldValueList: {
-                apply: ({ editingElement: fieldEl, value }) => {
-                    const fields = [];
-                    const field = getActiveField(fieldEl, { fields });
-                    field.records = JSON.parse(value);
-                    this.replaceField(fieldEl, field, fields);
-                },
-                getValue: ({ editingElement: fieldEl }) => {
-                    const fields = [];
-                    const field = getActiveField(fieldEl, { fields });
-                    return JSON.stringify(field.records);
-                },
-            },
-        };
-    }
     setup() {
         this.modelsCache = new SyncCache(this._fetchModels.bind(this));
         this.fieldRecordsCache = new SyncCache(this._fetchFieldRecords.bind(this));
@@ -553,13 +191,17 @@ export class FormOptionPlugin extends Plugin {
             this._fetchAuthorizedFields.bind(this),
             ({ cacheKey }) => cacheKey
         );
-        this.defaultEmailToValue = "info@yourcompany.example.com";
+        this.visibilityConditionCachedRecords = new Cache(
+            this._getVisibilityConditionCachedRecords.bind(this),
+            JSON.stringify
+        );
     }
     destroy() {
         super.destroy();
         this.modelsCache.invalidate();
         this.fieldRecordsCache.invalidate();
         this.authorizedFieldsCache.invalidate();
+        this.visibilityConditionCachedRecords.invalidate();
     }
     getModelsCache(formEl) {
         // Through a method so that it can be overridden.
@@ -572,7 +214,10 @@ export class FormOptionPlugin extends Plugin {
         return await this.services.orm.call("ir.model", "get_compatible_form_models");
     }
     async fetchFieldRecords(field) {
-        return this.fieldRecordsCache.preload(field);
+        if (field) {
+            field.records = await this.fieldRecordsCache.preload(field);
+            return field.records;
+        }
     }
     /**
      * Returns a promise which is resolved once the records of the field
@@ -625,7 +270,7 @@ export class FormOptionPlugin extends Plugin {
         return field.records;
     }
     async prepareFormModel(el, activeForm) {
-        const formKey = activeForm.website_form_key;
+        const formKey = activeForm?.website_form_key;
         const formInfo = registry.category("website.form_editor_actions").get(formKey, null);
         if (formInfo) {
             const formatInfo = getDefaultFormat(el);
@@ -655,7 +300,7 @@ export class FormOptionPlugin extends Plugin {
         // For the email_to field, we keep the field even if it has no value so
         // that the email is sent to data-for value or to the default email.
         if (fieldName === "email_to" && !value && !this.dataForEmailTo) {
-            value = this.defaultEmailToValue;
+            value = DEFAULT_EMAIL_TO_VALUE;
         }
         if (value || fieldName === "email_to") {
             const hiddenField = renderToElement("website.form_field_hidden", {
@@ -717,11 +362,14 @@ export class FormOptionPlugin extends Plugin {
         if (formInfo) {
             const formatInfo = getDefaultFormat(el);
             formInfo.formFields.forEach((field) => {
-                field.formatInfo = formatInfo;
+                // Create a shallow copy of field to prevent unintended
+                // mutations to the original field stored in the registry
+                const _field = { ...field };
+                _field.formatInfo = formatInfo;
                 const locationEl = el.querySelector(
                     ".s_website_form_submit, .s_website_form_recaptcha"
                 );
-                locationEl.insertAdjacentElement("beforebegin", renderField(field));
+                locationEl.insertAdjacentElement("beforebegin", renderField(_field));
             });
         }
     }
@@ -757,6 +405,32 @@ export class FormOptionPlugin extends Plugin {
             propertyOrigins,
         ]);
     }
+    async _getVisibilityConditionCachedRecords(model, domain, fields, kwargs = {}) {
+        return this.services.orm.searchRead(model, domain, fields, {
+            ...kwargs,
+            limit: 1000, // Safeguard to not crash DBs
+        });
+    }
+    async whitelistForms(el) {
+        for (const sigEl of el.querySelectorAll("input[name=website_form_signature]")) {
+            sigEl.remove();
+        }
+
+        for (const formEl of selectElements(el, ".s_website_form form[data-model_name]")) {
+            const model = formEl.dataset.model_name;
+            const fields = [
+                ...formEl.querySelectorAll(
+                    ".s_website_form_field:not(.s_website_form_custom) .s_website_form_input"
+                ),
+            ].map((el) => el.name);
+            if (fields.length) {
+                this.services.orm.call("ir.model.fields", "formbuilder_whitelist", [
+                    model,
+                    [...new Set(fields)],
+                ]);
+            }
+        }
+    }
     /**
      * Set the correct mark on all fields.
      */
@@ -789,7 +463,7 @@ export class FormOptionPlugin extends Plugin {
             ".s_website_form_submit, .s_website_form_recaptcha"
         );
         locationEl.insertAdjacentElement("beforebegin", fieldEl);
-        this.dependencies["builder-options"].updateContainers(fieldEl);
+        this.dependencies.builderOptions.setNextTarget(fieldEl);
     }
     addFieldAfterField(fieldEl) {
         const formEl = fieldEl.closest("form");
@@ -800,7 +474,7 @@ export class FormOptionPlugin extends Plugin {
         field.formatInfo.mark = getMark(formEl);
         const newFieldEl = renderField(field);
         fieldEl.insertAdjacentElement("afterend", newFieldEl);
-        this.dependencies["builder-options"].updateContainers(newFieldEl);
+        this.dependencies["builderOptions"].setNextTarget(newFieldEl);
     }
     /**
      * To be used in load for any action that uses getActiveField or
@@ -884,9 +558,7 @@ export class FormOptionPlugin extends Plugin {
         // Update available visibility dependencies
         const existingDependencyNames = [];
         const conditionInputs = [];
-        for (const el of formEl.querySelectorAll(
-            ".s_website_form_field:not(.s_website_form_dnone)"
-        )) {
+        for (const el of formEl.querySelectorAll(".s_website_form_field")) {
             const inputEl = el.querySelector(".s_website_form_input");
             if (
                 el.querySelector(".s_website_form_label_content") &&
@@ -908,9 +580,12 @@ export class FormOptionPlugin extends Plugin {
         const dependencyEl = getDependencyEl(fieldEl);
         const conditionValueList = [];
         if (dependencyEl) {
+            const containerEl = dependencyEl.closest(".s_website_form_field");
+            const fieldType = containerEl?.dataset.type;
             if (
                 ["radio", "checkbox"].includes(dependencyEl.type) ||
-                dependencyEl.nodeName === "SELECT"
+                dependencyEl.nodeName === "SELECT" ||
+                fieldType === "record"
             ) {
                 // Update available visibility options
                 const inputContainerEl = fieldEl;
@@ -924,6 +599,26 @@ export class FormOptionPlugin extends Plugin {
                     if (!inputContainerEl.dataset.visibilityCondition) {
                         inputContainerEl.dataset.visibilityCondition =
                             dependencyEl.querySelector("option").value;
+                    }
+                } else if (fieldType === "record") {
+                    const model = containerEl.dataset.model;
+                    const idField = containerEl.dataset.idField || "id";
+                    const displayNameField = containerEl.dataset.displayNameField || "display_name";
+                    const records = await this.visibilityConditionCachedRecords.read(
+                        model,
+                        [],
+                        [idField, displayNameField]
+                    );
+                    for (const record of records) {
+                        conditionValueList.push({
+                            value: String(record[idField]),
+                            textContent: record[displayNameField],
+                        });
+                    }
+                    if (!inputContainerEl.dataset.visibilityCondition) {
+                        inputContainerEl.dataset.visibilityCondition = String(
+                            records[0]?.[idField]
+                        );
                     }
                 } else {
                     // DependencyEl is a radio or a checkbox
@@ -997,7 +692,7 @@ export class FormOptionPlugin extends Plugin {
             }
             valueList = reactive({
                 title: _t("%s List", optionText),
-                addItemTitle: _t("Add new %s", optionText),
+                addItemTitle: _t("Add New %s", optionText),
                 checkType,
                 defaultItemName: _t("Item"),
                 hasDefault: ["one2many", "many2many"].includes(type) ? "multiple" : "unique",
@@ -1014,6 +709,555 @@ export class FormOptionPlugin extends Plugin {
             valueList,
             conditionValueList,
         };
+    }
+    /**
+     * Handler called when a snippet is dropped.
+     *
+     * @param {Object} params
+     * @param {HTMLElement} params.snippetEl - The dropped snippet element.
+     */
+    async onSnippetDropped({ snippetEl }) {
+        // Re-render the fields to ensure each field gets a unique ID.
+        await this.rerenderFieldsInElement(snippetEl);
+    }
+    /**
+     * Handler called when an element is cloned.
+     *
+     * @param {Object} params
+     * @param {HTMLElement} params.cloneEl - The cloned element.
+     */
+    async onCloned({ cloneEl }) {
+        // Re-render the fields to ensure each field gets a unique ID.
+        await this.rerenderFieldsInElement(cloneEl);
+
+        this.removeSuccessMessagePreviews(cloneEl);
+    }
+    /**
+     * Re-renders all valid fields inside the given element to ensure
+     * each field gets a unique ID.
+     *
+     * Handles:
+     * - A single field element
+     * - A form element
+     * - Any container that may include one or more forms
+     *
+     * @param {HTMLElement} rootEl
+     */
+    async rerenderFieldsInElement(rootEl) {
+        if (rootEl.matches("[data-name='Field']:not(.s_website_form_dnone)")) {
+            // The root element is a single field - rerender it directly
+            const { fields } = await this.loadFieldOptionData(rootEl);
+            rerenderField(rootEl, fields);
+        } else {
+            // The root element may be a form or contain multiple forms -
+            // rerender them all
+            for (const formEl of selectElements(rootEl, ".s_website_form")) {
+                const formFieldsToRerender = formEl.querySelectorAll(
+                    "[data-name='Field']:not(.s_website_form_dnone)"
+                );
+                if (formFieldsToRerender.length === 0) {
+                    continue;
+                }
+                const { fields } = await this.loadFieldOptionData(formFieldsToRerender[0]);
+                for (const fieldEl of formFieldsToRerender) {
+                    rerenderField(fieldEl, fields);
+                }
+            }
+        }
+    }
+    /**
+     * Removes all the success form message previews that are in the given root
+     * element.
+     *
+     * @param {HTMLElement} rootEl
+     */
+    removeSuccessMessagePreviews(rootEl) {
+        const toCleanEls = rootEl.querySelectorAll(".o_show_form_success_message");
+        toCleanEls.forEach((el) => el.classList.remove("o_show_form_success_message"));
+    }
+}
+
+// Form actions
+// Components that use this action MUST await fetchModels before they start.
+export class SelectAction extends BuilderAction {
+    static id = "selectAction";
+    static dependencies = ["websiteFormOption"];
+    async load({ editingElement: el, value: modelId }) {
+        const modelCantChange = !!el.getAttribute("hide-change-model");
+        if (modelCantChange) {
+            return;
+        }
+        const activeForm = this.dependencies.websiteFormOption
+            .getModelsCache(el)
+            .find((model) => model.id === parseInt(modelId));
+        return {
+            formInfo: await this.dependencies.websiteFormOption.prepareFormModel(el, activeForm),
+        };
+    }
+    apply({ editingElement: el, value: modelId, loadResult }) {
+        if (!loadResult) {
+            return;
+        }
+        const models = this.dependencies.websiteFormOption.getModelsCache(el);
+        const targetModelName = getModelName(el);
+        const activeForm = models.find((m) => m.model === targetModelName);
+        this.dependencies.websiteFormOption.applyFormModel(
+            el,
+            activeForm,
+            parseInt(modelId),
+            loadResult.formInfo
+        );
+    }
+    isApplied({ editingElement: el, value: modelId }) {
+        const models = this.dependencies.websiteFormOption.getModelsCache(el);
+        const targetModelName = getModelName(el);
+        const activeForm = models.find((m) => m.model === targetModelName);
+        return parseInt(modelId) === activeForm.id;
+    }
+}
+// Select the value of a field (hidden) that will be used on the model as a preset.
+// ie: The Job you apply for if the form is on that job's page.
+export class AddActionFieldAction extends BuilderAction {
+    static id = "addActionField";
+    static dependencies = ["websiteFormOption"];
+    async load({ editingElement: el }) {
+        return this.dependencies.websiteFormOption.fetchAuthorizedFields(el);
+    }
+    apply({ editingElement: el, value, params, loadResult: authorizedFields }) {
+        // Remove old property fields.
+        for (const [fieldName, field] of Object.entries(authorizedFields)) {
+            if (field._property) {
+                for (const inputEl of el.querySelectorAll(`[name="${fieldName}"]`)) {
+                    inputEl.closest(".s_website_form_field").remove();
+                }
+            }
+        }
+        const fieldName = params.fieldName;
+        if (params.isSelect === "true") {
+            value = parseInt(value);
+        }
+        this.dependencies.websiteFormOption.addHiddenField(el, value, fieldName);
+    }
+    // TODO clear ? if field is a boolean ?
+    getValue({ editingElement: el, params }) {
+        const value = el.querySelector(
+            `.s_website_form_dnone input[name="${params.fieldName}"]`
+        )?.value;
+        if (params.fieldName === "email_to") {
+            // For email_to, we try to find a value in this order:
+            // 1. The current value of the input
+            // 2. The data-for value if it exists
+            // 3. The default value (`defaultEmailToValue`)
+            if (value && value !== DEFAULT_EMAIL_TO_VALUE) {
+                return value;
+            }
+            // Get the email_to value from the data-for attribute if it exists.
+            // We use it if there is no value on the email_to input.
+            const formId = el.id;
+            const dataForValues = getParsedDataFor(formId, el.ownerDocument);
+            return dataForValues?.["email_to"] || DEFAULT_EMAIL_TO_VALUE;
+        }
+        if (value) {
+            return value;
+        } else {
+            return params.isSelect ? "0" : "";
+        }
+    }
+    isApplied({ editingElement, params, value }) {
+        const currentValue = this.getValue({
+            editingElement,
+            params,
+        });
+        return currentValue === value;
+    }
+}
+export class PromptSaveRedirectAction extends BuilderAction {
+    static id = "promptSaveRedirect";
+    static dependencies = ["savePlugin"];
+    apply({ params: { mainParam } }) {
+        const redirectToAction = (action) => {
+            redirect(`/odoo/action-${encodeURIComponent(action)}`);
+        };
+        new Promise((resolve) => {
+            const message = _t("You are about to be redirected. Your changes will be saved.");
+            this.services.dialog.add(ConfirmationDialog, {
+                body: message,
+                confirmLabel: _t("Save and Redirect"),
+                confirm: async () => {
+                    await this.dependencies.savePlugin.save();
+                    await this.config.closeEditor();
+                    redirectToAction(mainParam);
+                    resolve();
+                },
+                cancel: () => resolve(),
+            });
+        });
+    }
+}
+export class UpdateLabelsMarkAction extends BuilderAction {
+    static id = "updateLabelsMark";
+    static dependencies = ["websiteFormOption"];
+    apply({ editingElement: el }) {
+        this.dependencies.websiteFormOption.setLabelsMark(el);
+    }
+    isApplied() {
+        return true;
+    }
+}
+
+export class SetMarkAction extends BuilderAction {
+    static id = "setMark";
+    static dependencies = ["websiteFormOption"];
+    apply({ editingElement: el, value }) {
+        el.dataset.mark = value.trim();
+        this.dependencies.websiteFormOption.setLabelsMark(el);
+    }
+    getValue({ editingElement: el }) {
+        const mark = getMark(el);
+        return mark;
+    }
+}
+
+export class OnSuccessAction extends BuilderAction {
+    static id = "onSuccess";
+    apply({ editingElement: el, value }) {
+        el.dataset.successMode = value;
+        let messageEl = el.parentElement.querySelector(".s_website_form_end_message");
+        if (value === "message") {
+            if (!messageEl) {
+                messageEl = renderToElement("website.s_website_form_end_message");
+                el.insertAdjacentElement("afterend", messageEl);
+            }
+        } else {
+            messageEl?.remove();
+            messageEl?.classList.remove("o_show_form_success_message");
+            el.classList.remove("o_show_form_success_message");
+        }
+    }
+    isApplied({ editingElement: el, value }) {
+        const currentValue = el.dataset.successMode;
+        return currentValue === value;
+    }
+}
+export class ToggleEndMessageAction extends BuilderAction {
+    static id = "toggleEndMessage";
+    static dependencies = ["builderOptions"];
+    apply({ editingElement: el }) {
+        const messageEl = el.parentElement.querySelector(".s_website_form_end_message");
+        messageEl.classList.add("o_show_form_success_message");
+        el.classList.add("o_show_form_success_message");
+        this.dependencies.builderOptions.setNextTarget(messageEl);
+    }
+    clean({ editingElement: el }) {
+        const messageEl = el.parentElement.querySelector(".s_website_form_end_message");
+        messageEl.classList.remove("o_show_form_success_message");
+        el.classList.remove("o_show_form_success_message");
+        this.dependencies.builderOptions.setNextTarget(el);
+    }
+    isApplied({ editingElement: el, value }) {
+        return el.classList.contains("o_show_form_success_message");
+    }
+}
+export class FormToggleRecaptchaLegalAction extends BuilderAction {
+    static id = "formToggleRecaptchaLegal";
+    apply({ editingElement: el }) {
+        const labelWidth = el.querySelector(".s_website_form_label").style.width;
+        const legalEl = renderToElement("website.s_website_form_recaptcha_legal", {
+            labelWidth: labelWidth,
+        });
+        legalEl.setAttribute("contentEditable", true);
+        el.querySelector(".s_website_form_submit").insertAdjacentElement("beforebegin", legalEl);
+    }
+    clean({ editingElement: el }) {
+        const recaptchaLegalEl = el.querySelector(".s_website_form_recaptcha");
+        recaptchaLegalEl.remove();
+    }
+    isApplied({ editingElement: el }) {
+        const recaptchaLegalEl = el.querySelector(".s_website_form_recaptcha");
+        return !!recaptchaLegalEl;
+    }
+}
+// Field actions
+export class CustomFieldAction extends BuilderAction {
+    static id = "customField";
+    static dependencies = ["websiteFormOption"];
+    load(context) {
+        return this.dependencies.websiteFormOption.prepareFields(context);
+    }
+    apply({ editingElement: fieldEl, value, loadResult: fields }) {
+        const oldLabelText = fieldEl.querySelector(".s_website_form_label_content").textContent;
+        const field = getCustomField(value, oldLabelText);
+        setActiveProperties(fieldEl, field);
+        this.dependencies.websiteFormOption.replaceField(fieldEl, field, fields);
+    }
+    isApplied({ editingElement: fieldEl, value }) {
+        const currentValue = isFieldCustom(fieldEl) ? getFieldType(fieldEl) : "";
+        return currentValue === value;
+    }
+}
+export class ExistingFieldAction extends BuilderAction {
+    static id = "existingField";
+    static dependencies = ["websiteFormOption"];
+    load(context) {
+        return this.dependencies.websiteFormOption.prepareFields(context);
+    }
+    apply({ editingElement: fieldEl, value, loadResult: fields }) {
+        const field = fields[value];
+        setActiveProperties(fieldEl, field);
+        this.dependencies.websiteFormOption.replaceField(fieldEl, field, fields);
+    }
+    isApplied({ editingElement: fieldEl, value }) {
+        const currentValue = isFieldCustom(fieldEl) ? "" : getFieldName(fieldEl);
+        return currentValue === value;
+    }
+}
+export class SelectTypeAction extends BuilderAction {
+    static id = "selectType";
+    static dependencies = ["websiteFormOption"];
+    load(context) {
+        return this.dependencies.websiteFormOption.prepareFields(context);
+    }
+    apply({ editingElement: fieldEl, value, loadResult: fields }) {
+        const field = getActiveField(fieldEl, { fields });
+        field.type = value;
+        this.dependencies.websiteFormOption.replaceField(fieldEl, field, fields);
+    }
+    isApplied({ editingElement: fieldEl, value }) {
+        const currentValue = getFieldType(fieldEl);
+        return currentValue === value;
+    }
+}
+export class ExistingFieldSelectTypeAction extends BuilderAction {
+    static id = "existingFieldSelectType";
+    static dependencies = ["websiteFormOption"];
+    load(context) {
+        return this.dependencies.websiteFormOption.prepareFields(context);
+    }
+    apply({ editingElement: fieldEl, value, loadResult: fields }) {
+        const field = getActiveField(fieldEl, { fields });
+        field.type = value;
+        this.dependencies.websiteFormOption.replaceField(fieldEl, field, fields);
+    }
+    isApplied({ editingElement: fieldEl, value }) {
+        const currentValue = getFieldType(fieldEl);
+        return currentValue === value;
+    }
+}
+export class MultiCheckboxDisplayAction extends BuilderAction {
+    static id = "multiCheckboxDisplay";
+    apply({ editingElement: fieldEl, value }) {
+        const targetEl = getMultipleInputs(fieldEl);
+        const isHorizontal = value === "horizontal";
+        for (const el of targetEl.querySelectorAll(".checkbox, .radio")) {
+            el.classList.toggle("col-lg-4", isHorizontal);
+            el.classList.toggle("col-md-6", isHorizontal);
+        }
+        targetEl.dataset.display = value;
+    }
+    isApplied({ editingElement: fieldEl, value }) {
+        const targetEl = getMultipleInputs(fieldEl);
+        const currentValue = targetEl ? targetEl.dataset.display : "";
+        return currentValue === value;
+    }
+}
+export class SetLabelTextAction extends BuilderAction {
+    static id = "setLabelText";
+    static dependencies = ["websiteFormOption"];
+    async apply({ editingElement: fieldEl, value }) {
+        const labelEl = fieldEl.querySelector(".s_website_form_label_content");
+        labelEl.textContent = value;
+        if (isFieldCustom(fieldEl)) {
+            value = getQuotesEncodedName(value);
+            const multiple = fieldEl.querySelector(".s_website_form_multiple");
+            if (multiple) {
+                multiple.dataset.name = value;
+            }
+            const inputEls = fieldEl.querySelectorAll(".s_website_form_input");
+            const previousInputName = inputEls[0].name;
+            inputEls.forEach((el) => (el.name = value));
+
+            // Synchronize the fields whose visibility depends on this field
+            const dependentEls = fieldEl.closest("form").querySelectorAll(
+                `.s_website_form_field[data-visibility-dependency="${CSS.escape(
+                    previousInputName
+                )}"],
+                    .s_website_form_field[data-visibility-dependency="${CSS.escape(value)}"]`
+            );
+            for (const dependentEl of dependentEls) {
+                if (findCircular(fieldEl, dependentEl)) {
+                    // For all the fields whose visibility depends on this
+                    // field, check if the new name creates a circular
+                    // dependency and remove the problematic conditional
+                    // visibility if it is the case. E.g. a field (A) depends on
+                    // another (B) and the user renames "B" by "A".
+                    deleteConditionalVisibility(dependentEl);
+                } else {
+                    dependentEl.dataset.visibilityDependency = value;
+                }
+            }
+            const fieldWithVisibilityDependencyEls = [
+                ...fieldEl.closest("form").querySelectorAll("[data-visibility-dependency]"),
+            ];
+            await Promise.all(
+                fieldWithVisibilityDependencyEls.map(async (fieldWithConditionEl) => {
+                    const conditionFieldName = fieldWithConditionEl.dataset.visibilityDependency;
+                    const fieldData = await this.dependencies.websiteFormOption.loadFieldOptionData(
+                        fieldWithConditionEl
+                    );
+                    const names = fieldData.conditionInputs.map((entry) => entry.name);
+                    if (!names.includes(conditionFieldName)) {
+                        deleteConditionalVisibility(fieldWithConditionEl);
+                    }
+                })
+            );
+        }
+    }
+    getValue({ editingElement: fieldEl }) {
+        const labelEl = fieldEl.querySelector(".s_website_form_label_content");
+        return labelEl.textContent;
+    }
+}
+export class SelectLabelPositionAction extends BuilderAction {
+    static id = "selectLabelPosition";
+    static dependencies = ["websiteFormOption"];
+    load(context) {
+        return this.dependencies.websiteFormOption.prepareFields(context);
+    }
+    apply({ editingElement: fieldEl, value, loadResult: fields }) {
+        const field = getActiveField(fieldEl, { fields });
+        field.formatInfo.labelPosition = value;
+        this.dependencies.websiteFormOption.replaceField(fieldEl, field, fields);
+    }
+    isApplied({ editingElement: fieldEl, value }) {
+        const currentValue = getLabelPosition(fieldEl);
+        return currentValue === value;
+    }
+}
+export class ToggleDescriptionAction extends BuilderAction {
+    static id = "toggleDescription";
+    static dependencies = ["websiteFormOption"];
+    load(context) {
+        return this.dependencies.websiteFormOption.prepareFields(context);
+    }
+    apply({ editingElement: fieldEl, loadResult: fields, value }) {
+        const description = fieldEl.querySelector(".s_website_form_field_description");
+        const hasDescription = !!description;
+        const field = getActiveField(fieldEl, { fields });
+        field.description = !hasDescription; // Will be changed to default description in qweb
+        this.dependencies.websiteFormOption.replaceField(fieldEl, field, fields);
+    }
+    isApplied({ editingElement: fieldEl }) {
+        const description = fieldEl.querySelector(".s_website_form_field_description");
+        return !!description;
+    }
+}
+export class SelectTextareaValueAction extends BuilderAction {
+    static id = "selectTextareaValue";
+    apply({ editingElement: fieldEl, value }) {
+        fieldEl.textContent = value;
+        fieldEl.value = value;
+    }
+    getValue({ editingElement: fieldEl }) {
+        return fieldEl.textContent;
+    }
+}
+export class ToggleRequiredAction extends BuilderAction {
+    static id = "toggleRequired";
+    static dependencies = ["websiteFormOption"];
+    apply({ editingElement: fieldEl, params: { mainParam: activeValue } }) {
+        fieldEl.classList.add(activeValue);
+        fieldEl
+            .querySelectorAll("input, select, textarea")
+            .forEach((el) => el.toggleAttribute("required", true));
+        this.dependencies.websiteFormOption.setLabelsMark(fieldEl.closest("form"));
+    }
+    clean({ editingElement: fieldEl, params: { mainParam: activeValue } }) {
+        fieldEl.classList.remove(activeValue);
+        fieldEl
+            .querySelectorAll("input, select, textarea")
+            .forEach((el) => el.removeAttribute("required"));
+        this.dependencies.websiteFormOption.setLabelsMark(fieldEl.closest("form"));
+    }
+    isApplied({ editingElement: fieldEl, params: { mainParam: activeValue } }) {
+        return fieldEl.classList.contains(activeValue);
+    }
+}
+export class SetVisibilityAction extends BuilderAction {
+    static id = "setVisibility";
+    static dependencies = ["websiteFormOption"];
+    load(context) {
+        return this.dependencies.websiteFormOption.prepareConditionInputs(context);
+    }
+    apply({ editingElement: fieldEl, value, loadResult: conditionInputs }) {
+        if (value === "conditional") {
+            for (const conditionInput of conditionInputs) {
+                if (conditionInput.name) {
+                    // Set a default visibility dependency
+                    setVisibilityDependency(fieldEl, conditionInput.name);
+                    return;
+                }
+            }
+            this.services.dialog.add(ConfirmationDialog, {
+                body: _t("There is no field available for this option."),
+            });
+        }
+        deleteConditionalVisibility(fieldEl);
+    }
+    isApplied() {
+        return true;
+    }
+}
+export class SetVisibilityDependencyAction extends BuilderAction {
+    static id = "setVisibilityDependency";
+    apply({ editingElement: fieldEl, value }) {
+        return setVisibilityDependency(fieldEl, value);
+    }
+    isApplied({ editingElement: fieldEl, value }) {
+        const currentValue = fieldEl.dataset.visibilityDependency || "";
+        return currentValue === value;
+    }
+}
+export class SetFormCustomFieldValueListAction extends BuilderAction {
+    static id = "setFormCustomFieldValueList";
+    static dependencies = ["websiteFormOption"];
+    load(context) {
+        return this.dependencies.websiteFormOption.prepareFields(context);
+    }
+    apply({ editingElement: fieldEl, value, loadResult: fields }) {
+        let valueList = JSON.parse(value);
+        if (getSelect(fieldEl)) {
+            valueList = valueList.filter((value) => value.id !== "" || value.display_name !== "");
+            const hasDefault = valueList.some((value) => value.selected);
+            if (valueList.length && !hasDefault) {
+                valueList.unshift({
+                    id: "",
+                    display_name: "",
+                    selected: true,
+                });
+            }
+        }
+        const field = getActiveField(fieldEl, { fields });
+        field.records = valueList;
+        this.dependencies.websiteFormOption.replaceField(fieldEl, field, fields);
+    }
+    getValue({ editingElement: fieldEl }) {
+        const fields = [];
+        const field = getActiveField(fieldEl, { fields });
+        if (
+            field.records.length &&
+            field.records[0].display_name === "" &&
+            field.records[0].selected === true
+        ) {
+            field.records.shift();
+        }
+        return JSON.stringify(field.records);
+    }
+}
+class PropertyAction extends BuilderAction {
+    static id = "property";
+
+    apply({ editingElement, params: { property, format } = {}, value }) {
+        editingElement[property] = format ? format(value) : value;
     }
 }
 

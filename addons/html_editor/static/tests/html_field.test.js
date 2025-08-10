@@ -16,7 +16,8 @@ import {
     queryAllTexts,
     queryOne,
     waitFor,
-    waitForNone,
+    hover,
+    manuallyDispatchProgrammaticEvent,
 } from "@odoo/hoot-dom";
 import { Deferred, animationFrame, mockSendBeacon, tick } from "@odoo/hoot-mock";
 import { onWillDestroy, xml } from "@odoo/owl";
@@ -42,6 +43,7 @@ import { moveSelectionOutsideEditor, setSelection } from "./_helpers/selection";
 import { insertText, pasteOdooEditorHtml, pasteText, undo } from "./_helpers/user_actions";
 import { unformat } from "./_helpers/format";
 import { expandToolbar } from "./_helpers/toolbar";
+import { expectElementCount } from "./_helpers/ui_expectations";
 
 class Partner extends models.Model {
     txt = fields.Html({ trim: true });
@@ -855,7 +857,7 @@ test("A new MediaDialog after switching record in a Form view should have the co
     setSelectionInHtmlField();
     await insertText(htmlEditor, "/Media");
     await animationFrame();
-    expect(".o-we-powerbox").toHaveCount(1);
+    await expectElementCount(".o-we-powerbox", 1);
     expect(".active .o-we-command-name").toHaveText("Media");
 
     await press("Enter");
@@ -892,7 +894,7 @@ test("Embed video by pasting video URL", async () => {
     pasteText(htmlEditor, "https://www.youtube.com/watch?v=qxb74CMR748");
     await animationFrame();
     expect(anchorNode.outerHTML).toBe("<p>https://www.youtube.com/watch?v=qxb74CMR748</p>");
-    expect(".o-we-powerbox").toHaveCount(1);
+    await expectElementCount(".o-we-powerbox", 1);
     expect(queryAllTexts(".o-we-command-name")).toEqual(["Embed Youtube Video", "Paste as URL"]);
 
     // Press Enter to select first option in the powerbox ("Embed Youtube Video").
@@ -935,7 +937,7 @@ test("link preview in Link Popover", async () => {
     Partner._records = [
         {
             id: 1,
-            txt: "<p class='test_target'>abc<a href='/test'>This website</a></p>",
+            txt: "<p class='test_target'>abc<a href='http://test.test'>This website</a></p>",
         },
     ];
     await mountView({
@@ -994,8 +996,7 @@ test("link preview in Link Popover", async () => {
 
     // Move selection outside for auto-save.
     setSelectionInHtmlField(".test_target");
-    await waitForNone(".o-we-linkpopover", { root: document, timeout: 1500 });
-    expect(".o-we-linkpopover").toHaveCount(0);
+    await expectElementCount(".o-we-linkpopover", 0);
     expect(".test_target a").toHaveText("Final label", {
         message: "The link's label should be updated",
     });
@@ -1053,6 +1054,102 @@ test("'Video Link' command is available", async () => {
     await insertText(htmlEditor, "/video");
     await waitFor(".o-we-powerbox");
     expect(queryAllTexts(".o-we-command-name")).toEqual(["Video Link"]);
+});
+
+test.tags("desktop");
+test("should display overlay on video hover and handle video replacement and removal correctly", async () => {
+    await mountView({
+        type: "form",
+        resId: 1,
+        resModel: "partner",
+        arch: `
+            <form>
+                <field name="txt" widget="html"/>
+            </form>`,
+    });
+    setSelectionInHtmlField();
+
+    await onRpc("/web_editor/video_url/data", async (request) => {
+        const videoUrl = (await request.json()).params.video_url;
+
+        if (videoUrl === "https://www.youtube.com/embed/qxb74CMR748?rel=0&autoplay=0") {
+            return {
+                video_id: "qxb74CMR748",
+                platform: "youtube",
+                embed_url: "https://www.youtube.com/embed/qxb74CMR748?rel=0&autoplay=0",
+                params: {
+                    rel: 0,
+                    autoplay: 0,
+                },
+            };
+        } else {
+            return {
+                video_id: "gbE3azm_Io0",
+                platform: "youtube",
+                embed_url: "https://www.youtube.com/embed/gbE3azm_Io0?rel=0&autoplay=0",
+                params: {
+                    rel: 0,
+                    autoplay: 0,
+                },
+            };
+        }
+    });
+
+    // Insert video
+    await insertText(htmlEditor, "/video");
+    await waitFor(".o-we-powerbox");
+    expect(queryAllTexts(".o-we-command-name")[0]).toBe("Video Link");
+
+    await press("Enter");
+    await waitFor("textarea[id='o_video_text']");
+
+    const input = queryOne("textarea[id='o_video_text']");
+    input.value = "https://www.youtube.com/embed/qxb74CMR748?rel=0&autoplay=0";
+    manuallyDispatchProgrammaticEvent(input, "input", {
+        inputType: "insertText",
+    });
+    await waitFor(".o_video_dialog_options", { timeout: 1500 });
+    await click(queryOne(".modal-footer").firstChild);
+    const embeddedVideoEl = await waitFor("div[data-embedded='video'] iframe");
+    const iframeSrcBefore = embeddedVideoEl.dataset.src;
+
+    // Hover on VideoBlock shows overlay
+    await hover(queryOne("div[data-embedded='video']"));
+    await expectElementCount(".video-overlay", 1);
+
+    // Click on overlay and choose Replace
+    await click(".video-overlay button");
+    await waitFor(".o-dropdown-item");
+    expect(queryAllTexts(".o-dropdown-item")[0]).toBe("Replace");
+    await click(".o-dropdown-item .fa-exchange");
+    await waitFor("textarea[id='o_video_text']");
+
+    // Replace video
+    const replaceInput = queryOne("textarea[id='o_video_text']");
+    replaceInput.value = "https://www.youtube.com/embed/gbE3azm_Io0?rel=0&autoplay=0";
+    manuallyDispatchProgrammaticEvent(replaceInput, "input", {
+        inputType: "insertText",
+    });
+    await waitFor(
+        '.o_video_dialog_iframe[data-src="https://www.youtube.com/embed/gbE3azm_Io0?rel=0&autoplay=0"]',
+        { timeout: 1500 }
+    );
+    await click(queryOne(".modal-footer").firstChild);
+
+    await waitFor(
+        `div[data-embedded='video'] iframe[data-src="https://www.youtube.com/embed/gbE3azm_Io0?rel=0&autoplay=0"]`
+    );
+    const iframeSrcAfter = embeddedVideoEl.dataset.src;
+    expect(iframeSrcBefore).not.toBe(iframeSrcAfter);
+
+    // Hover VideoBlock again, and choose Remove
+    await hover(queryOne("div[data-embedded='video']"));
+    await expectElementCount(".video-overlay", 1);
+    await click(".video-overlay button");
+    await waitFor(".o-dropdown-item");
+    expect(queryAllTexts(".o-dropdown-item")[1]).toBe("Remove");
+    await click(".o-dropdown-item .fa-trash");
+    await expectElementCount('div[data-embedded="video"]', 0);
 });
 
 test("MediaDialog contains 'Videos' tab by default in html field", async () => {
@@ -1200,6 +1297,31 @@ test("'Media' command is not available when 'allowImage' = false", async () => {
     await insertText(htmlEditor, "/media");
     await animationFrame();
     expect(queryAllTexts(".o-we-command-name")).not.toInclude("Media");
+});
+
+test("MediaDialog does not contain 'Documents' tab in html field when 'allowMediaDocuments' = false", async () => {
+    await mountView({
+        type: "form",
+        resId: 1,
+        resModel: "partner",
+        arch: `
+            <form>
+            <field name="txt" widget="html" options="{'allowMediaDocuments': False}"/>
+            </form>`,
+    });
+
+    setSelectionInHtmlField();
+    await insertText(htmlEditor, "/media");
+    await expectElementCount(".o-we-powerbox", 1);
+    expect(queryAllTexts(".o-we-command-name")[0]).toBe("Media");
+
+    await press("Enter");
+    await expectElementCount(".o_select_media_dialog", 1);
+    expect(queryAllTexts(".o_select_media_dialog .nav-tabs .nav-item")).toEqual([
+        "Images",
+        "Icons",
+        "Videos",
+    ]);
 });
 
 test("'Upload a file' command is not available when 'allowFile' = false", async () => {
@@ -1886,7 +2008,6 @@ describe("save image", () => {
                         expect(args[1].txt).toBe(getImageContainerHTML(newImageSrc, false));
                     } else {
                         // Fail the test if too many write are called.
-                        expect(true).toBe("false");
                         throw new Error("Write should only be called 3 times during this test");
                     }
                     writeCount += 1;
@@ -1914,6 +2035,7 @@ describe("save image", () => {
                     class="img img-fluid o_we_custom_image o_we_image_cropped${
                         isModified ? " o_modified_image_to_save" : ""
                     }"
+                    data-attachment-id="${imageRecord.id}"
                     data-original-id="${imageRecord.id}"
                     data-original-src="${imageRecord.image_src}"
                     data-mimetype="image/png"
@@ -1942,7 +2064,6 @@ describe("save image", () => {
         // "registered".
         const newImageSrc = "/web/image/1234/cropped_transparent.png";
         onRpc("web_save", () => {
-            expect(true).toBe(false);
             throw new Error("web_save should only be called through sendBeacon");
         });
         onRpc(`/html_editor/modify_image/${imageRecord.id}`, async (request) => {
@@ -1955,7 +2076,6 @@ describe("save image", () => {
                 return newImageSrc;
             } else {
                 // Fail the test if too many modify_image are called.
-                expect(true).toBe(false);
                 throw new Error("The image should only have been modified once during this test");
             }
         });
@@ -2267,5 +2387,41 @@ describe("translatable", () => {
         // Click away to remove focus
         await contains(".o_form_label").click();
         expect(".o_field_html .btn.o_field_translate").not.toBeVisible();
+    });
+});
+
+describe("codeview enabled", () => {
+    test("Code view command should be available", async () => {
+        await mountView({
+            type: "form",
+            resId: 1,
+            resModel: "partner",
+            arch: `
+                <form>
+                    <field name="txt" widget="html" options="{'codeview': True}"/>
+                </form>`,
+        });
+        const anchorNode = queryOne(`[name='txt'] .odoo-editor-editable p`);
+        setSelection({ anchorNode, anchorOffset: 0 });
+        await insertText(htmlEditor, "/code");
+        await waitFor(".o-we-powerbox");
+        expect(queryAllTexts(".o-we-command-name")).toEqual(["Code"]);
+    });
+
+    test("Video command should be available when codeview enabled", async () => {
+        await mountView({
+            type: "form",
+            resId: 1,
+            resModel: "partner",
+            arch: `
+                <form>
+                    <field name="txt" widget="html" options="{'codeview': True}"/>
+                </form>`,
+        });
+        const anchorNode = queryOne(`[name='txt'] .odoo-editor-editable p`);
+        setSelection({ anchorNode, anchorOffset: 0 });
+        await insertText(htmlEditor, "/video");
+        await waitFor(".o-we-powerbox");
+        expect(queryAllTexts(".o-we-command-name")).toEqual(["Video Link"]);
     });
 });

@@ -4,6 +4,8 @@ import { isVisibleTextNode } from "@html_editor/utils/dom_info";
 import { _t } from "@web/core/l10n/translation";
 import { AlignSelector } from "./align_selector";
 import { reactive } from "@odoo/owl";
+import { isHtmlContentSupported } from "@html_editor/core/selection_plugin";
+import { weakMemoize } from "@html_editor/utils/functions";
 
 const alignmentItems = [
     { mode: "left" },
@@ -20,18 +22,22 @@ export class AlignPlugin extends Plugin {
             {
                 id: "alignLeft",
                 run: () => this.setAlignment("left"),
+                isAvailable: this.canSetAlignment.bind(this),
             },
             {
                 id: "alignCenter",
                 run: () => this.setAlignment("center"),
+                isAvailable: this.canSetAlignment.bind(this),
             },
             {
                 id: "alignRight",
                 run: () => this.setAlignment("right"),
+                isAvailable: this.canSetAlignment.bind(this),
             },
             {
                 id: "justify",
                 run: () => this.setAlignment("justify"),
+                isAvailable: this.canSetAlignment.bind(this),
             },
         ],
         toolbar_items: [
@@ -47,6 +53,7 @@ export class AlignPlugin extends Plugin {
                         this.setAlignment(item.mode);
                     },
                 },
+                isAvailable: this.canSetAlignment.bind(this),
             },
         ],
 
@@ -54,7 +61,7 @@ export class AlignPlugin extends Plugin {
         selectionchange_handlers: this.updateAlignmentParams.bind(this),
         post_undo_handlers: this.updateAlignmentParams.bind(this),
         post_redo_handlers: this.updateAlignmentParams.bind(this),
-        remove_format_handlers: this.setAlignment.bind(this),
+        remove_all_formats_handlers: this.setAlignment.bind(this),
 
         /** Predicates */
         has_format_predicates: (node) => closestBlock(node)?.style.textAlign,
@@ -62,6 +69,9 @@ export class AlignPlugin extends Plugin {
 
     setup() {
         this.alignment = reactive({ displayName: "" });
+        this.canSetAlignmentMemoized = weakMemoize(
+            (selection) => isHtmlContentSupported(selection) && this.getBlocksToAlign().length > 0
+        );
     }
 
     get alignmentMode() {
@@ -81,28 +91,36 @@ export class AlignPlugin extends Plugin {
         return textAlign;
     }
 
+    getBlocksToAlign() {
+        return this.dependencies.selection
+            .getTargetedNodes()
+            .filter((node) => isVisibleTextNode(node) || node.nodeName === "BR")
+            .map((node) => closestBlock(node))
+            .filter((block) => block.isContentEditable);
+    }
+
     setAlignment(mode = "") {
         const visitedBlocks = new Set();
-        const targetedNodes = this.dependencies.selection.getTargetedNodes();
         let isAlignmentUpdated = false;
 
-        for (const node of targetedNodes) {
-            if (isVisibleTextNode(node) || node.nodeName === "BR") {
-                const block = closestBlock(node);
-                if (!visitedBlocks.has(block)) {
-                    const currentTextAlign = this.getTextAlignment(block);
-                    if (currentTextAlign !== mode && block.isContentEditable) {
-                        block.style.textAlign = mode;
-                        isAlignmentUpdated = true;
-                    }
-                    visitedBlocks.add(block);
+        for (const block of this.getBlocksToAlign()) {
+            if (!visitedBlocks.has(block)) {
+                const currentTextAlign = this.getTextAlignment(block);
+                if (currentTextAlign !== mode) {
+                    block.style.textAlign = mode;
+                    isAlignmentUpdated = true;
                 }
+                visitedBlocks.add(block);
             }
         }
         if (mode && isAlignmentUpdated) {
             this.dependencies.history.addStep();
         }
         this.updateAlignmentParams();
+    }
+
+    canSetAlignment(selection) {
+        return this.canSetAlignmentMemoized(selection);
     }
 
     updateAlignmentParams() {

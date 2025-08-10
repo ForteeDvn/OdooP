@@ -7,8 +7,8 @@ import { registry } from "@web/core/registry";
 import { renderToFragment } from "@web/core/utils/render";
 import { SocialMediaLinks } from "./social_media_links";
 import { selectElements } from "@html_editor/utils/dom_traversal";
-import { SNIPPET_SPECIFIC } from "@html_builder/utils/option_sequence";
-import { TITLE_LAYOUT_SIZE } from "@website/builder/option_sequence";
+import { SNIPPET_SPECIFIC, TITLE_LAYOUT_SIZE } from "@html_builder/utils/option_sequence";
+import { BuilderAction } from "@html_builder/core/builder_action";
 
 /**
  * @typedef { Object } SocialMediaInfo
@@ -109,6 +109,15 @@ const defaultAriaLabel = _t("Other social network");
 class SocialMediaOptionPlugin extends Plugin {
     static id = "socialMediaOptionPlugin";
     static dependencies = ["history"];
+    static shared = [
+        "newLinkElement",
+        "getRecordedSocialMedia",
+        "setRecordedSocialMedia",
+        "setRecordedSocialMediaAreEdited",
+        "getAssociatedSocialMedia",
+        "removeSocialMediaClasses",
+        "removeIconClasses",
+    ];
     resources = {
         builder_options: [
             withSequence(TITLE_LAYOUT_SIZE, {
@@ -126,77 +135,26 @@ class SocialMediaOptionPlugin extends Plugin {
         ],
         so_content_addition_selector: [".s_share", ".s_social_media"],
         builder_actions: {
-            deleteSocialMediaLink: {
-                apply: ({ editingElement }) => {
-                    editingElement.remove();
-                },
-            },
-            toggleRecordedSocialMediaLink: {
-                isApplied: ({ editingElement, params: { domPosition } }) => !!domPosition,
-                apply: ({ editingElement, params: { media, elementAfter } }) => {
-                    const el = this.newLinkElement(
-                        editingElement.querySelector(":scope > a"),
-                        media
-                    );
-                    if (elementAfter) {
-                        elementAfter.before(el);
-                    } else {
-                        editingElement.append(el);
-                    }
-                },
-                clean: ({ editingElement, params: { domPosition } }) => {
-                    editingElement.querySelector(`a:nth-of-type(${domPosition})`).remove();
-                },
-            },
-            editRecordedSocialMediaLink: {
-                getValue: ({ params: { mainParam } }) => this.recordedSocialMedia.get(mainParam),
-                apply: ({ params: { mainParam }, value }) => {
-                    this.recordedSocialMediaAreEdited = true;
-                    const oldValue = this.recordedSocialMedia.get(mainParam);
-                    this.dependencies.history.applyCustomMutation({
-                        apply: () => this.recordedSocialMedia.set(mainParam, value),
-                        revert: () => this.recordedSocialMedia.set(mainParam, oldValue),
-                    });
-                },
-            },
-            editSocialMediaLink: {
-                apply: ({ editingElement, params: { mainParam }, value }) => {
-                    if (!value) {
-                        editingElement.remove();
-                    }
-                    const info = this.getAssociatedSocialMedia(value);
-                    const ariaLabel = info.media?.label || info.name || defaultAriaLabel;
-                    editingElement.setAttribute("aria-label", ariaLabel);
-
-                    this.removeSocialMediaClasses(editingElement);
-                    let iconClass;
-                    if (info.media) {
-                        editingElement.classList.add(`s_social_media_${info.name}`);
-                        iconClass = info.media.iconClass;
-                    } else if (info.name) {
-                        fonts.computeFonts();
-                        iconClass = fonts.fontIcons[0].alias
-                            .filter((el) => el.replace(/^fa-/, "").includes(info.name))
-                            .reduce((a, b) => (a.length && a.length <= b.length ? a : b), "");
-                    }
-
-                    if (iconClass) {
-                        this.removeIconClasses(editingElement);
-                        editingElement.querySelector(ICON_SELECTOR)?.classList.add(iconClass);
-                    }
-                },
-            },
-            addSocialMediaLink: {
-                apply: ({ editingElement }) => {
-                    editingElement.append(
-                        this.newLinkElement(editingElement.querySelector(":scope > a"))
-                    );
-                },
-            },
+            DeleteSocialMediaLinkAction,
+            ToggleRecordedSocialMediaLinkAction,
+            EditRecordedSocialMediaLinkAction,
+            EditSocialMediaLinkAction,
+            AddSocialMediaLinkAction,
         },
         normalize_handlers: this.normalize.bind(this),
         save_handlers: this.saveRecordedSocialMedia.bind(this),
+        extra_contenteditable_handlers: this.extraContentEditableHandlers.bind(this),
     };
+
+    extraContentEditableHandlers(filteredContentEditableEls) {
+        // To fix db in stable
+        // grep: SOCIAL_MEDIA_TITLE_CONTENTEDITABLE
+        return filteredContentEditableEls.flatMap((filteredContentEditableEl) => [
+            ...filteredContentEditableEl.querySelectorAll(
+                ".s_social_media a > i, .s_social_media .s_social_media_title"
+            ),
+        ]);
+    }
 
     /** The social media's name for which there is an entry in the orm */
     async getRecordedSocialMediaNames() {
@@ -210,6 +168,15 @@ class SocialMediaOptionPlugin extends Plugin {
         this.recordedSocialMedia = new Map();
     }
 
+    getRecordedSocialMedia(key) {
+        return this.recordedSocialMedia.get(key);
+    }
+    setRecordedSocialMedia(key, value) {
+        this.recordedSocialMedia.set(key, value);
+    }
+    setRecordedSocialMediaAreEdited(value) {
+        this.recordedSocialMediaAreEdited = value;
+    }
     async fetchRecordedSocialMedia() {
         if (this.hasStartedLoadingRecordedSocialMedia) {
             return;
@@ -229,7 +196,7 @@ class SocialMediaOptionPlugin extends Plugin {
         for (const name of socialMediaInfo.keys()) {
             const key = `social_${name}`;
             if (key in res[0]) {
-                this.recordedSocialMedia.set(name, res[0][key]);
+                this.recordedSocialMedia.set(name, res[0][key] || "");
             }
         }
         this.config.onChange({ isPreviewing: false });
@@ -401,4 +368,94 @@ class SocialMediaOptionPlugin extends Plugin {
         }
     }
 }
+
+export class DeleteSocialMediaLinkAction extends BuilderAction {
+    static id = "deleteSocialMediaLink";
+    apply({ editingElement }) {
+        editingElement.remove();
+    }
+}
+export class ToggleRecordedSocialMediaLinkAction extends BuilderAction {
+    static id = "toggleRecordedSocialMediaLink";
+    static dependencies = ["socialMediaOptionPlugin"];
+    isApplied({ editingElement, params: { domPosition } }) {
+        return !!domPosition;
+    }
+    apply({ editingElement, params: { media, elementAfter } }) {
+        const el = this.dependencies.socialMediaOptionPlugin.newLinkElement(
+            editingElement.querySelector(":scope > a"),
+            media
+        );
+        if (elementAfter) {
+            elementAfter.before(el);
+        } else {
+            editingElement.append(el);
+        }
+    }
+    clean({ editingElement, params: { domPosition } }) {
+        editingElement.querySelector(`a:nth-of-type(${domPosition})`).remove();
+    }
+}
+export class EditRecordedSocialMediaLinkAction extends BuilderAction {
+    static id = "editRecordedSocialMediaLink";
+    static dependencies = ["socialMediaOptionPlugin", "history"];
+    getValue({ params: { mainParam } }) {
+        return this.dependencies.socialMediaOptionPlugin.getRecordedSocialMedia(mainParam);
+    }
+    apply({ params: { mainParam }, value }) {
+        this.dependencies.socialMediaOptionPlugin.setRecordedSocialMediaAreEdited(true);
+        const oldValue =
+            this.dependencies.socialMediaOptionPlugin.getRecordedSocialMedia(mainParam);
+        this.dependencies.history.applyCustomMutation({
+            apply: () =>
+                this.dependencies.socialMediaOptionPlugin.setRecordedSocialMedia(mainParam, value),
+            revert: () =>
+                this.dependencies.socialMediaOptionPlugin.setRecordedSocialMedia(
+                    mainParam,
+                    oldValue
+                ),
+        });
+    }
+}
+export class EditSocialMediaLinkAction extends BuilderAction {
+    static id = "editSocialMediaLink";
+    static dependencies = ["socialMediaOptionPlugin"];
+    apply({ editingElement, params: { mainParam }, value }) {
+        if (!value) {
+            editingElement.remove();
+        }
+        const info = this.dependencies.socialMediaOptionPlugin.getAssociatedSocialMedia(value);
+        const ariaLabel = info.media?.label || info.name || defaultAriaLabel;
+        editingElement.setAttribute("aria-label", ariaLabel);
+
+        this.dependencies.socialMediaOptionPlugin.removeSocialMediaClasses(editingElement);
+        let iconClass;
+        if (info.media) {
+            editingElement.classList.add(`s_social_media_${info.name}`);
+            iconClass = info.media.iconClass;
+        } else if (info.name) {
+            fonts.computeFonts();
+            iconClass = fonts.fontIcons[0].alias
+                .filter((el) => el.replace(/^fa-/, "").includes(info.name))
+                .reduce((a, b) => (a.length && a.length <= b.length ? a : b), "");
+        }
+
+        if (iconClass) {
+            this.dependencies.socialMediaOptionPlugin.removeIconClasses(editingElement);
+            editingElement.querySelector(ICON_SELECTOR)?.classList.add(iconClass);
+        }
+    }
+}
+export class AddSocialMediaLinkAction extends BuilderAction {
+    static id = "addSocialMediaLink";
+    static dependencies = ["socialMediaOptionPlugin"];
+    apply({ editingElement }) {
+        editingElement.append(
+            this.dependencies.socialMediaOptionPlugin.newLinkElement(
+                editingElement.querySelector(":scope > a")
+            )
+        );
+    }
+}
+
 registry.category("website-plugins").add(SocialMediaOptionPlugin.id, SocialMediaOptionPlugin);

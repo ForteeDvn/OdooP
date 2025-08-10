@@ -84,17 +84,17 @@ class ResUsers(models.Model):
 
         return res
 
-    def write(self, values):
-        if 'karma' in values:
+    def write(self, vals):
+        if 'karma' in vals:
             self._add_karma_batch({
                 user: {
-                    'gain': int(values['karma']) - user.karma,
+                    'gain': int(vals['karma']) - user.karma,
                     'origin_ref': f'res.users,{self.env.uid}',
                 }
                 for user in self
-                if int(values['karma']) != user.karma
+                if int(vals['karma']) != user.karma
             })
-        return super().write(values)
+        return super().write(vals)
 
     def _add_karma(self, gain, source=None, reason=None):
         self.ensure_one()
@@ -155,7 +155,7 @@ class ResUsers(models.Model):
         if not self:
             return []
 
-        where_query = self.env['res.users']._where_calc(user_domain)
+        where_query = self.env['res.users']._search(user_domain, bypass_access=True)
 
         sql = SQL("""
 SELECT final.user_id, final.karma_gain_total, final.karma_position
@@ -208,7 +208,7 @@ WHERE final.user_id IN %s""",
         if not self:
             return {}
 
-        where_query = self.env['res.users']._where_calc(user_domain)
+        where_query = self.env['res.users']._search(user_domain, bypass_access=True)
 
         # we search on every user in the DB to get the real positioning (not the one inside the subset)
         # then, we filter to get only the subset.

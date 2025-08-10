@@ -11,7 +11,7 @@ from odoo.tests import tagged
 from odoo.tests.common import HttpCase
 
 
-@tagged('-at_install', 'post_install', 'functional')
+@tagged('-at_install', 'post_install', 'functional', 'is_query_count')
 class TestCertificationFlow(common.TestSurveyCommon, MockEmail, HttpCase):
 
     def test_flow_certification(self):
@@ -117,7 +117,7 @@ class TestCertificationFlow(common.TestSurveyCommon, MockEmail, HttpCase):
             self._answer_question(q04, q04.suggested_answer_ids.ids[0], answer_token, csrf_token, button_submit='previous')
             self._answer_question(q03, "Just kidding, I don't like it...", answer_token, csrf_token)
             self._answer_question(q04, q04.suggested_answer_ids.ids[0], answer_token, csrf_token,
-                                  submit_query_count=42, access_page_query_count=24)
+                                  submit_query_count=43, access_page_query_count=24)
             q05_answers = q05.suggested_answer_ids.ids[0:2] + [q05.suggested_answer_ids.ids[3]]
             self._answer_question(q05, q05_answers, answer_token, csrf_token,
                                   submit_query_count=28, access_page_query_count=24)
@@ -246,7 +246,7 @@ class TestCertificationFlow(common.TestSurveyCommon, MockEmail, HttpCase):
         r = self._access_begin(certification, answer_token)
         self.assertResponse(r, 200)
 
-        with patch.object(IrMail_Server, 'connect'):
+        with patch.object(IrMail_Server, '_connect__'):
             question_ids = user_inputs.predefined_question_ids
             self.assertEqual(len(question_ids), 1, 'Only one question should have been selected by the randomization')
             # Whatever which question was selected, the correct answer is the first one

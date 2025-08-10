@@ -15,6 +15,7 @@ from odoo.exceptions import UserError, ValidationError
 from odoo.fields import Domain
 from odoo.tools import format_list, get_lang, html_escape
 from odoo.tools.misc import OrderedSet
+from odoo.tools.sql import SQL
 
 channel_avatar = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530.06 530.06">
 <rect width="530.06" height="530.06" fill="#875a7b"/>
@@ -24,6 +25,25 @@ group_avatar = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530.06 53
 <circle cx="265.03" cy="265.03" r="265.03" fill="#875a7b"/>
 <path d="m184.356059,265.030004c-23.740561,0.73266 -43.157922,10.11172 -58.252302,28.136961l-29.455881,0c-12.0169,0 -22.128621,-2.96757 -30.335161,-8.90271s-12.309921,-14.618031 -12.309921,-26.048671c0,-51.730902 9.08582,-77.596463 27.257681,-77.596463c0.87928,0 4.06667,1.53874 9.56217,4.61622s12.639651,6.19167 21.432451,9.34235s17.512401,4.72613 26.158581,4.72613c9.8187,0 19.563981,-1.68536 29.236061,-5.05586c-0.73266,5.4223 -1.0991,10.25834 -1.0991,14.508121c0,20.370061 5.93514,39.127962 17.805421,56.273922zm235.42723,140.025346c0,17.585601 -5.34888,31.470971 -16.046861,41.655892s-24.912861,15.277491 -42.645082,15.277491l-192.122688,0c-17.732221,0 -31.947101,-5.09257 -42.645082,-15.277491s-16.046861,-24.070291 -16.046861,-41.655892c0,-7.7669 0.25653,-15.350691 0.76937,-22.751371s1.53874,-15.387401 3.07748,-23.960381s3.48041,-16.523211 5.82523,-23.850471s5.4955,-14.471411 9.45226,-21.432451s8.49978,-12.89618 13.628841,-17.805421c5.12906,-4.90924 11.393931,-8.82951 18.794611,-11.76037s15.570511,-4.3964 24.509931,-4.3964c1.46554,0 4.61622,1.57545 9.45226,4.72613s10.18492,6.6678 16.046861,10.55136c5.86194,3.88356 13.702041,7.40068 23.520741,10.55136s19.710601,4.72613 29.675701,4.72613s19.857001,-1.57545 29.675701,-4.72613s17.658801,-6.6678 23.520741,-10.55136c5.86194,-3.88356 11.21082,-7.40068 16.046861,-10.55136s7.98672,-4.72613 9.45226,-4.72613c8.93942,0 17.109251,1.46554 24.509931,4.3964s13.665551,6.85113 18.794611,11.76037c5.12906,4.90924 9.67208,10.844381 13.628841,17.805421s7.10744,14.105191 9.45226,21.432451s4.28649,15.277491 5.82523,23.850471s2.56464,16.559701 3.07748,23.960381s0.76937,14.984471 0.76937,22.751371zm-225.095689,-280.710152c0,15.534021 -5.4955,28.796421 -16.486501,39.787422s-24.253401,16.486501 -39.787422,16.486501s-28.796421,-5.4955 -39.787422,-16.486501s-16.486501,-24.253401 -16.486501,-39.787422s5.4955,-28.796421 16.486501,-39.787422s24.253401,-16.486501 39.787422,-16.486501s28.796421,5.4955 39.787422,16.486501s16.486501,24.253401 16.486501,39.787422zm154.753287,84.410884c0,23.300921 -8.24325,43.194632 -24.729751,59.681133s-36.380212,24.729751 -59.681133,24.729751s-43.194632,-8.24325 -59.681133,-24.729751s-24.729751,-36.380212 -24.729751,-59.681133s8.24325,-43.194632 24.729751,-59.681133s36.380212,-24.729751 59.681133,-24.729751s43.194632,8.24325 59.681133,24.729751s24.729751,36.380212 24.729751,59.681133zm126.616325,49.459502c0,11.43064 -4.10338,20.113531 -12.309921,26.048671s-18.318261,8.90271 -30.335161,8.90271l-29.455881,0c-15.094381,-18.025241 -34.511741,-27.404301 -58.252302,-28.136961c11.87028,-17.145961 17.805421,-35.903862 17.805421,-56.273922c0,-4.24978 -0.36644,-9.08582 -1.0991,-14.508121c9.67208,3.3705 19.417361,5.05586 29.236061,5.05586c8.64618,0 17.365781,-1.57545 26.158581,-4.72613s15.936951,-6.26487 21.432451,-9.34235s8.68289,-4.61622 9.56217,-4.61622c18.171861,0 27.257681,25.865561 27.257681,77.596463zm-28.136961,-133.870386c0,15.534021 -5.4955,28.796421 -16.486501,39.787422s-24.253401,16.486501 -39.787422,16.486501s-28.796421,-5.4955 -39.787422,-16.486501s-16.486501,-24.253401 -16.486501,-39.787422s5.4955,-28.796421 16.486501,-39.787422s24.253401,-16.486501 39.787422,-16.486501s28.796421,5.4955 39.787422,16.486501s16.486501,24.253401 16.486501,39.787422z" fill="#ffffff"/>
 </svg>'''
+
+
+def is_channel(channel):
+    """Predicate to filter channels for which the channel type is 'channel'.
+
+    :returns: Whether the channel type is 'channel'.
+    :rtype: bool
+    """
+    return channel.channel_type == "channel"
+
+
+def is_channel_or_group(channel):
+    """Predicate to filter channels for which the channel type is either
+    'channel' or 'group'.
+
+    :returns: Whether the channel type is 'channel' or 'group'.
+    :rtype: bool
+    """
+    return channel.channel_type in ("channel", "group")
 
 
 class DiscussChannel(models.Model):
@@ -61,7 +81,7 @@ class DiscussChannel(models.Model):
         compute='_compute_channel_partner_ids', inverse='_inverse_channel_partner_ids',
         search='_search_channel_partner_ids')
     channel_member_ids = fields.One2many('discuss.channel.member', 'channel_id', string='Members')
-    parent_channel_id = fields.Many2one("discuss.channel", help="Parent channel", ondelete="cascade", index=True, auto_join=True, readonly=True)
+    parent_channel_id = fields.Many2one("discuss.channel", help="Parent channel", ondelete="cascade", index=True, bypass_search_access=True, readonly=True)
     sub_channel_ids = fields.One2many("discuss.channel", "parent_channel_id", string="Sub Channels", readonly=True)
     from_message_id = fields.Many2one("mail.message", help="The message the channel was created from.", readonly=True)
     pinned_message_ids = fields.One2many('mail.message', 'res_id', domain=[('model', '=', 'discuss.channel'), ('pinned_at', '!=', False)], string='Pinned Messages')
@@ -91,6 +111,12 @@ class DiscussChannel(models.Model):
     uuid = fields.Char('UUID', size=50, default=_generate_random_token, copy=False)
     group_public_id = fields.Many2one('res.groups', string='Authorized Group', compute='_compute_group_public_id', recursive=True, readonly=False, store=True)
     invitation_url = fields.Char('Invitation URL', compute='_compute_invitation_url')
+    channel_name_member_ids = fields.One2many(
+        "discuss.channel.member",
+        compute="_compute_channel_name_member_ids",
+        help="Members from which the channel name is computed when the name field is empty.",
+    )
+
     _channel_type_not_null = models.Constraint(
         'CHECK(channel_type IS NOT NULL)',
         'The channel type cannot be empty',
@@ -115,13 +141,13 @@ class DiscussChannel(models.Model):
         if failing_channels := self.sudo().filtered(
             lambda c: c.from_message_id
             and (
-                c.from_message_id.res_id != c.parent_channel_id.id
+                c.from_message_id.res_id not in [c.parent_channel_id.id] + c.parent_channel_id.sub_channel_ids.ids
                 or c.from_message_id.model != "discuss.channel"
             )
         ):
             raise ValidationError(
                 _(
-                    "Cannot create %(channels)s: initial message should belong to parent channel.",
+                    "Cannot create %(channels)s: initial message should belong to parent channel or one of its sub-channels.",
                     channels=failing_channels.mapped("name"),
                 )
             )
@@ -159,6 +185,49 @@ class DiscussChannel(models.Model):
             raise ValidationError(_("For %(channels)s, channel_type should be 'channel' to have the group-based authorization or group auto-subscription.", channels=', '.join([ch.name for ch in failing_channels])))
 
     # COMPUTE / INVERSE
+
+    @api.depends("channel_name_member_ids", "name")
+    def _compute_display_name(self):
+        for channel in self:
+            if channel.name:
+                channel.display_name = channel.name
+                continue
+            parts = channel.channel_name_member_ids.mapped(
+                lambda m: m.partner_id.name or m.guest_id.name
+            )
+            if channel.member_count > 3:
+                remaining = channel.member_count - 3
+                parts.append(
+                    self.env._("1 other") if remaining == 1 else self.env._("%s others", remaining)
+                )
+            channel.display_name = format_list(self.env, parts)
+
+    @api.depends("channel_member_ids")
+    def _compute_channel_name_member_ids(self):
+        to_compute = self.filtered(
+            lambda c: c.channel_type in self._member_based_naming_channel_types()
+        )
+        (self - to_compute).channel_name_member_ids = False
+        if not to_compute:
+            return
+        self.env.cr.execute("""
+            SELECT channel.id, member.id
+              FROM discuss_channel channel
+      JOIN LATERAL
+                (
+                   SELECT id
+                     FROM discuss_channel_member M
+                    WHERE M.channel_id = channel.id
+                 ORDER BY id
+                    LIMIT 3
+                ) as member ON TRUE
+             WHERE channel.id IN %s
+        """, (tuple(to_compute.ids),))
+        channel_id_to_member_ids = defaultdict(list)
+        for channel_id, member_id in self.env.cr.fetchall():
+            channel_id_to_member_ids[channel_id].append(member_id)
+        for channel in self:
+            channel.channel_name_member_ids = channel_id_to_member_ids.get(channel.id)
 
     @api.depends("channel_type", "is_member", "group_public_id")
     @api.depends_context("uid")
@@ -329,7 +398,11 @@ class DiscussChannel(models.Model):
                                 field_name=field_name,
                             )
                         )
-            membership_pids = [cmd[2]['partner_id'] for cmd in membership_ids_cmd if cmd[0] == 0]
+            membership_pids = [
+                cmd[2]["partner_id"]
+                for cmd in membership_ids_cmd
+                if cmd[0] == 0 and "partner_id" in cmd[2]
+            ]
 
             partner_ids_to_add = partner_ids
             # always add current user to new channel to have right values for
@@ -392,41 +465,51 @@ class DiscussChannel(models.Model):
 
         def get_vals(channel):
             return {
-                get_field_name(field_description): (
-                    channel[get_field_name(field_description)],
-                    field_description,
-                )
-                for field_description in self._sync_field_names()
+                subchannel: {
+                    get_field_name(field_description): (
+                        channel[get_field_name(field_description)],
+                        field_description,
+                    )
+                    for field_description in field_descriptions
+                }
+                for subchannel, field_descriptions in self._sync_field_names().items()
             }
 
         old_vals = {channel: get_vals(channel) for channel in self}
         result = super().write(vals)
         for channel in self:
-            new_vals = get_vals(channel)
-            diff = []
-            for field_name, (value, field_description) in new_vals.items():
-                if value != old_vals[channel][field_name][0]:
-                    diff.append(field_description)
-            if diff:
-                channel._bus_send_store(channel, diff)
+            new_subchannel_vals = get_vals(channel)
+            for subchannel, values in new_subchannel_vals.items():
+                diff = []
+                for field_name, (value, field_description) in values.items():
+                    if value != old_vals[channel][subchannel][field_name][0]:
+                        diff.append(field_description)
+                if diff:
+                    Store(
+                        bus_channel=channel,
+                        bus_subchannel=subchannel,
+                    ).add(channel, diff).bus_send()
         if vals.get('group_ids'):
             self._subscribe_users_automatically()
         return result
 
     def _sync_field_names(self):
-        return [
-            "avatar_cache_key",
+        # keys are bus subchannel names, values are lists of field names to sync
+        res = defaultdict(list)
+        res[None] += [
+            Store.Attr("avatar_cache_key", predicate=is_channel_or_group),
             "channel_type",
             "create_uid",
             "default_display_mode",
-            "description",
-            Store.Many("group_ids", []),
-            "group_public_id",
+            Store.Attr("description", predicate=is_channel_or_group),
+            Store.Many("group_ids", [], predicate=is_channel),
+            Store.One("group_public_id", predicate=is_channel),
             "last_interest_dt",
             "member_count",
             "name",
             "uuid",
         ]
+        return res
 
     # ------------------------------------------------------------
     # MEMBERS MANAGEMENT
@@ -443,11 +526,8 @@ class DiscussChannel(models.Model):
             # sudo: discuss.channel.member - adding member of other users based on channel auto-subscribe
             self.env['discuss.channel.member'].sudo().create(to_create)
         for channel in self:
-            channel.group_ids._bus_send_store(
-                Store(channel, channel._to_store_defaults(for_current_user=False)).add(
-                    channel, {"is_pinned": True}
-                )
-            )
+            for group in channel.group_ids:
+                Store(bus_channel=group).add(channel, extra_fields={"is_pinned": True}).bus_send()
 
     def _subscribe_users_automatically_get_members(self):
         """ Return new members per channel ID """
@@ -462,20 +542,26 @@ class DiscussChannel(models.Model):
 
     def _action_unfollow(self, partner=None, guest=None, post_leave_message=True):
         self.ensure_one()
+        if partner is None:
+            partner = self.env["res.partner"]
+        if guest is None:
+            guest = self.env["mail.guest"]
         self.message_unsubscribe(partner.ids)
-        custom_store = Store(
-            self, {"close_chat_window": True, "is_pinned": False, "isLocallyPinned": False}
-        )
         member = self.env["discuss.channel.member"].search(
             [
                 ("channel_id", "=", self.id),
                 ("partner_id", "=", partner.id) if partner else ("guest_id", "=", guest.id),
             ]
         )
+        custom_store = Store(bus_channel=member._bus_channel() or partner.main_user_id or guest)
+        custom_store.add(
+            self,
+            {"close_chat_window": True, "is_pinned": False, "isLocallyPinned": False},
+        )
         if not member:
-            (partner or guest)._bus_send_store(custom_store)
+            custom_store.bus_send()
             return
-        if post_leave_message:
+        if self.channel_type != "channel" and post_leave_message:
             notification = Markup('<div class="o_mail_notification" data-oe-type="channel-left">%s</div>') % _(
                 "left the channel"
             )
@@ -484,15 +570,15 @@ class DiscussChannel(models.Model):
                 body=notification, subtype_xmlid="mail.mt_comment", author_id=partner.id
             )
         # send custom store after message_post to avoid is_pinned reset to True
-        member._bus_send_store(custom_store)
+        custom_store.bus_send()
         member.unlink()
-        self._bus_send_store(
+        Store(bus_channel=self).add(
             self,
             [
                 Store.Many("channel_member_ids", [], mode="DELETE", value=member),
                 "member_count",
             ],
-        )
+        ).bus_send()
 
     def add_members(
         self, partner_ids=None, guest_ids=None, invite_to_rtc_call=False, post_joined_message=True
@@ -544,17 +630,14 @@ class DiscussChannel(models.Model):
             for member in new_members:
                 payload = {
                     "channel_id": member.channel_id.id,
-                    "data": Store(
-                        member.channel_id,
-                        member.channel_id._to_store_defaults(for_current_user=False),
-                    )
-                    .add(member.channel_id, {"is_pinned": True})
+                    "data": Store(bus_channel=member._bus_channel())
+                    .add(member.channel_id, extra_fields={"is_pinned": True})
                     .get_result(),
                 }
                 if not member.is_self and not self.env.user._is_public():
                     payload["invited_by_user_id"] = self.env.user.id
                 member._bus_send("discuss.channel/joined", payload)
-                if post_joined_message:
+                if channel.channel_type != "channel" and post_joined_message:
                     notification = (
                         _("joined the channel")
                         if member.is_self
@@ -567,12 +650,14 @@ class DiscussChannel(models.Model):
                         subtype_xmlid="mail.mt_comment",
                     )
             if new_members:
-                channel._bus_send_store(Store(channel, "member_count").add(new_members))
-            if existing_members and (target := current_partner or current_guest):
+                Store(bus_channel=channel).add(channel, "member_count").add(new_members).bus_send()
+            if existing_members and (bus_channel := current_partner.main_user_id or current_guest):
                 # If the current user invited these members but they are already present, notify the current user about their existence as well.
                 # In particular this fixes issues where the current user is not aware of its own member in the following case:
                 # create channel from form view, and then join from discuss without refreshing the page.
-                target._bus_send_store(Store(channel, "member_count").add(existing_members))
+                Store(
+                    bus_channel=bus_channel,
+                ).add(channel, "member_count").add(existing_members).bus_send()
         if invite_to_rtc_call:
             for channel in self:
                 current_channel_member = self.env['discuss.channel.member'].search([('channel_id', '=', channel.id), ('is_self', '=', True)])
@@ -605,9 +690,8 @@ class DiscussChannel(models.Model):
             channel_member_domain &= Domain('id', 'in', member_ids)
         members = self.env['discuss.channel.member'].search(channel_member_domain)
         members.rtc_inviting_session_id = False
-        members._bus_send_store(self, {"rtcInvitingSession": False})
         if members:
-            self._bus_send_store(
+            Store(bus_channel=self).add(
                 self,
                 {
                     "invited_member_ids": Store.Many(
@@ -619,7 +703,7 @@ class DiscussChannel(models.Model):
                         mode="DELETE",
                     ),
                 },
-            )
+            ).bus_send()
             devices, private_key, public_key = self._web_push_get_partners_parameters(members.partner_id.ids)
             if devices:
                 self._web_push_send_notification(devices, private_key, public_key, payload={
@@ -672,7 +756,7 @@ class DiscussChannel(models.Model):
                 sql_query,
                 (email_from or '', list(pids), [author_id] if author_id else [], )
             )
-            for partner_id, email_normalized, lang, name, partner_share, uid, notif, ushare in self._cr.fetchall():
+            for partner_id, email_normalized, lang, name, partner_share, uid, notif, ushare in self.env.cr.fetchall():
                 # ocn_client: will add partners to recipient recipient_data. more ocn notifications. We neeed to filter them maybe
                 recipients_data.append({
                     'active': True,
@@ -694,7 +778,7 @@ class DiscussChannel(models.Model):
             [("partner_id", "!=", author_id)],
             [("partner_id.active", "=", True)],
             [("mute_until_dt", "=", False)],
-            [("partner_id.user_ids.res_users_settings_ids.mute_until_dt", "=", False)],
+            [("partner_id.user_ids.manual_im_status", "!=", "busy")],
             Domain.OR([
                 [("channel_id.channel_type", "!=", "channel")],
                 Domain.AND([
@@ -754,19 +838,22 @@ class DiscussChannel(models.Model):
     def _notify_thread(self, message, msg_vals=False, **kwargs):
         # link message to channel
         rdata = super()._notify_thread(message, msg_vals=msg_vals, **kwargs)
-        payload = {"data": Store(message).get_result(), "id": self.id}
+        payload = {"data": Store(bus_channel=self).add(message).get_result(), "id": self.id}
         if temporary_id := self.env.context.get("temporary_id"):
             payload["temporary_id"] = temporary_id
         if kwargs.get("silent"):
             payload["silent"] = True
-        self._bus_send_store(self, {"is_pinned": True}, subchannel="members")
+        Store(bus_channel=self, bus_subchannel="members").add(self, {"is_pinned": True}).bus_send()
         self._bus_send("discuss.channel/new_message", payload)
         return rdata
 
-    def _notify_by_web_push_prepare_payload(self, message, msg_vals=False):
-        payload = super()._notify_by_web_push_prepare_payload(message, msg_vals=msg_vals)
+    def _notify_by_web_push_prepare_payload(self, message, msg_vals=False, force_record_name=False):
+        payload = super()._notify_by_web_push_prepare_payload(
+            message, msg_vals=msg_vals, force_record_name=force_record_name,
+        )
+        msg_vals = msg_vals or {}
         payload['options']['data']['action'] = 'mail.action_discuss'
-        record_name = msg_vals['record_name'] if 'record_name' in msg_vals else message.record_name
+        record_name = force_record_name or message.record_name
         author_ids = [msg_vals["author_id"]] if msg_vals.get("author_id") else message.author_id.ids
         author = self.env["res.partner"].browse(author_ids) or self.env["mail.guest"].browse(
             msg_vals.get("author_guest_id", message.author_guest_id.id)
@@ -876,13 +963,10 @@ class DiscussChannel(models.Model):
             :param partner_ids : the partner to notify
         """
         for partner in self.env['res.partner'].browse(partner_ids):
-            user_id = partner.user_ids and partner.user_ids[0] or False
-            if user_id:
-                user_channels = self.with_user(user_id).with_context(
-                    # sudo: res.company - context is required by ir.rules
-                    allowed_company_ids=user_id.sudo().company_ids.ids
-                )
-                partner._bus_send_store(user_channels)
+            if user := partner.main_user_id:
+                Store(bus_channel=user).add(
+                    self.with_user(user).with_context(allowed_company_ids=[]),
+                ).bus_send()
 
     # ------------------------------------------------------------
     # INSTANT MESSAGING API
@@ -916,7 +1000,7 @@ class DiscussChannel(models.Model):
                             (fields.Datetime.now() if pinned else None, message_to_update.id))
         message_to_update.invalidate_recordset(['pinned_at'])
 
-        self._bus_send_store(message_to_update, "pinned_at")
+        Store(bus_channel=self).add(message_to_update, "pinned_at").bus_send()
         if pinned:
             notification_text = '''
                 <div data-oe-type="pin" class="o_mail_notification">
@@ -927,7 +1011,7 @@ class DiscussChannel(models.Model):
             notification = Markup(notification_text) % {
                 'user_pinned_a_message_to_this_channel': Markup('<a href="#" data-oe-type="highlight" data-oe-id="%s">%s</a>') % (
                     message_id,
-                    _('%(user_name)s pinned a message to this channel.', user_name=self.env.user.display_name),
+                    _('%(user_name)s pinned a message to this channel.', user_name=self.self_member_id._get_html_link_title()),
                 ),
                 'see_all_pins': _('See all pinned messages.'),
             }
@@ -971,20 +1055,10 @@ class DiscussChannel(models.Model):
         if not self.env.user._is_public():
             self._add_members(users=self.env.user, post_joined_message=post_joined_message)
         else:
-            guest = self.env["mail.guest"]._get_guest_from_context()
-            if not guest:
-                guest = self.env["mail.guest"].create(
-                    {
-                        "country_id": self.env["res.country"].search([("code", "=", country_code)]).id,
-                        "lang": get_lang(self.env).code,
-                        "name": guest_name,
-                        "timezone": timezone,
-                    }
-                )
-                guest._set_auth_cookie()
-                guest = guest.sudo(False)
-                self = self.with_context(guest=guest)
-            self._add_members(
+            guest = guest._get_or_create_guest(
+                guest_name=guest_name, country_code=country_code, timezone=timezone
+            )
+            self.with_context(guest=guest)._add_members(
                 guests=guest,
                 create_member_params=create_member_params,
                 post_joined_message=post_joined_message,
@@ -1003,7 +1077,7 @@ class DiscussChannel(models.Model):
         channels += self.env["discuss.channel"].search(pinned_member_domain)
         return channels
 
-    def _to_store_defaults(self, for_current_user=True):
+    def _to_store_defaults(self, target: Store.Target):
         # As the method uses partial recordsets with filtered (that lose the prefetch ids) it is
         # best to prefetch these computed fields once to avoid doing partial queries multiple times,
         # especially because these 2 fields are used in ACL too.
@@ -1011,13 +1085,16 @@ class DiscussChannel(models.Model):
         # Avoid sending potentially a lot of members for big channels: exclude chat and other small
         # channels from this optimization because they are assumed to be smaller and it's important
         # to know the member list for them.
-        channels_with_all_members = self.filtered(lambda channel: channel.channel_type != "channel")
+        channels_with_all_members = self.filtered(
+            lambda channel: channel.channel_type not in self._lazy_load_members_channel_types(),
+        )
         all_members = (
             self.self_member_id
             | self.invited_member_ids
             # sudo: discuss.channel - reading sessions of accessible channel is acceptable
             | self.sudo().rtc_session_ids.channel_member_id
             | channels_with_all_members.channel_member_ids
+            | self.channel_name_member_ids
         )
         # Prefetch all members at once. The first field accessed on a member will be channel_id
         # (in _to_store_defaults of livechat), but the field is known for some of the members
@@ -1025,7 +1102,8 @@ class DiscussChannel(models.Model):
         # prefetch all fields for members with unknown channel_id. The following line force a
         # single fetch for all fields of all members.
         all_members.mapped("create_date")  # any field in table will do except channel_id
-        Store(all_members)  # prefetch in batch, including nested relations (member, guest, ...)
+        # prefetch in batch, including nested relations (member, guest, ...)
+        Store(bus_channel=target.channel, bus_subchannel=target.subchannel).add(all_members)
         # sudo: bus.bus: reading non-sensitive last id
         bus_last_id = self.env["bus.bus"].sudo()._bus_last_id()
 
@@ -1037,7 +1115,7 @@ class DiscussChannel(models.Model):
             )
 
         res = [
-            "avatar_cache_key",
+            Store.Attr("avatar_cache_key", predicate=is_channel_or_group),
             "channel_type",
             "create_uid",
             Store.Many(
@@ -1047,10 +1125,10 @@ class DiscussChannel(models.Model):
                 predicate=lambda channel: channel in channels_with_all_members,
             ),
             "default_display_mode",
-            "description",
-            Store.One("from_message_id"),
-            Store.Many("group_ids", []),
-            Store.One("group_public_id", ["full_name"]),
+            Store.Attr("description", predicate=is_channel_or_group),
+            Store.One("from_message_id", predicate=is_channel_or_group),
+            Store.Many("group_ids", [], predicate=is_channel),
+            Store.One("group_public_id", ["full_name"], predicate=is_channel),
             Store.Many(
                 "invited_member_ids",
                 [
@@ -1062,33 +1140,40 @@ class DiscussChannel(models.Model):
             "last_interest_dt",
             "member_count",
             "name",
-            Store.One("parent_channel_id"),
-            Store.Many("rtc_session_ids", mode="ADD", extra=True, sudo=True),
+            Store.Many(
+                "channel_name_member_ids",
+                sort="id",
+                predicate=lambda c: c.channel_type in self._member_based_naming_channel_types(),
+            ),
+            Store.One("parent_channel_id", predicate=is_channel_or_group),
+            # sudo: discuss.channel: reading sessions of accessible channel is acceptable
+            Store.Many(
+                "rtc_session_ids",
+                mode="ADD",
+                extra_fields=self.sudo().rtc_session_ids._get_store_extra_fields(),
+                sudo=True,
+            ),
             "uuid",
         ]
-        if for_current_user:
+        if target.is_current_user(self.env):
             res = res + [
-                forward_member_field("custom_channel_name"),
-                forward_member_field("custom_notifications"),
                 {"fetchChannelInfoState": "fetched"},
                 "is_editable",
                 forward_member_field("is_pinned"),
-                forward_member_field("mute_until_dt"),
                 "message_needaction_counter",
                 {"message_needaction_counter_bus_id": bus_last_id},
-                # sudo: discuss.channel.rtc.session - reading sessions of accessible channel is acceptable
-                Store.One(
-                    "rtcInvitingSession",
-                    value=lambda c: c.self_member_id.rtc_inviting_session_id.sudo(),
-                    predicate=lambda c: c.self_member_id.rtc_inviting_session_id,
-                ),
                 Store.One(
                     "self_member_id",
                     extra_fields=[
+                        "custom_channel_name",
+                        "custom_notifications",
                         "last_interest_dt",
                         "message_unread_counter",
                         {"message_unread_counter_bus_id": bus_last_id},
+                        "mute_until_dt",
                         "new_message_separator",
+                        # sudo: discuss.channel.rtc.session - each member can see who is inviting them
+                        Store.One("rtc_inviting_session_id", sudo=True),
                     ],
                     only_data=True,
                 ),
@@ -1110,55 +1195,72 @@ class DiscussChannel(models.Model):
             :returns: channel_info of the created or existing channel
             :rtype: dict
         """
-        if self.env.user.partner_id.id not in partners_to:
-            partners_to.append(self.env.user.partner_id.id)
-        if len(partners_to) > 2:
+        partners = (
+            self.env["res.partner"]
+            .with_context(active_test=False)
+            .search([("id", "in", partners_to)])
+        ) | self.env.user.partner_id
+        if len(partners) > 2:
             raise UserError(_("A chat should not be created with more than 2 persons. Create a group instead."))
         # determine type according to the number of partner in the channel
         self.flush_model()
         self.env['discuss.channel.member'].flush_model()
-        self.env.cr.execute("""
+        self.env.cr.execute(
+            SQL(
+                """
             SELECT M.channel_id
             FROM discuss_channel C, discuss_channel_member M
             WHERE M.channel_id = C.id
-                AND M.partner_id IN %s
+                AND M.partner_id IN %(partner_ids)s
                 AND C.channel_type LIKE 'chat'
                 AND NOT EXISTS (
                     SELECT 1
                     FROM discuss_channel_member M2
                     WHERE M2.channel_id = C.id
-                        AND M2.partner_id NOT IN %s
+                        AND M2.partner_id NOT IN %(partner_ids)s
                 )
             GROUP BY M.channel_id
-            HAVING ARRAY_AGG(DISTINCT M.partner_id ORDER BY M.partner_id) = %s
+            HAVING ARRAY_AGG(DISTINCT M.partner_id ORDER BY M.partner_id) = %(sorted_partner_ids)s
             LIMIT 1
-        """, (tuple(partners_to), tuple(partners_to), sorted(list(partners_to)),))
+                """,
+                partner_ids=tuple(partners.ids),
+                sorted_partner_ids=sorted(partners.ids),
+            )
+        )
         result = self.env.cr.dictfetchall()
+        # use the same "now" in the whole function to ensure unpin_dt > last_interest_dt
+        now = fields.Datetime.now()
+        last_interest_dt = now - timedelta(seconds=1)
         if result:
             # get the existing channel between the given partners
             channel = self.browse(result[0].get('channel_id'))
             # pin or open the channel for the current partner
             if pin:
-                member = self.env['discuss.channel.member'].search([('partner_id', '=', self.env.user.partner_id.id), ('channel_id', '=', channel.id)])
-                vals = {'last_interest_dt': fields.Datetime.now()}
-                if pin:
-                    vals['unpin_dt'] = False
-                member.write(vals)
+                channel.self_member_id.write(
+                    {"last_interest_dt": last_interest_dt, "unpin_dt": False}
+                )
             channel._broadcast(self.env.user.partner_id.ids)
         else:
             # create a new one
-            channel = self.create({
-                'channel_member_ids': [
-                    Command.create({
-                        'partner_id': partner_id,
-                        # only pin for the current user, so the chat does not show up for the correspondent until a message has been sent
-                        'unpin_dt': False if partner_id == self.env.user.partner_id.id else fields.Datetime.now(),
-                    }) for partner_id in partners_to
-                ],
-                'channel_type': 'chat',
-                'name': ', '.join(self.env['res.partner'].browse(partners_to).mapped('name')),
-            })
-            channel._broadcast(partners_to)
+            channel = self.create(
+                {
+                    "channel_member_ids": [
+                        Command.create(
+                            {
+                                "last_interest_dt": last_interest_dt,
+                                "partner_id": partner.id,
+                                # only pin for the current user, so the chat does not show up for the correspondent until a message has been sent
+                                "unpin_dt": False if partner == self.env.user.partner_id else now,
+                            }
+                        )
+                        for partner in partners
+                    ],
+                    "channel_type": "chat",
+                    "last_interest_dt": last_interest_dt,
+                    "name": ", ".join(partners.mapped("name")),
+                }
+            )
+            channel._broadcast(partners.ids)
         return channel
 
     def channel_pin(self, pinned=False):
@@ -1167,10 +1269,12 @@ class DiscussChannel(models.Model):
             [('partner_id', '=', self.env.user.partner_id.id), ('channel_id', '=', self.id), ('is_pinned', '!=', pinned)])
         if member:
             member.write({'unpin_dt': False if pinned else fields.Datetime.now()})
+        store = Store(bus_channel=self.env.user)
         if not pinned:
-            self.env.user._bus_send_store(self, {"close_chat_window": True, "is_pinned": False})
+            store.add(self, {"close_chat_window": True, "is_pinned": False})
         else:
-            self.env.user._bus_send_store(self)
+            store.add(self)
+        store.bus_send()
 
     def _types_allowing_seen_infos(self):
         """ Return the channel types which allow sending seen infos notification
@@ -1180,6 +1284,16 @@ class DiscussChannel(models.Model):
     def _types_allowing_unfollow(self):
         """ Return the channel types which allow leaving the channel, channel will be unpinned
         otherwise """
+        return ["channel", "group"]
+
+    def _member_based_naming_channel_types(self):
+        """ Return the channel types that use member-based naming,
+            specifically the `channel_name_member_ids` field.
+        """
+        return ["group"]
+
+    def _lazy_load_members_channel_types(self):
+        """ Return the channel types that load members lazily. """
         return ["channel", "group"]
 
     def channel_fetched(self):
@@ -1221,9 +1335,11 @@ class DiscussChannel(models.Model):
 
     def channel_set_custom_name(self, name):
         self.ensure_one()
-        member = self.env['discuss.channel.member'].search([('partner_id', '=', self.env.user.partner_id.id), ('channel_id', '=', self.id)])
-        member.write({'custom_channel_name': name})
-        member._bus_send_store(self, {"custom_channel_name": member.custom_channel_name})
+        self.self_member_id.custom_channel_name = name
+        Store(bus_channel=self.self_member_id._bus_channel()).add(
+            self.self_member_id,
+            "custom_channel_name",
+        ).bus_send()
 
     def channel_rename(self, name):
         self.ensure_one()
@@ -1257,7 +1373,7 @@ class DiscussChannel(models.Model):
         new_channel.group_public_id = group.id if group else None
         notification = Markup('<div class="o_mail_notification">%s</div>') % _("created this channel.")
         new_channel.message_post(body=notification, message_type="notification", subtype_xmlid="mail.mt_comment")
-        self.env.user._bus_send_store(new_channel)
+        Store(bus_channel=self.env.user).add(new_channel).bus_send()
         return new_channel
 
     @api.model
@@ -1285,11 +1401,18 @@ class DiscussChannel(models.Model):
         message = self.env["mail.message"]
         if from_message_id:
             message = self.env["mail.message"].search([("id", "=", from_message_id)])
+        if not name:
+            name = self.env._("New Thread")
+            if message:
+                if message._filter_empty():
+                    name = self.env._("This message has been removed")
+                elif stripped := message.body and message.body.striptags():
+                    name = stripped[:30]
         sub_channel = self.create(
             {
                 "channel_type": self.channel_type,
                 "from_message_id": message.id,
-                "name": name or (message.body.striptags()[:30] if message.body else _("New Thread")),
+                "name": name,
                 "parent_channel_id": self.id,
             }
         )
@@ -1327,7 +1450,7 @@ class DiscussChannel(models.Model):
             Store.One("group_public_id", ["full_name"]),
             Store.One("parent_channel_id", [])
         ]
-        store = Store(channels, channel_fields)
+        store = Store().add(channels, channel_fields)
         return store.get_result()
 
     def _get_last_messages(self):
@@ -1355,14 +1478,6 @@ class DiscussChannel(models.Model):
         )
         return self.env["mail.message"].browse([mid for (mid,) in self.env.cr.fetchall() if mid])
 
-    def _load_more_members(self, known_member_ids):
-        self.ensure_one()
-        unknown_members = self.env['discuss.channel.member'].search(
-            domain=[('id', 'not in', known_member_ids), ('channel_id', '=', self.id)],
-            limit=100
-        )
-        return Store(unknown_members).add(self, "member_count").get_result()
-
     # ------------------------------------------------------------
     # COMMANDS
     # ------------------------------------------------------------
@@ -1378,15 +1493,13 @@ class DiscussChannel(models.Model):
             )
         else:
             if members := self.channel_member_ids.filtered(lambda m: not m.is_self):
+                member_names = html_escape(format_list(self.env, [f"%(member_{member.id})s" for member in members])) % {
+                    f"member_{member.id}": member._get_html_link(for_persona=True)
+                    for member in members
+                }
                 msg = _(
                     "You are in a private conversation with %(member_names)s.",
-                    member_names=html_escape(
-                        format_list(self.env, [f"%(member_{member.id})s" for member in members])
-                    )
-                    % {
-                        f"member_{member.id}": member._get_html_link(for_persona=True)
-                        for member in members
-                    },
+                    member_names=member_names,
                 )
             else:
                 msg = _("You are alone in a private conversation.")
@@ -1421,13 +1534,13 @@ class DiscussChannel(models.Model):
                 list_params.append(_("more"))
             else:
                 list_params.append(_("you"))
+            member_names = html_escape(format_list(self.env, list_params)) % {
+                f"member_{member.id}": member._get_html_link(for_persona=True)
+                for member in members
+            }
             msg = _(
                 "Users in this channel: %(members)s.",
-                members=html_escape(format_list(self.env, list_params))
-                % {
-                    f"member_{member.id}": member._get_html_link(for_persona=True)
-                    for member in members
-                },
+                members=member_names,
             )
         else:
             msg = _("You are alone in this channel.")

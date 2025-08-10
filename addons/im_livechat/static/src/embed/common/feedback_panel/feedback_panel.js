@@ -1,5 +1,5 @@
 import { RATING } from "@im_livechat/embed/common/livechat_service";
-import { TranscriptSender } from "@im_livechat/embed/common/feedback_panel/transcript_sender";
+import { TranscriptSender } from "@im_livechat/core/common/transcript_sender";
 
 import { Component, useState } from "@odoo/owl";
 
@@ -44,6 +44,17 @@ export class FeedbackPanel extends Component {
         this.state.rating = rating;
     }
 
+    get allowNewSession() {
+        return (
+            this.store.livechat_rule?.action !== "hide_button" &&
+            this.livechatService.options.channel_id
+        );
+    }
+
+    get transcriptUrl() {
+        return url(`/im_livechat/download_transcript/${this.props.thread.id}`);
+    }
+
     onClickSendFeedback() {
         rpc("/im_livechat/feedback", {
             reason: this.state.feedback,
@@ -51,5 +62,9 @@ export class FeedbackPanel extends Component {
             channel_id: this.props.thread.id,
         });
         this.state.step = this.STEP.THANKS;
+        const link = this.livechatService.options.review_link;
+        if (this.state.rating === this.RATING.GOOD && link) {
+            window.open(link, "_blank", "noopener");
+        }
     }
 }

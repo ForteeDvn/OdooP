@@ -32,10 +32,10 @@ function _createFilterDomain(fieldName, bars, value) {
     return filterDomain;
 }
 
-function _groupsToAggregateValues(groups, groupBy, fields) {
+function _groupsToAggregateValues(groups, groupBy, fields, domain) {
     const groupByFieldName = groupBy[0].split(":")[0];
     return groups.map((g) => {
-        const groupInfo = extractInfoFromGroupData(g, groupBy, fields);
+        const groupInfo = extractInfoFromGroupData(g, groupBy, fields, domain);
         return Object.assign(groupInfo.aggregates, { [groupByFieldName]: groupInfo.serverValue });
     });
 }
@@ -52,6 +52,14 @@ class ProgressBarState {
     }
 
     getGroupInfo(group) {
+        if (this._pbCounts === null) {
+            // progressbar isn't loaded yet
+            return {
+                activeBar: null,
+                bars: [],
+                isReady: false,
+            };
+        }
         if (!this._groupsInfo[group.id]) {
             const aggValues = _findGroup(
                 this._aggregateValues,
@@ -122,6 +130,7 @@ class ProgressBarState {
                     return self.activeBars[group.serverValue]?.value || null;
                 },
                 bars,
+                isReady: true,
             };
 
             this._groupsInfo[group.id] = progressBar;
@@ -147,14 +156,21 @@ class ProgressBarState {
                     this.activeBars[group.serverValue]?.aggregates[aggregateField.name];
             }
         }
-        value ??= false;
-        if (value && aggregateField.type === "monetary" && aggregateField.currency_field) {
-            const currencyId = group.aggregates[aggregateField.currency_field][0];
-            if (currencyId) {
+        value ||= 0;
+        if (aggregateField.type === "monetary" && aggregateField.currency_field) {
+            const currencies = group.aggregates?.[aggregateField.currency_field];
+            if (currencies?.length > 1) {
+                return {
+                    title: `${title}: ${_t("different currencies cannot be aggregated")}`,
+                    value,
+                    currency: false,
+                };
+            }
+            if (currencies?.[0]) {
                 return {
                     title,
                     value,
-                    currency: getCurrency(currencyId),
+                    currency: getCurrency(currencies[0]),
                 };
             }
         }
@@ -205,7 +221,7 @@ class ProgressBarState {
         );
         const { context, fields, groupBy, resModel } = this.model.root;
         const kwargs = { context };
-        const aggregateSpecs = getAggregateSpecifications(fields);
+        const aggregateSpecs = getAggregateSpecifications(this._aggregateFields);
         const domain = filterDomain
             ? Domain.and([group.groupDomain, filterDomain]).toList()
             : group.groupDomain;
@@ -214,7 +230,7 @@ class ProgressBarState {
             .then((groups) => {
                 if (groups.length) {
                     const groupByField = group.groupByField;
-                    const aggrValues = _groupsToAggregateValues(groups, groupBy, fields);
+                    const aggrValues = _groupsToAggregateValues(groups, groupBy, fields, domain);
                     activeBar.aggregates = _findGroup(aggrValues, groupByField, group.serverValue);
                 }
             });
@@ -343,8 +359,8 @@ export function useProgressBar(progressAttributes, model, aggregateFields, activ
         new ProgressBarState(progressAttributes, model, aggregateFields, activeBars)
     );
 
-    let prom;
     const onWillLoadRoot = model.hooks.onWillLoadRoot;
+    let prom;
     model.hooks.onWillLoadRoot = (config) => {
         onWillLoadRoot();
         prom = progressBarState.loadProgressBar({
@@ -357,7 +373,10 @@ export function useProgressBar(progressAttributes, model, aggregateFields, activ
     const onRootLoaded = model.hooks.onRootLoaded;
     model.hooks.onRootLoaded = async (root) => {
         await onRootLoaded(root);
-        return prom;
+        if (model.isReady) {
+            // do not wait for the progressbar on first load, to show the kanban view asap
+            return prom;
+        }
     };
 
     return progressBarState;

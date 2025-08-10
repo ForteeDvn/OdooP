@@ -6,6 +6,7 @@ import { rpc } from "@web/core/network/rpc";
 import { _t } from "@web/core/l10n/translation";
 import { registry } from "@web/core/registry";
 import { session } from "@web/session";
+import { canLoadLivechat } from "@im_livechat/embed/common/misc";
 
 export const RATING = Object.freeze({
     GOOD: 5,
@@ -52,8 +53,8 @@ export class LivechatService {
      *
      * @returns {Promise<import("models").Thread|undefined>}
      */
-    async open() {
-        const thread = await this._createThread({ persist: false });
+    async open(options = {}) {
+        const thread = await this._createThread({ persist: false, options});
         await thread?.openChatWindow({ focus: true });
         return thread;
     }
@@ -109,19 +110,17 @@ export class LivechatService {
      * @param {import("models").Thread} [param0.originThread]
      * @returns {Promise<import("models").Thread>}
      */
-    async _createThread({ originThread, persist = false }) {
+    async _createThread({ originThread, persist = false, options = {} }) {
         const { store_data, channel_id } = await rpc(
             "/im_livechat/get_session",
             {
-                channel_id: this.options.channel_id,
-                anonymous_name: this.options.default_username ?? _t("Visitor"),
-                chatbot_script_id:
-                    originThread?.chatbot?.script.id ??
-                    this.store.livechat_rule?.chatbot_script_id?.id,
+                channel_id: options.channel_id ?? this.options.channel_id,
                 previous_operator_id: expirableStorage.getItem(OPERATOR_STORAGE_KEY),
-                persisted: persist,
+                chatbot_script_id: originThread?.chatbot?.script.id ?? this.store.livechat_rule?.chatbot_script_id?.id,
+                extra_operator_lookup_params: this.getExtraOperatorLookupParams(originThread, options),
+                persisted: options.persist ?? persist,
             },
-            { shadow: true }
+            { silent: true }
         );
         if (!channel_id) {
             this.notificationService.add(_t("No available collaborator, please try again later."));
@@ -138,6 +137,10 @@ export class LivechatService {
         return thread;
     }
 
+    getExtraOperatorLookupParams(thread, options){
+        return {};
+    }
+
     get options() {
         return session.livechatData?.options ?? {};
     }
@@ -147,7 +150,7 @@ export const livechatService = {
     dependencies: ["mail.store", "notification"],
     start(env, services) {
         const livechat = reactive(new LivechatService(env, services));
-        if (livechat.store.livechat_available) {
+        if (canLoadLivechat()) {
             livechat.initialize();
         }
         return livechat;

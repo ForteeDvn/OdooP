@@ -72,7 +72,7 @@ export class TicketScreen extends Component {
             nbrByPage: NBR_BY_PAGE,
             page: 1,
             nbrPage: 1,
-            filter: null,
+            filter: this.pos.config.module_pos_restaurant ? "ONGOING" : null,
             search: this.pos.getDefaultSearchDetails(),
             selectedOrderUuid: this.pos.getOrder()?.uuid || null,
             selectedOrderlineIds: {},
@@ -182,12 +182,18 @@ export class TicketScreen extends Component {
     onClickOrder(clickedOrder) {
         this.setSelectedOrder(clickedOrder);
         this.numberBuffer.reset();
-        if ((!clickedOrder || clickedOrder.uiState.locked) && !this.getSelectedOrderlineId()) {
+        if ((!clickedOrder || clickedOrder.finalized) && !this.getSelectedOrderlineId()) {
             // Automatically select the first orderline of the selected order.
             const firstLine = this.getSelectedOrder().getOrderlines()[0];
             if (firstLine) {
                 this.state.selectedOrderlineIds[clickedOrder.id] = firstLine.id;
             }
+        }
+    }
+    async onClickReprintAll(order) {
+        const printingChanges = order.uiState?.lastPrints;
+        if (printingChanges) {
+            await this.pos.printChanges(order, printingChanges, true);
         }
     }
     async onNextPage() {
@@ -211,7 +217,7 @@ export class TicketScreen extends Component {
         this.setSelectedOrder(order);
     }
     onClickOrderline(orderline) {
-        if (this.getSelectedOrder()?.uiState.locked) {
+        if (this.getSelectedOrder()?.finalized) {
             const order = this.getSelectedOrder();
             this.state.selectedOrderlineIds[order.id] = orderline.id;
             this.numberBuffer.reset();
@@ -245,7 +251,7 @@ export class TicketScreen extends Component {
                 return this.numberBuffer.reset();
             }
 
-            const refundableQty = toRefundDetail.line.qty - toRefundDetail.line.refunded_qty;
+            const refundableQty = toRefundDetail.line.qty - toRefundDetail.line.refundedQty;
             if (refundableQty <= 0) {
                 return this.numberBuffer.reset();
             }
@@ -275,6 +281,10 @@ export class TicketScreen extends Component {
     async addAdditionalRefundInfo(order, destinationOrder) {
         // used by L10N, e.g: add a refund reason using a specific L10N field
         return Promise.resolve();
+    }
+    // Used to override inside `pos_blackbox_be` and `pos_urban_piper`
+    async _doneOrder(order) {
+        return;
     }
     async onDoRefund() {
         const order = this.getSelectedOrder();
@@ -379,7 +389,7 @@ export class TicketScreen extends Component {
     }
     get isOrderSynced() {
         return (
-            this.getSelectedOrder()?.uiState.locked &&
+            this.getSelectedOrder()?.finalized &&
             (this.getSelectedOrder().getScreenData().name === "" || this.state.filter === "SYNCED")
         );
     }
@@ -419,7 +429,7 @@ export class TicketScreen extends Component {
                 const dateA = a.date_order;
                 const dateB = b.date_order;
 
-                if (a.date_order !== b.date_order) {
+                if (!dateA.equals(dateB)) {
                     return ascending ? dateA - dateB : dateB - dateA;
                 } else {
                     const nameA = parseInt(a.pos_reference.replace(/\D/g, "")) || 0;
@@ -458,7 +468,7 @@ export class TicketScreen extends Component {
     }
     getStatus(order) {
         if (
-            order.uiState?.locked &&
+            order.finalized &&
             (order.getScreenData().name === "" || this.state.filter === "SYNCED")
         ) {
             return _t("Paid");
@@ -579,7 +589,7 @@ export class TicketScreen extends Component {
             return false;
         }
         const theOrderline = orderlines[0];
-        const refundableQty = theOrderline.getQuantity() - theOrderline.refunded_qty;
+        const refundableQty = theOrderline.getQuantity() - theOrderline.refundedQty;
         return this.pos.isProductQtyZero(refundableQty - 1);
     }
     _prepareAutoRefundOnOrder(order) {
@@ -670,6 +680,11 @@ export class TicketScreen extends Component {
                 repr: (order) => order.pos_reference,
                 displayName: _t("Receipt Number"),
                 modelFields: ["pos_reference"],
+            },
+            INVOICE_NUMBER: {
+                repr: (order) => order.getInvoiceNumber(),
+                displayName: _t("Invoice Number"),
+                modelFields: ["account_move.name"],
             },
             DATE: {
                 repr: (order) => this.getDate(order),
@@ -797,7 +812,11 @@ export class TicketScreen extends Component {
             .filter((orderInfo) => {
                 const order = this.pos.models["pos.order"].get(orderInfo[0]);
 
-                if (order && parseDateTime(orderInfo[1]) > order.date_order) {
+                if (
+                    order &&
+                    parseDateTime(orderInfo[1], { tz: "UTC" }).setZone("local").ts >
+                        order.date_order.ts
+                ) {
                     return true;
                 }
 
@@ -817,18 +836,18 @@ export class TicketScreen extends Component {
             if (presetTime < DateTime.now()) {
                 return "bg-danger text-white";
             } else {
-                return "bg-light text-dark";
+                return "bg-light text-emphasis";
             }
         }
         if (
             slot.datetime <= presetTime &&
             presetTime < slot.datetime.plus({ minutes: order.preset_id.interval_time })
         ) {
-            return "bg-warning text-dark";
+            return "bg-warning text-white";
         } else if (presetTime < slot.datetime) {
             return "bg-danger text-white";
         } else {
-            return "bg-light text-dark";
+            return "bg-light text-emphasis";
         }
     }
 }

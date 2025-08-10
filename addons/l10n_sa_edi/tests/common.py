@@ -36,7 +36,6 @@ class TestSaEdiCommon(AccountEdiTestCommon):
             'zip': '42317',
         })
         cls.customer_invoice_journal = cls.env['account.journal'].search([('company_id', '=', cls.company.id), ('type', '=', 'sale')], limit=1)
-        cls.customer_invoice_journal.l10n_sa_serial_number = '123456789'
         cls.partner_us = cls.env['res.partner'].create({
             'name': 'Chichi Lboukla',
             'ref': 'Azure Interior',
@@ -113,88 +112,82 @@ class TestSaEdiCommon(AccountEdiTestCommon):
 
         cls.invoice_applied_xpath = '''
             <xpath expr="(//*[local-name()='Invoice']/*[local-name()='ID'])[1]" position="replace">
-                <ID>___ignore___</ID>
+                <cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:ID>
             </xpath>
             <xpath expr="(//*[local-name()='Invoice']/*[local-name()='UUID'])[1]" position="replace">
-                <UUID>___ignore___</UUID>
+                <cbc:UUID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:UUID>
             </xpath>
             <xpath expr="(//*[local-name()='Contact']/*[local-name()='ID'])[1]" position="replace">
-                <ID>___ignore___</ID>
+                <cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:ID>
             </xpath>
             <xpath expr="(//*[local-name()='Contact']/*[local-name()='ID'])[2]" position="replace">
-                <ID>___ignore___</ID>
+                <cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:ID>
             </xpath>
             <xpath expr="//*[local-name()='PaymentMeans']/*[local-name()='InstructionID']" position="replace">
-                <InstructionID>___ignore___</InstructionID>
+                <cbc:InstructionID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:InstructionID>
             </xpath>
             <xpath expr="(//*[local-name()='PaymentMeans']/*[local-name()='PaymentID'])" position="replace">
-                <PaymentID>___ignore___</PaymentID>
+                <cbc:PaymentID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:PaymentID>
             </xpath>
             <xpath expr="//*[local-name()='InvoiceLine']/*[local-name()='ID']" position="replace">
-                <ID>___ignore___</ID>
+                <cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:ID>
             </xpath>
             '''
 
         cls.credit_note_applied_xpath = '''
             <xpath expr="(//*[local-name()='Invoice']/*[local-name()='ID'])[1]" position="replace">
-                <ID>___ignore___</ID>
+                <cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:ID>
             </xpath>
             <xpath expr="(//*[local-name()='Invoice']/*[local-name()='UUID'])[1]" position="replace">
-                <UUID>___ignore___</UUID>
+                <cbc:UUID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:UUID>
             </xpath>
             <xpath expr="(//*[local-name()='Contact']/*[local-name()='ID'])[1]" position="replace">
-                <ID>___ignore___</ID>
+                <cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:ID>
             </xpath>
             <xpath expr="(//*[local-name()='Contact']/*[local-name()='ID'])[2]" position="replace">
-                <ID>___ignore___</ID>
-            </xpath>
-            <xpath expr="(//*[local-name()='OrderReference']/*[local-name()='ID'])[1]" position="replace">
-                <ID>___ignore___</ID>
+                <cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:ID>
             </xpath>
             <xpath expr="(//*[local-name()='InvoiceDocumentReference']/*[local-name()='ID'])[1]" position="replace">
-                <ID>___ignore___</ID>
+                <cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:ID>
             </xpath>
             <xpath expr="(//*[local-name()='PaymentMeans']/*[local-name()='InstructionNote'])" position="replace">
-                <InstructionNote>___ignore___</InstructionNote>
+                <cbc:InstructionNote xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:InstructionNote>
             </xpath>
             <xpath expr="(//*[local-name()='PaymentMeans']/*[local-name()='PaymentID'])" position="replace">
-                <PaymentID>___ignore___</PaymentID>
+                <cbc:PaymentID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:PaymentID>
             </xpath>
             <xpath expr="//*[local-name()='InvoiceLine']/*[local-name()='ID']" position="replace">
-                <ID>___ignore___</ID>
+                <cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:ID>
             </xpath>
             '''
 
         cls.debit_note_applied_xpath = '''
                 <xpath expr="(//*[local-name()='Invoice']/*[local-name()='ID'])[1]" position="replace">
-                    <ID>___ignore___</ID>
+                    <cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:ID>
                 </xpath>
                 <xpath expr="(//*[local-name()='Invoice']/*[local-name()='UUID'])[1]" position="replace">
-                    <UUID>___ignore___</UUID>
+                    <cbc:UUID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:UUID>
                 </xpath>
                 <xpath expr="(//*[local-name()='Contact']/*[local-name()='ID'])[1]" position="replace">
-                    <ID>___ignore___</ID>
+                    <cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:ID>
                 </xpath>
                 <xpath expr="(//*[local-name()='Contact']/*[local-name()='ID'])[2]" position="replace">
-                    <ID>___ignore___</ID>
-                </xpath>
-                <xpath expr="(//*[local-name()='OrderReference']/*[local-name()='ID'])[1]" position="replace">
-                    <ID>___ignore___</ID>
+                    <cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:ID>
                 </xpath>
                 <xpath expr="(//*[local-name()='InvoiceDocumentReference']/*[local-name()='ID'])[1]" position="replace">
-                    <ID>___ignore___</ID>
+                    <cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:ID>
                 </xpath>
                 <xpath expr="//*[local-name()='InvoiceLine']/*[local-name()='ID']" position="replace">
-                    <ID>___ignore___</ID>
+                    <cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:ID>
                 </xpath>
                 <xpath expr="//*[local-name()='PaymentMeans']/*[local-name()='InstructionID']" position="replace">
-                    <InstructionID>___ignore___</InstructionID>
+                    <cbc:InstructionID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:InstructionID>
                 </xpath>
                 <xpath expr="(//*[local-name()='PaymentMeans']/*[local-name()='PaymentID'])" position="replace">
-                    <PaymentID>___ignore___</PaymentID>
+                    <cbc:PaymentID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:PaymentID>
                 </xpath>
                 <xpath expr="(//*[local-name()='PaymentMeans']/*[local-name()='InstructionNote'])" position="replace">
-                    <InstructionNote>___ignore___</InstructionNote>
+                    <cbc:InstructionNote xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">___ignore___</cbc:InstructionNote>
                 </xpath>
                 '''
 
@@ -207,12 +200,13 @@ class TestSaEdiCommon(AccountEdiTestCommon):
             'invoice_date': kwargs['date'],
             'invoice_date_due': kwargs['date_due'],
             'currency_id': self.company.currency_id.id,
-            'invoice_line_ids': [Command.create({
-                'product_id': kwargs['product_id'].id,
-                'price_unit': kwargs['price'],
-                'quantity': kwargs.get('quantity', 1.0),
-                'tax_ids': [Command.set(self.tax_15.ids)],
-            }),
+            'invoice_line_ids': kwargs.get('invoice_line_ids') or [
+                Command.create({
+                    'product_id': kwargs['product_id'].id,
+                    'price_unit': kwargs['price'],
+                    'quantity': kwargs.get('quantity', 1.0),
+                    'tax_ids': [Command.set(self.tax_15.ids)],
+                }),
             ],
         }
         move = self.env['account.move'].create(vals)
@@ -226,7 +220,7 @@ class TestSaEdiCommon(AccountEdiTestCommon):
 
         debit_note_wizard = self.env['account.debit.note'].with_context(
             {'active_ids': [invoice.id], 'active_model': 'account.move', 'default_copy_lines': True}).create({
-                'reason': 'Totes forgot'})
+                'l10n_sa_reason': 'BR-KSA-17-reason-3'})
         res = debit_note_wizard.create_debit()
         debit_note = self.env['account.move'].browse(res['res_id'])
         debit_note.l10n_sa_confirmation_datetime = datetime.now()
@@ -236,7 +230,7 @@ class TestSaEdiCommon(AccountEdiTestCommon):
     def _create_credit_note(self, **kwargs):
         move = self._create_invoice(**kwargs)
         move_reversal = self.env['account.move.reversal'].with_context(active_model="account.move", active_ids=move.ids).create({
-            'reason': 'no reason',
+            'l10n_sa_reason': 'BR-KSA-17-reason-4',
             'journal_id': move.journal_id.id,
         })
         reversal = move_reversal.reverse_moves()

@@ -1,5 +1,5 @@
 import { expect, test } from "@odoo/hoot";
-import { press, tick, waitFor, click } from "@odoo/hoot-dom";
+import { press, waitFor } from "@odoo/hoot-dom";
 import { animationFrame } from "@odoo/hoot-mock";
 import { contains, onRpc } from "@web/../tests/web_test_helpers";
 import { loadLanguages } from "@web/core/l10n/translation";
@@ -9,8 +9,8 @@ import { getContent } from "./_helpers/selection";
 
 import { ChatGPTTranslatePlugin } from "@html_editor/main/chatgpt/chatgpt_translate_plugin";
 import { MAIN_PLUGINS } from "@html_editor/plugin_sets";
-import { execCommand } from "./_helpers/userCommands";
 import { expandToolbar } from "./_helpers/toolbar";
+import { execCommand } from "./_helpers/userCommands";
 
 const TRANSLATE_DIALOG_TITLE = "Translate with AI";
 
@@ -43,7 +43,7 @@ test("ChatGPT dialog opens in translate mode when clicked on translate button in
 
 test("ChatGPT dialog opens in translate mode when clicked on translate dropdown in toolbar", async () => {
     loadLanguages.installedLanguages = false;
-    onRpc("/web/dataset/call_kw/res.lang/get_installed", () => [
+    onRpc("res.lang", "get_installed", () => [
         ["en_US", "English (US)"],
         ["fr_BE", "French (BE) / Français (BE)"],
     ]);
@@ -67,61 +67,43 @@ test("ChatGPT dialog opens in translate mode when clicked on translate dropdown 
 
 test("Translate should be disabled if selection spans across non editable content or unsplittable (1)", async () => {
     await setupEditor("<div>[ab]</div>");
-    await animationFrame();
-    await tick();
-    await click('button[name="expand_toolbar"]');
-    await animationFrame();
+    await expandToolbar();
     expect(".o-we-toolbar [name='translate']").not.toHaveAttribute("disabled");
 });
 
 test("Translate should be disabled if selection spans across non editable content or unsplittable (2)", async () => {
     await setupEditor("<div>a[b</div><div>c]d</div>");
-    await animationFrame();
-    await tick();
-    await click('button[name="expand_toolbar"]');
-    await animationFrame();
+    await expandToolbar();
     expect(".o-we-toolbar [name='translate']").not.toHaveAttribute("disabled");
 });
 
 test("Translate should be disabled if selection spans across non editable content or unsplittable (3)", async () => {
     await setupEditor('<div contenteditable="false">a[b</div><div>c]d</div>');
-    await animationFrame();
-    await tick();
-    await click('button[name="expand_toolbar"]');
-    await animationFrame();
+    await expandToolbar();
     expect(".o-we-toolbar [name='translate']").toHaveAttribute("disabled");
 });
 
 test("Translate should be disabled if selection spans across non editable content or unsplittable (4)", async () => {
     await setupEditor('<div class="oe_unbreakable">a[b</div><div>c]d</div>');
-    await animationFrame();
-    await tick();
-    await click('button[name="expand_toolbar"]');
-    await animationFrame();
+    await expandToolbar();
     expect(".o-we-toolbar [name='translate']").toHaveAttribute("disabled");
 });
 
 test("Translate should be disabled if selection spans across non editable content or unsplittable (5)", async () => {
     await setupEditor('<div>a[b</div><div>c]d</div><div class="oe_unbreakable">e</div>');
-    await animationFrame();
-    await tick();
-    await click('button[name="expand_toolbar"]');
-    await animationFrame();
+    await expandToolbar();
     expect(".o-we-toolbar [name='translate']").not.toHaveAttribute("disabled");
 });
 
 test("Translate should be disabled if selection spans across non editable content or unsplittable (6)", async () => {
     await setupEditor('<div>a[b</div><div>cd</div><div class="oe_unbreakable">e]</div>');
-    await animationFrame();
-    await tick();
-    await click('button[name="expand_toolbar"]');
-    await animationFrame();
+    await expandToolbar();
     expect(".o-we-toolbar [name='translate']").toHaveAttribute("disabled");
 });
 
 test("insert the response from ChatGPT translate dialog", async () => {
     loadLanguages.installedLanguages = false;
-    onRpc("/web/dataset/call_kw/res.lang/get_installed", () => [
+    onRpc("res.lang", "get_installed", () => [
         ["en_US", "English (US)"],
         ["fr_BE", "French (BE) / Français (BE)"],
     ]);
@@ -163,7 +145,7 @@ test("Translate dropdown should have the default language at top", async () => {
         ["fr_BE", "French (BE) / Français (BE)"],
     ];
 
-    onRpc("/web/dataset/call_kw/res.lang/get_installed", () => languages);
+    onRpc("res.lang", "get_installed", () => languages);
     await setupEditor("<p>[test]</p>", {
         config: { Plugins: [...MAIN_PLUGINS, ChatGPTTranslatePlugin] },
     });

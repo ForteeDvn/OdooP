@@ -10,7 +10,7 @@
                 <field name="name"/>
                 <field name="user_id"/>
                 <field name="member_ids"/>
-                <group expand="0" string="Group By...">
+                <group>
                     <filter string="Company" name="company" domain="[]" context="{'group_by': 'company_id'}" groups="base.group_multi_company"/>
                     <filter string="Team Leader" name="team_leader" domain="[]" context="{'group_by': 'user_id'}"/>
                 </group>
@@ -163,8 +163,8 @@
                         </div>
                     </t>
                     <t t-name="card" class="flex-column justify-content-between">
-                        <div>
-                            <field name="name" class="fw-bold text-truncate fs-2 ms-2"/>
+                        <div class="ms-2 me-3">
+                            <field name="name" class="fw-bold fs-2"/>
                         </div>
                         <div class="crm_team_kanban_bottom d-flex align-items-center mt-5">
                             <field name="company_id" invisible="1"/>

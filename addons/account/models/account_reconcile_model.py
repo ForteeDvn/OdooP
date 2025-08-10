@@ -84,11 +84,6 @@ class AccountReconcileModel(models.Model):
     _order = 'sequence, id'
     _check_company_auto = True
 
-    _name_unique = models.Constraint(
-        'unique(name, company_id)',
-        'A reconciliation model already bears this name.',
-    )
-
     # Base fields.
     active = fields.Boolean(default=True)
     name = fields.Char(string='Name', required=True, translate=True)
@@ -119,9 +114,9 @@ class AccountReconcileModel(models.Model):
         check_company=True,
         help='The reconciliation model will only be available from the selected journals.')
     match_amount = fields.Selection(selection=[
-        ('lower', 'Is Lower Than'),
-        ('greater', 'Is Greater Than'),
-        ('between', 'Is Between'),
+        ('lower', 'Is lower than or equal to'),
+        ('greater', 'Is greater than or equal to'),
+        ('between', 'Is between'),
     ], string='Amount', tracking=True,
         help='The reconciliation model will only be applied when the amount being lower than, greater than or between specified amount(s).')
     match_amount_min = fields.Float(string='Amount Min Parameter', tracking=True)
@@ -169,14 +164,14 @@ class AccountReconcileModel(models.Model):
     def action_reconcile_stat(self):
         self.ensure_one()
         action = self.env["ir.actions.actions"]._for_xml_id("account.action_move_journal_line")
-        self._cr.execute('''
+        self.env.cr.execute('''
             SELECT ARRAY_AGG(DISTINCT move_id)
             FROM account_move_line
             WHERE reconcile_model_id = %s
         ''', [self.id])
         action.update({
             'context': {},
-            'domain': [('id', 'in', self._cr.fetchone()[0])],
+            'domain': [('id', 'in', self.env.cr.fetchone()[0])],
             'help': """<p class="o_view_nocontent_empty_folder">{}</p>""".format(_('This reconciliation model has created no entry so far')),
         })
         return action

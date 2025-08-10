@@ -8,6 +8,8 @@ import json
 from odoo import Command, _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
 from odoo.tools import format_datetime, float_round
+from odoo.tools.date_utils import sum_intervals
+from odoo.tools.intervals import Intervals
 
 
 class MrpWorkorder(models.Model):
@@ -38,6 +40,7 @@ class MrpWorkorder(models.Model):
     product_id = fields.Many2one(related='production_id.product_id')
     product_tracking = fields.Selection(related="product_id.tracking")
     product_uom_id = fields.Many2one(related='production_id.product_uom_id')
+    product_variant_attributes = fields.Many2many('product.template.attribute.value', related='product_id.product_template_attribute_value_ids')
     production_id = fields.Many2one('mrp.production', 'Manufacturing Order', required=True, check_company=True, readonly=True, index='btree')
     production_availability = fields.Selection(
         string='Stock Availability', readonly=True,
@@ -122,6 +125,9 @@ class MrpWorkorder(models.Model):
         string='Cost per hour',
         default=0.0, aggregator="avg")
         # Technical field to store the hourly cost of workcenter at time of work order completion (i.e. to keep a consistent cost).',
+    cost_mode = fields.Selection([('actual', 'Actual'), ('estimated', 'Estimated')], default='actual')
+    # Technical field to store the cost_mode of a workorder in case it is changed on the operation_id later on.
+    # This field should only be changed once at MO confirmation and should reflect the cost_mode of the operation_id.
 
     scrap_ids = fields.One2many('stock.scrap', 'workorder_id')
     scrap_count = fields.Integer(compute='_compute_scrap_move_count', string='Scrap Move')
@@ -364,7 +370,7 @@ class MrpWorkorder(models.Model):
             if delta_duration > 0:
                 if order.state not in ('progress', 'done', 'cancel'):
                     order.state = 'progress'
-                enddate = datetime.now()
+                enddate = fields.Datetime.now()
                 date_start = enddate - timedelta(seconds=_float_duration_to_second(delta_duration))
                 if order.duration_expected >= new_order_duration or old_order_duration >= order.duration_expected:
                     # either only productive or only performance (i.e. reduced speed) time respectively
@@ -471,7 +477,8 @@ class MrpWorkorder(models.Model):
             if res is not True:
                 return res
 
-    def write(self, values):
+    def write(self, vals):
+        values = vals
         new_workcenter = False
         if 'qty_produced' in values:
             if any(w.state in ['done', 'cancel'] for w in self):
@@ -487,9 +494,11 @@ class MrpWorkorder(models.Model):
             new_workcenter = self.env['mrp.workcenter'].browse(values['workcenter_id'])
             for workorder in self:
                 if workorder.workcenter_id.id != values['workcenter_id']:
-                    if workorder.state in ('progress', 'done', 'cancel'):
-                        raise UserError(_('You cannot change the workcenter of a work order that is in progress or done.'))
+                    if workorder.state in ('done', 'cancel'):
+                        raise UserError(_('You cannot change the workcenter of a work order that is done.'))
                     workorder.leave_id.resource_id = new_workcenter.resource_id
+                    if workorder.state == 'progress':
+                        continue
                     workorder.duration_expected = workorder._get_duration_expected()
                     if workorder.date_start:
                         workorder.date_finished = workorder._calculate_date_finished(new_workcenter=new_workcenter)
@@ -617,12 +626,16 @@ class MrpWorkorder(models.Model):
         :param datetime date: Only calculate for time_ids that ended before this date
         """
         total = 0
-        for wo in self:
-            if date:
-                duration = sum(wo.time_ids.filtered(lambda t: t.date_end and t.date_end <= date).mapped('duration'))
+        for workorder in self:
+            if workorder._should_estimate_cost():
+                duration = workorder.duration_expected / 60
             else:
-                duration = sum(wo.time_ids.mapped('duration'))
-            total += (duration / 60.0) * wo.workcenter_id.costs_hour
+                intervals = Intervals([
+                    [t.date_start, t.date_end, t]
+                    for t in workorder.time_ids if not date or t.date_end < date
+                ])
+                duration = sum_intervals(intervals)
+            total += duration * (workorder.costs_hour or workorder.workcenter_id.costs_hour)
         return total
 
     def button_start(self, raise_on_invalid_state=False):
@@ -740,17 +753,6 @@ class MrpWorkorder(models.Model):
         for production in self.production_id:
             production._plan_workorders(replan=True)
         return True
-
-    def button_done(self):
-        if any(x.state in ('done', 'cancel') for x in self):
-            raise UserError(_('A Manufacturing Order is already done or cancelled.'))
-        self.end_all()
-        end_date = datetime.now()
-        return self.write({
-            'state': 'done',
-            'date_finished': end_date,
-            'costs_hour': self.workcenter_id.costs_hour
-        })
 
     def button_scrap(self):
         self.ensure_one()
@@ -912,6 +914,10 @@ class MrpWorkorder(models.Model):
     def _should_start_timer(self):
         return True
 
+    def _should_estimate_cost(self):
+        self.ensure_one()
+        return self.state in ('progress', 'done') and self.duration_expected and self.cost_mode == 'estimated'
+
     def _update_qty_producing(self, quantity):
         self.ensure_one()
         if self.qty_producing:
@@ -946,3 +952,8 @@ class MrpWorkorder(models.Model):
 
     def _get_current_theorical_operation_cost(self, without_employee_cost=False):
         return (self.get_duration() / 60.0) * (self.costs_hour or self.workcenter_id.costs_hour)
+
+    def _set_cost_mode(self):
+        """ This should only be called once when the MO is confirmed. """
+        for workorder in self:
+            workorder.cost_mode = workorder.operation_id.cost_mode or 'actual'

@@ -20,7 +20,7 @@ class ProjectMilestone(models.Model):
 
     name = fields.Char(required=True)
     sequence = fields.Integer('Sequence', default=10)
-    project_id = fields.Many2one('project.project', required=True, default=_get_default_project_id, index=True, ondelete='cascade')
+    project_id = fields.Many2one('project.project', required=True, default=_get_default_project_id, domain=[('is_template', '=', False)], index=True, ondelete='cascade')
     deadline = fields.Date(tracking=True, copy=False)
     is_reached = fields.Boolean(string="Reached", default=False, copy=False)
     reached_date = fields.Date(compute='_compute_reached_date', store=True, export_string_translation=False)
@@ -29,7 +29,7 @@ class ProjectMilestone(models.Model):
     # computed non-stored fields
     is_deadline_exceeded = fields.Boolean(compute="_compute_is_deadline_exceeded", export_string_translation=False)
     is_deadline_future = fields.Boolean(compute="_compute_is_deadline_future", export_string_translation=False)
-    task_count = fields.Integer('# of Tasks', compute='_compute_task_count', groups='project.group_project_milestone, export_string_translation=False')
+    task_count = fields.Integer('# of Tasks', compute='_compute_task_count', groups='project.group_project_milestone', export_string_translation=False)
     done_task_count = fields.Integer('# of Done Tasks', compute='_compute_task_count', groups='project.group_project_milestone', export_string_translation=False)
     can_be_marked_as_done = fields.Boolean(compute='_compute_can_be_marked_as_done', export_string_translation=False)
 
@@ -124,7 +124,7 @@ class ProjectMilestone(models.Model):
 
     def _compute_display_name(self):
         super()._compute_display_name()
-        if not self._context.get('display_milestone_deadline'):
+        if not self.env.context.get('display_milestone_deadline'):
             return
         for milestone in self:
             if milestone.deadline:

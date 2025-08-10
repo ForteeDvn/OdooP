@@ -12,6 +12,10 @@ export const start = [
         run: "click",
     },
     {
+        trigger:
+            ".o-livechat-root:shadow .o-mail-ChatWindow:contains(El Deboulonnator) .o-mail-Thread[data-transient]",
+    },
+    {
         content: "Say hello!",
         trigger: ".o-livechat-root:shadow .o-mail-Composer-input",
         run: "edit Hello Sir!",
@@ -42,6 +46,10 @@ export const start = [
         async run() {
             await waitForStable(document.body, 1000);
         },
+    },
+    {
+        trigger:
+            ".o-livechat-root:shadow .o-mail-ChatWindow:contains(El Deboulonnator) .o-mail-Thread:not([data-transient])",
     },
 ];
 
@@ -85,11 +93,10 @@ export const feedback = [
     },
 ];
 
-export const transcript = [
+export const emailTranscript = [
     {
-        content: "Type your email",
-        trigger: ".o-livechat-root:shadow input[placeholder='mail@example.com']",
-        run: "edit deboul@onner.com",
+        content: "Check email field",
+        trigger: ".o-livechat-root:shadow input:value(e.e@example.com)",
     },
     {
         content: "Send the conversation to your email address",
@@ -99,6 +106,14 @@ export const transcript = [
     {
         content: "Check conversation is sent",
         trigger: ".o-livechat-root:shadow .form-text:contains(The conversation was sent)",
+        run: "click",
+    },
+];
+
+export const downloadTranscript = [
+    {
+        content: "Download transcript",
+        trigger: ".o-livechat-root:shadow .btn[title='Download a copy of this conversation']",
         run: "click",
     },
 ];

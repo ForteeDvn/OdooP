@@ -10,8 +10,14 @@ import { omit } from "@web/core/utils/objects";
 import { OdooPivotLoader } from "./odoo_pivot_loader";
 
 const { pivotRegistry, supportedPivotPositionalFormulaRegistry } = registries;
-const { pivotTimeAdapter, toString, areDomainArgsFieldsValid, toNormalizedPivotValue, deepEquals } =
-    helpers;
+const {
+    pivotTimeAdapter,
+    toString,
+    areDomainArgsFieldsValid,
+    toNormalizedPivotValue,
+    deepEquals,
+    createCustomFields,
+} = helpers;
 
 /**
  * @typedef {import("@odoo/o-spreadsheet").FunctionResultObject} FunctionResultObject
@@ -98,7 +104,8 @@ export class OdooPivot {
             deepEquals(actualDefinition.domain, nextDefinition.domain) &&
             deepEquals(actualDefinition.context, nextDefinition.context) &&
             deepEquals(actualDefinition.actionXmlId, nextDefinition.actionXmlId) &&
-            deepEquals(actualDefinition.model, nextDefinition.model)
+            deepEquals(actualDefinition.model, nextDefinition.model) &&
+            deepEquals(actualDefinition.customFields, nextDefinition.customFields)
         ) {
             if (deepEquals(actualDefinition.measures, nextDefinition.measures)) {
                 // Nothing change for the table structure, no need to reload the data
@@ -155,6 +162,7 @@ export class OdooPivot {
 
     async loadMetadata() {
         this._fields = await this.loader.getFields(this.coreDefinition.model);
+        await this._loadPropertiesDefinitions();
     }
 
     async getModelLabel() {
@@ -162,7 +170,7 @@ export class OdooPivot {
     }
 
     getFields() {
-        return this._fields || {};
+        return { ...this._fields, ...createCustomFields(this.coreDefinition, this._fields) };
     }
 
     /**
@@ -468,6 +476,31 @@ export class OdooPivot {
         return this.loader.assertIsValid({ throwOnError });
     }
 
+    /**
+     * @private
+     */
+    async _loadPropertiesDefinitions() {
+        // properties are fake fields with the shape "<property_field>.<uuid>"
+        const orm = this.odooDataProvider.orm;
+        const properties = this.coreDefinition.rows
+            .concat(this.coreDefinition.columns)
+            .filter((dimension) => dimension.fieldName.includes("."));
+        await Promise.all(
+            properties.map((dimension) =>
+                orm
+                    .call(this.coreDefinition.model, "get_property_definition", [
+                        dimension.fieldName,
+                    ])
+                    .then((propertyDefinition) => {
+                        this._fields[dimension.fieldName] = {
+                            ...propertyDefinition,
+                            name: dimension.fieldName,
+                        };
+                    })
+            )
+        );
+    }
+
     //--------------------------------------------------------------------------
     // Global filters
     //--------------------------------------------------------------------------
@@ -563,6 +596,10 @@ export class OdooPivotRuntimeDefinition extends PivotRuntimeDefinition {
             },
         };
     }
+
+    get invalidAggregatorsForCustomField() {
+        return ["count_distinct"];
+    }
 }
 
 const MEASURES_TYPES = ["integer", "float", "monetary"];
@@ -592,6 +629,10 @@ pivotRegistry.add("ODOO", {
         field.name !== "id" &&
         field.store,
     isGroupable: (field) => field.groupable,
+    canHaveCustomGroup: (field) =>
+        field.groupable &&
+        !field.isCustomField &&
+        ["many2one", "char", "one2many", "many2many", "selection"].includes(field.type),
 });
 
 supportedPivotPositionalFormulaRegistry.add("ODOO", true);

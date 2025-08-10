@@ -31,6 +31,7 @@ export class Chatter extends Component {
             /** @type {import("models").Thread} */
             thread: undefined,
             aside: false,
+            disabled: !this.props.threadId,
         });
         this.rootRef = useRef("root");
         this.onScrollDebounced = useThrottleForAnimation(this.onScroll);
@@ -38,6 +39,7 @@ export class Chatter extends Component {
 
         onMounted(this._onMounted);
         onWillUpdateProps((nextProps) => {
+            this.state.disabled = !nextProps.threadId;
             if (
                 this.props.threadId !== nextProps.threadId ||
                 this.props.threadModel !== nextProps.threadModel
@@ -75,7 +77,7 @@ export class Chatter extends Component {
             if (this.state.thread.messages.length === 0) {
                 this.state.thread.messages.push({
                     id: this.store.getNextTemporaryId(),
-                    author_id: this.store.self,
+                    author_id: this.state.thread.effectiveSelf,
                     body: _t("Creating a new record..."),
                     message_type: "notification",
                     thread: this.state.thread,
@@ -92,11 +94,11 @@ export class Chatter extends Component {
      * @param {import("models").Thread} thread
      * @param {string[]} requestList
      */
-    load(thread, requestList) {
+    async load(thread, requestList) {
         if (!thread.id || !this.state.thread?.eq(thread)) {
             return;
         }
-        thread.fetchThreadData(requestList);
+        await thread.fetchThreadData(requestList);
     }
 
     onCloseFullComposerCallback() {

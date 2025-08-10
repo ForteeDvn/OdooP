@@ -13,9 +13,10 @@ import {
     waitForSnippetDialog,
 } from "../website_helpers";
 import { contains, onRpc } from "@web/../tests/web_test_helpers";
-import { animationFrame, Deferred, queryText, tick } from "@odoo/hoot-dom";
+import { animationFrame, Deferred, queryText, tick, waitFor } from "@odoo/hoot-dom";
 import { undo } from "@html_editor/../tests/_helpers/user_actions";
 import { Plugin } from "@html_editor/plugin";
+import { BuilderAction } from "@html_builder/core/builder_action";
 
 defineWebsiteModels();
 
@@ -47,7 +48,7 @@ test("Use the sidebar 'remove' buttons", async () => {
         ".o_customize_tab .options-container > div:contains('Image') button.oe_snippet_remove";
 
     await contains(":iframe .col-lg-7 img").click();
-    await animationFrame();
+    await waitFor(".options-container");
     expect(removeSectionSelector).toHaveCount(1);
     expect(removeColumnSelector).toHaveCount(1);
     expect(removeImageSelector).toHaveCount(1);
@@ -104,7 +105,7 @@ test("Use the sidebar 'save snippet' buttons", async () => {
     };
     const innerContentDesc = {
         name: "Button",
-        content: `<a data-snippet="s_button" class="btn o_snippet_drop_in_only" href="#">Button</a></div>`,
+        content: `<a data-snippet="s_button" class="btn o_snippet_drop_in_only" href="/contactus">Button</a></div>`,
     };
     const snippets = {
         snippet_groups: [
@@ -163,7 +164,7 @@ test("Use the sidebar 'save snippet' buttons", async () => {
     expect(".o_notification_manager .o_notification_content").toHaveCount(1);
 
     // Check that the custom sections appeared.
-    await contains(".o-website-builder_sidebar .o-snippets-tabs button:contains(BLOCKS)").click();
+    await contains(".o-website-builder_sidebar .o-snippets-tabs button:contains(Add)").click();
     expect(
         ".o-snippets-menu div:contains('Custom Inner Content') div[name='Custom Button']"
     ).toHaveCount(1);
@@ -299,11 +300,14 @@ test("applying option container button should wait for actions in progress", asy
     addPlugin(TestPlugin);
     const customActionDef = new Deferred();
     addActionOption({
-        customAction: {
-            load: () => customActionDef,
-            apply: ({ editingElement }) => {
+        customAction: class extends BuilderAction {
+            static id = "customAction";
+            load() {
+                return customActionDef;
+            }
+            apply({ editingElement }) {
                 editingElement.classList.add("customAction");
-            },
+            }
         },
     });
     addOption({

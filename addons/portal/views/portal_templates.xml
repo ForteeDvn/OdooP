@@ -120,7 +120,7 @@
                 <a href="#" role="button" data-bs-toggle="dropdown" t-attf-class="#{'' if _no_caret else 'dropdown-toggle'} #{_link_class}">
                     <t t-if="_avatar">
                         <t t-set="avatar_source" t-value="image_data_uri(user_id.avatar_256)"/>
-                        <img t-att-src="avatar_source" t-attf-class="rounded-circle o_object_fit_cover #{_avatar_class}" width="24" height="24" alt="" loading="eager"/>
+                        <img t-att-src="avatar_source" t-attf-class="rounded-circle object-fit-cover #{_avatar_class}" width="24" height="24" alt="" loading="eager"/>
                     </t>
                     <div t-if="_icon" t-attf-class="#{_icon_wrap_class}">
                         <i t-attf-class="fa fa-1x fa-fw fa-user #{_icon_class}"/>
@@ -473,31 +473,47 @@
                 <form action="/my/security" method="post" class="oe_reset_password_form">
                     <input type="hidden" name="csrf_token" t-att-value="request.csrf_token()"/>
                     <input type="hidden" name="op" value="password"/>
-                    <div class="mb-3">
+                    <div class="mb-4">
                         <label for="current">Password:</label>
-                        <input type="password" t-attf-class="form-control form-control-sm {{ 'is-invalid' if get_error(errors, 'password.old') else '' }}"
-                               id="current" name="old"
-                               autocomplete="current-password" required="required"/>
-                        <div class="invalid-feedback">
-                            <t t-esc="get_error(errors, 'password.old')"/>
+                        <div class="input-group input-group-sm">
+                            <input type="password" t-attf-class="form-control {{ 'is-invalid' if get_error(errors, 'password.old') else '' }}"
+                                   id="current" name="old"
+                                   autocomplete="current-password" required="required"/>
+                            <button class="btn btn-secondary o_show_password rounded-end" type="button">
+                                <i class="fa fa-eye"/>
+                            </button>
+                            <div class="invalid-feedback">
+                                <t t-out="get_error(errors, 'password.old')"/>
+                            </div>
                         </div>
                     </div>
-                    <div class="mb-3">
+                    <div class="mb-1 o_caps_lock_warning">
                         <label for="new">New Password:</label>
-                        <input type="password" t-attf-class="form-control form-control-sm {{ 'is-invalid' if get_error(errors, 'password.new1') else '' }}"
-                               id="new" name="new1"
-                               autocomplete="new-password" required="required"/>
-                        <div class="invalid-feedback">
-                            <t t-esc="get_error(errors, 'password.new1')"/>
+                        <div class="input-group input-group-sm mb-1">
+                            <input type="password"
+                                t-attf-class="form-control {{ 'is-invalid' if get_error(errors, 'password.new1') else '' }}"
+                                id="new" name="new1"
+                                autocomplete="new-password" required="required"/>
+                            <button type="button" class="btn btn-secondary o_show_password rounded-end">
+                                <i class="fa fa-eye"/>
+                            </button>
+                            <div class="invalid-feedback">
+                                <t t-out="get_error(errors, 'password.new1')"/>
+                            </div>
                         </div>
                     </div>
                     <div class="mb-3">
                         <label for="new2">Verify New Password:</label>
-                        <input type="password" t-attf-class="form-control form-control-sm {{ 'is-invalid' if get_error(errors, 'password.new2') else '' }}"
-                               id="new2" name="new2"
-                               autocomplete="new-password" required="required"/>
-                        <div class="invalid-feedback">
-                            <t t-esc="get_error(errors, 'password.new2')"/>
+                        <div class="input-group input-group-sm">
+                            <input type="password" t-attf-class="form-control {{ 'is-invalid' if get_error(errors, 'password.new2') else '' }}"
+                                id="new2" name="new2"
+                                autocomplete="new-password" required="required"/>
+                            <button type="button" class="btn btn-secondary o_show_password rounded-end">
+                                <i class="fa fa-eye"/>
+                            </button>
+                            <div class="invalid-feedback">
+                                <t t-out="get_error(errors, 'password.new2')"/>
+                            </div>
                         </div>
                     </div>
                     <button type="submit" class="btn btn-light">Change Password</button>
@@ -726,7 +742,7 @@
         </div>
         <div t-attf-class="{{'offcanvas-body' if isOffcanvas else 'mt-3 mw-100'}}">
             <div class="d-flex justify-content-start align-items-start gap-3 mb-4">
-                <img class="rounded o_object_fit_cover" t-att-src="image_data_uri(user_id.partner_id.avatar_128)" alt="Contact" width="50"/>
+                <img class="rounded object-fit-cover" t-att-src="image_data_uri(user_id.partner_id.avatar_128)" alt="Contact" width="50"/>
                 <div class="d-flex flex-column justify-content-center">
                     <h5 class="mb-0" t-out="user_id.name"/>
                     <p class="mb-0 text-muted" t-out="user_id.company_name"/>

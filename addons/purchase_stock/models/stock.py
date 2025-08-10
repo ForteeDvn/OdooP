@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 from odoo import api, fields, models, _
-from odoo.osv.expression import AND
+from odoo.fields import Domain
 
 
 class StockPicking(models.Model):
@@ -121,9 +121,11 @@ class StockWarehouseOrderpoint(models.Model):
     product_supplier_id = fields.Many2one('res.partner', compute='_compute_product_supplier_id', store=True, string='Product Supplier')
 
     @api.depends('product_id.purchase_order_line_ids.product_qty', 'product_id.purchase_order_line_ids.state')
-    def _compute_qty(self):
-        """ Extend to add more depends values """
-        return super()._compute_qty()
+    def _compute_qty_to_order_computed(self):
+        """ Extend to add more depends values
+        TODO: Probably performance costly due to x2many in depends
+        """
+        return super()._compute_qty_to_order_computed()
 
     @api.depends('supplier_id')
     def _compute_lead_days(self):
@@ -191,9 +193,9 @@ class StockWarehouseOrderpoint(models.Model):
 
     def _get_replenishment_order_notification(self):
         self.ensure_one()
-        domain = [('orderpoint_id', 'in', self.ids)]
+        domain = Domain('orderpoint_id', 'in', self.ids)
         if self.env.context.get('written_after'):
-            domain = AND([domain, [('write_date', '>=', self.env.context.get('written_after'))]])
+            domain &= Domain('write_date', '>=', self.env.context.get('written_after'))
         order = self.env['purchase.order.line'].search(domain, limit=1).order_id
         if order:
             return {
@@ -261,7 +263,7 @@ class StockLot(models.Model):
         self.ensure_one()
         action = self.env["ir.actions.actions"]._for_xml_id("purchase.purchase_form_action")
         action['domain'] = [('id', 'in', self.mapped('purchase_order_ids.id'))]
-        action['context'] = dict(self._context, create=False)
+        action['context'] = dict(self.env.context, create=False)
         return action
 
 

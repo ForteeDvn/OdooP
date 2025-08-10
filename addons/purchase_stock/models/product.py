@@ -4,26 +4,11 @@ from dateutil.relativedelta import relativedelta
 
 from odoo import api, fields, models
 from odoo.fields import Domain
-from odoo.osv import expression
 from odoo.tools import formatLang
-
-
-class ProductCategory(models.Model):
-    _inherit = "product.category"
-
-    property_account_creditor_price_difference_categ = fields.Many2one(
-        'account.account', string="Price Difference Account",
-        company_dependent=True, ondelete='restrict',
-        help="This account will be used to value price difference between purchase price and accounting cost.")
 
 
 class ProductTemplate(models.Model):
     _inherit = 'product.template'
-
-    property_account_creditor_price_difference = fields.Many2one(
-        'account.account', string="Price Difference Account", company_dependent=True, ondelete='restrict',
-        help="This account is used in automated inventory valuation to "\
-             "record the price difference between a purchase order and its related vendor bill when validating this vendor bill.")
 
     @api.model
     def _get_buy_route(self):
@@ -95,31 +80,37 @@ class ProductProduct(models.Model):
 
     def _get_lines_domain(self, location_ids=False, warehouse_ids=False):
         domains = []
-        rfq_domain = [
-            ('state', 'in', ('draft', 'sent', 'to approve')),
-            ('product_id', 'in', self.ids)
-        ]
+        rfq_domain = (
+            Domain('state', 'in', ('draft', 'sent', 'to approve'))
+            & Domain('product_id', 'in', self.ids)
+        )
         if location_ids:
-            domains.append(expression.AND([rfq_domain, [
+            domains.append(Domain([
                 '|',
-                '|',
-                    ('order_id.picking_type_id.default_location_dest_id', 'in', location_ids),
                     '&',
-                        ('move_ids', '=', False),
-                        ('location_final_id', 'child_of', location_ids),
+                    ('orderpoint_id', '=', False),
+                    '|',
+                        '&',
+                            ('location_final_id', '=', False),
+                            ('order_id.picking_type_id.default_location_dest_id', 'in', location_ids),
+                        '&',
+                            ('move_ids', '=', False),
+                            ('location_final_id', 'child_of', location_ids),
                     '&',
                         ('move_dest_ids', '=', False),
                         ('orderpoint_id.location_id', 'in', location_ids)
-            ]]))
+            ]))
         if warehouse_ids:
-            domains.append(expression.AND([rfq_domain, [
+            domains.append(Domain([
                 '|',
-                    ('order_id.picking_type_id.warehouse_id', 'in', warehouse_ids),
+                    '&',
+                        ('orderpoint_id', '=', False),
+                        ('order_id.picking_type_id.warehouse_id', 'in', warehouse_ids),
                     '&',
                         ('move_dest_ids', '=', False),
                         ('orderpoint_id.warehouse_id', 'in', warehouse_ids)
-            ]]))
-        return expression.OR(domains) if domains else []
+            ]))
+        return rfq_domain & Domain.OR(domains or [Domain.TRUE])
 
 
 class ProductSupplierinfo(models.Model):
@@ -159,7 +150,7 @@ class ProductSupplierinfo(models.Model):
     @api.depends('partner_id', 'min_qty', 'product_uom_id', 'currency_id', 'price')
     @api.depends_context('use_simplified_supplier_name')
     def _compute_display_name(self):
-        if self._context.get('use_simplified_supplier_name'):
+        if self.env.context.get('use_simplified_supplier_name'):
             super()._compute_display_name()
         else:
             for supplier in self:
@@ -178,8 +169,8 @@ class ProductSupplierinfo(models.Model):
         supplier_min_qty = self.product_uom_id._compute_quantity(self.min_qty, orderpoint.product_id.uom_id)
         if orderpoint.qty_to_order < supplier_min_qty:
             orderpoint.qty_to_order = supplier_min_qty
-        if self._context.get('replenish_id'):
-            replenish = self.env['product.replenish'].browse(self._context.get('replenish_id'))
+        if self.env.context.get('replenish_id'):
+            replenish = self.env['product.replenish'].browse(self.env.context.get('replenish_id'))
             replenish.supplier_id = self
             return {
                 'type': 'ir.actions.act_window',

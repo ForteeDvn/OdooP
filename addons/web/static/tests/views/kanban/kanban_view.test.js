@@ -38,6 +38,7 @@ import {
     clickModalButton,
     contains,
     createKanbanRecord,
+    defineActions,
     defineModels,
     defineParams,
     discardKanbanRecord,
@@ -506,12 +507,10 @@ test("basic grouped rendering", async () => {
 
     // check available actions in kanban header's config dropdown
     expect(".o-dropdown--menu .o_kanban_toggle_fold").toHaveCount(1);
-    expect(".o_kanban_header:first-child .o_kanban_config .o_column_edit").toHaveCount(0);
-    expect(".o_kanban_header:first-child .o_kanban_config .o_column_delete").toHaveCount(0);
-    expect(".o_kanban_header:first-child .o_kanban_config .o_column_archive_records").toHaveCount(
-        0
-    );
-    expect(".o_kanban_header:first-child .o_kanban_config .o_column_unarchive_records").toHaveCount(
+    expect(".o_kanban_header:first-child .o_group_config .o_group_edit").toHaveCount(0);
+    expect(".o_kanban_header:first-child .o_group_config .o_group_delete").toHaveCount(0);
+    expect(".o_kanban_header:first-child .o_group_config .o_column_archive_records").toHaveCount(0);
+    expect(".o_kanban_header:first-child .o_group_config .o_column_unarchive_records").toHaveCount(
         0
     );
 
@@ -1565,6 +1564,87 @@ test("kanban with an action id as on_create attrs", async () => {
     ]);
 });
 
+test("Open new card in form view, without reloading the kanban view", async () => {
+    defineActions([
+        {
+            id: 1,
+            res_model: "partner",
+            type: "ir.actions.act_window",
+            views: [[false, "kanban"]],
+        },
+        {
+            id: 2,
+            xml_id: "some.action",
+            res_model: "partner",
+            type: "ir.actions.act_window",
+            target: "new",
+            views: [["create_view_ref", "form"]],
+        },
+    ]);
+    Partner._views = {
+        kanban: `
+            <kanban on_create="some.action">
+                <templates>
+                    <t t-name="card">
+                        <field name="foo"/>
+                    </t>
+                </templates>
+            </kanban>`,
+        form: `
+            <form>
+                <field name="foo"/>
+            </form>`,
+        "form,create_view_ref": `
+            <form>
+                <field name="foo"/>
+                <footer>
+                    <button string="Create Card" name="open_new_card" type="object" class="btn-primary"/>
+                </footer>
+            </form>`,
+        search: `<search />`,
+    };
+    onRpc("/web/dataset/call_button/partner/open_new_card", () => {
+        const newId = MockServer.env["partner"].create({ foo: "new" });
+        return {
+            type: "ir.actions.act_window",
+            name: "Open Card",
+            target: "current",
+            res_model: "partner",
+            res_id: newId,
+            view_mode: "form",
+            views: [[false, "form"]],
+        };
+    });
+
+    stepAllNetworkCalls();
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+
+    expect(".o_kanban_record:not(.o_kanban_ghost)").toHaveCount(4);
+    await createKanbanRecord();
+    expect(`.modal`).toHaveCount(1);
+    await contains(`.modal-footer button.btn-primary`).click();
+    expect(`.modal`).toHaveCount(0);
+    expect(".o_form_view").toHaveCount(1);
+    // should not reload the first kanban view
+    expect.verifySteps([
+        "/web/webclient/translations",
+        "/web/webclient/load_menus",
+        "/web/action/load",
+        "get_views",
+        "web_search_read",
+        "has_group",
+        "/web/action/load",
+        "get_views",
+        "onchange",
+        "web_save",
+        "open_new_card",
+        "get_views",
+        "web_read",
+    ]);
+});
+
 test.tags("desktop");
 test("grouped kanban with quick_create attrs set to false", async () => {
     await mountView({
@@ -1609,7 +1689,9 @@ test("create in grouped on m2o", async () => {
 
     expect(".o_kanban_group.o_group_draggable").toHaveCount(2);
     expect(".o_control_panel_main_buttons button.o-kanban-button-new").toHaveCount(1);
-    expect(".o_column_quick_create").toHaveCount(1);
+    expect(".o_column_quick_create").toHaveCount(0, {
+        message: "no quick create since no default groupby",
+    });
 
     await createKanbanRecord();
 
@@ -1800,8 +1882,6 @@ test("quick create record without quick_create_view", async () => {
         "get_views",
         "web_read_group", // initial web_read_group
         "has_group",
-        "web_search_read", // initial search_read (first column)
-        "web_search_read", // initial search_read (second column)
         "onchange", // quick create
         "name_create", // should perform a name_create to create the record
         "onchange", // reopen the quick create automatically
@@ -1868,8 +1948,6 @@ test("quick create record with quick_create_view", async () => {
         "get_views",
         "web_read_group", // initial web_read_group
         "has_group",
-        "web_search_read", // initial search_read (first column)
-        "web_search_read", // initial search_read (second column)
         "get_views", // form view in quick create
         "onchange", // quick create
         "web_save", // should perform a web_save to create the record
@@ -2109,8 +2187,6 @@ test("quick create record in grouped on m2o (no quick_create_view)", async () =>
         "get_views",
         "web_read_group", // initial web_read_group
         "has_group",
-        "web_search_read", // initial search_read (first column)
-        "web_search_read", // initial search_read (second column)
         "onchange", // quick create
         "name_create", // should perform a name_create to create the record
         "onchange", // reopen the quick create automatically
@@ -2176,8 +2252,6 @@ test("quick create record in grouped on m2o (with quick_create_view)", async () 
         "get_views",
         "web_read_group", // initial web_read_group
         "has_group",
-        "web_search_read", // initial search_read (first column)
-        "web_search_read", // initial search_read (second column)
         "get_views", // form view in quick create
         "onchange", // quick create
         "web_save", // should perform a web_save to create the record
@@ -2222,8 +2296,6 @@ test("quick create record in grouped on m2m (no quick_create_view)", async () =>
         "get_views",
         "web_read_group", // initial web_read_group
         "has_group",
-        "web_search_read", // initial search_read (first column)
-        "web_search_read", // initial search_read (second column)
         "onchange", // quick create
         "name_create", // should perform a name_create to create the record
         "onchange", // reopen the quick create automatically
@@ -2270,8 +2342,6 @@ test("quick create record in grouped on m2m in the None column", async () => {
         "get_views",
         "web_read_group", // initial web_read_group
         "has_group",
-        "web_search_read", // initial search_read (first column)
-        "web_search_read", // initial search_read (second column)
         "web_search_read", // read records when unfolding 'None'
         "onchange", // quick create
         "name_create", // should perform a name_create to create the record
@@ -2324,8 +2394,6 @@ test("quick create record in grouped on m2m (field not in template)", async () =
         "get_views",
         "web_read_group", // initial web_read_group
         "has_group",
-        "web_search_read", // initial search_read (first column)
-        "web_search_read", // initial search_read (second column)
         "get_views", // get form view
         "onchange", // quick create
         "web_save", // should perform a web_save to create the record
@@ -2384,8 +2452,6 @@ test("quick create record in grouped on m2m (field in the form view)", async () 
         "get_views",
         "web_read_group", // initial web_read_group
         "has_group",
-        "web_search_read", // initial search_read (first column)
-        "web_search_read", // initial search_read (second column)
         "get_views", // get form view
         "onchange", // quick create
         "web_save", // should perform a web_save to create the record
@@ -2418,8 +2484,6 @@ test("quick create record validation: stays open when invalid", async () => {
         "get_views",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
     ]);
 
     await createKanbanRecord();
@@ -2488,8 +2552,6 @@ test("quick create record with default values and onchanges", async () => {
         "get_views",
         "web_read_group", // initial web_read_group
         "has_group",
-        "web_search_read", // initial search_read (first column)
-        "web_search_read", // initial search_read (second column)
         "get_views", // form view in quick create
         "onchange", // quick create
         "onchange", // onchange due to 'foo' field change
@@ -2568,8 +2630,6 @@ test("quick create record with onchange of field marked readonly", async () => {
         "get_views",
         "web_read_group", // initial web_read_group
         "has_group",
-        "web_search_read", // initial search_read (first column)
-        "web_search_read", // initial search_read (second column)
     ]);
 
     // click on 'Create' -> should open the quick create in the first column
@@ -3383,12 +3443,10 @@ test("quick create several records in a row", async () => {
     });
 });
 
-test("quick create is disabled until record is created and onchange is done", async () => {
+test("quick create is re-enabled directly after the validation", async () => {
     let webSaveDef;
-    let onchangeDef;
     let webReadDef;
     onRpc("web_save", () => webSaveDef);
-    onRpc("onchange", () => onchangeDef);
     onRpc("web_read", () => webReadDef);
 
     await mountView({
@@ -3416,28 +3474,17 @@ test("quick create is disabled until record is created and onchange is done", as
 
     await editKanbanRecordQuickCreateInput("display_name", "new partner 1");
     webSaveDef = new Deferred();
-    onchangeDef = new Deferred();
     webReadDef = new Deferred();
     await validateKanbanRecord();
 
     expect(".o_kanban_group:first-child .o_kanban_record").toHaveCount(1, {
         message: "first column should still contain one record",
     });
-    expect(".o_kanban_quick_create.o_disabled").toHaveCount(1, {
-        message: "quick create should be disabled",
+    expect(".o_kanban_quick_create.o_disabled").toHaveCount(0, {
+        message: "quick create should be enabled",
     });
 
     webSaveDef.resolve();
-    await animationFrame();
-
-    expect(".o_kanban_group:first-child .o_kanban_record").toHaveCount(1, {
-        message: "first column should still contain one record",
-    });
-    expect(".o_kanban_quick_create.o_disabled").toHaveCount(1, {
-        message: "quick create should be disabled",
-    });
-
-    onchangeDef.resolve();
     await animationFrame();
 
     expect(".o_kanban_group:first-child .o_kanban_record").toHaveCount(1, {
@@ -3456,6 +3503,54 @@ test("quick create is disabled until record is created and onchange is done", as
     expect(".o_kanban_quick_create.o_disabled").toHaveCount(0, {
         message: "quick create should be enabled",
     });
+});
+
+test.tags("desktop");
+test("kanban grouped by stage_id: move record from to the None column", async () => {
+    // Fake model: partner.stage (only for group headers)
+    const Stage = class extends models.Model {
+        _name = "partner.stage";
+        name = fields.Char();
+        _records = [{ id: 10, name: "New" }];
+    };
+    defineModels([Stage]);
+
+    // Set up a record with no stage initially
+    Partner._records = [
+        { id: 1, foo: "Task A", stage_id: false },
+        { id: 2, foo: "Task B", stage_id: 10 },
+    ];
+    Partner._fields.stage_id = fields.Many2one({ relation: "partner.stage" });
+
+    await mountView({
+        type: "kanban",
+        resModel: "partner",
+        arch: `
+            <kanban>
+                <templates>
+                    <t t-name="card">
+                        <field name="foo"/>
+                    </t>
+                </templates>
+            </kanban>`,
+        groupBy: ["stage_id"],
+    });
+
+    expect(queryAll(".o_kanban_group")).toHaveCount(2); // None and New
+
+    await click(".o_kanban_group:first .o_kanban_header");
+
+    // Drag a record to the "None" column
+    const dragActions = await contains(".o_kanban_record:contains(Task B)").drag();
+    await dragActions.moveTo(".o_kanban_group:nth-child(1) .o_kanban_header");
+    await dragActions.drop();
+
+    // Reload
+    await validateSearch();
+
+    // Assert it's back in "None"
+    expect(queryAll(".o_kanban_record", { root: getKanbanColumn(0) })).toHaveCount(2);
+    expect(queryAllTexts(".o_kanban_record", { root: getKanbanColumn(0) })[1]).toBe("Task B");
 });
 
 test.tags("desktop");
@@ -3685,7 +3780,7 @@ test("quick create record fails in grouped by selection", async () => {
     await validateKanbanRecord();
 
     expect(".modal .o_form_view .o_form_editable").toHaveCount(1);
-    expect(".modal .o_field_widget[name=state] select:first").toHaveValue('"abc"');
+    expect(".modal .o_field_widget[name=state] input").toHaveValue("ABC");
 
     await contains(".modal .o_form_button_save").click();
 
@@ -4033,7 +4128,7 @@ test("quick create record in grouped by selection field (within quick_create_vie
     });
 
     await quickCreateKanbanRecord();
-    expect(".o_kanban_quick_create select:first").toHaveValue('"abc"', {
+    expect(".o_kanban_quick_create input").toHaveValue("ABC", {
         message: "should have set the correct state value by default",
     });
 
@@ -4053,14 +4148,13 @@ test("quick create record while adding a new column", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban on_create="quick_create">
+            <kanban default_group_by="product_id" on_create="quick_create">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     expect(".o_kanban_group").toHaveCount(2);
@@ -4401,11 +4495,7 @@ test("o2m loaded in only one batch", async () => {
         "get_views",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "web_read_group",
-        "web_search_read",
-        "web_search_read",
     ]);
 });
 
@@ -4436,11 +4526,7 @@ test("kanban with many2many, load and reload", async () => {
         "get_views",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "web_read_group",
-        "web_search_read",
-        "web_search_read",
     ]);
 });
 
@@ -4475,11 +4561,7 @@ test("kanban with reference field", async () => {
         "get_views",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "web_read_group",
-        "web_search_read",
-        "web_search_read",
     ]);
     expect(queryAllTexts(".o_kanban_record span")).toEqual(["hello", "", "xmo", ""]);
 });
@@ -4660,14 +4742,13 @@ test("drag and drop outside of a column", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban on_create="quick_create">
+            <kanban default_group_by="product_id" on_create="quick_create">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
     expect(".o_kanban_group:first-child .o_kanban_record").toHaveCount(2);
     expect(".o_kanban_group:nth-child(2) .o_kanban_record").toHaveCount(2);
@@ -5392,26 +5473,25 @@ test("environment is updated when (un)folding groups", async () => {
 });
 
 test.tags("desktop");
-test("create a column in grouped on m2o", async () => {
-    onRpc("web_resequence", async ({ args }) => {
-        expect.step(["web_resequence", args[0]]);
+test("create a column in default grouped on m2o", async () => {
+    onRpc("web_resequence", ({ args, method }) => {
+        expect.step([method, args[0]]);
     });
-    onRpc("name_create", () => {
-        expect.step("name_create");
+    onRpc("name_create", ({ method }) => {
+        expect.step(method);
     });
 
     await mountView({
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban on_create="quick_create">
+            <kanban default_group_by="product_id" on_create="quick_create">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     expect(".o_kanban_group").toHaveCount(2);
@@ -5484,7 +5564,7 @@ test("create a column in grouped on m2o without sequence field on view model", a
     onRpc("name_create", () => {
         expect.step("name_create");
     });
-    onRpc("web_resequence", async ({ args }) => {
+    onRpc("web_resequence", ({ args }) => {
         expect.step(["resequence", args[0]]);
         return [];
     });
@@ -5493,14 +5573,13 @@ test("create a column in grouped on m2o without sequence field on view model", a
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban on_create="quick_create">
+            <kanban default_group_by="product_id" on_create="quick_create">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     expect(".o_kanban_group").toHaveCount(2);
@@ -5519,68 +5598,12 @@ test("create a column in grouped on m2o without sequence field on view model", a
 });
 
 test.tags("desktop");
-test("auto fold group when reach the limit", async () => {
-    for (let i = 0; i < 12; i++) {
-        Product._records.push({ id: 8 + i, name: `column ${i}` });
-        Partner._records.push({ id: 20 + i, foo: "dumb entry", product_id: 8 + i });
-    }
-    Product._records[2].fold = true;
-    Product._records[8].fold = true;
-
-    onRpc("web_search_read", ({ kwargs }) => {
-        expect.step(`web_search_read domain: ${kwargs.domain}`);
-    });
-
-    await mountView({
-        type: "kanban",
-        resModel: "partner",
-        arch: `
-            <kanban>
-                <templates>
-                    <t t-name="card">
-                        <field name="foo"/>
-                    </t>
-                </templates>
-            </kanban>`,
-        groupBy: ["product_id"],
-    });
-
-    // we look if column are folded/unfolded according to what is expected
-    expect(getKanbanColumn(1)).not.toHaveClass("o_column_folded");
-    expect(getKanbanColumn(3)).not.toHaveClass("o_column_folded");
-    expect(getKanbanColumn(9)).not.toHaveClass("o_column_folded");
-    expect(getKanbanColumn(2)).toHaveClass("o_column_folded");
-    expect(getKanbanColumn(8)).toHaveClass("o_column_folded");
-
-    // we look if columns are actually folded after we reached the limit
-    expect(getKanbanColumn(12)).toHaveClass("o_column_folded");
-    expect(getKanbanColumn(13)).toHaveClass("o_column_folded");
-
-    // we look if we have the right count of folded/unfolded column
-    expect(".o_kanban_group:not(.o_column_folded)").toHaveCount(10);
-    expect(".o_kanban_group.o_column_folded").toHaveCount(4);
-
-    expect.verifySteps([
-        "web_search_read domain: product_id,=,3",
-        "web_search_read domain: product_id,=,5",
-        "web_search_read domain: product_id,=,9",
-        "web_search_read domain: product_id,=,10",
-        "web_search_read domain: product_id,=,11",
-        "web_search_read domain: product_id,=,12",
-        "web_search_read domain: product_id,=,13",
-        "web_search_read domain: product_id,=,15",
-        "web_search_read domain: product_id,=,16",
-        "web_search_read domain: product_id,=,17",
-    ]);
-});
-
-test.tags("desktop");
 test("delete a column in grouped on m2o", async () => {
     stepAllNetworkCalls();
     let resequencedIDs = [];
-    onRpc("web_resequence", async ({ args }) => {
+    onRpc("web_resequence", ({ args }) => {
         resequencedIDs = args[0];
-        expect(resequencedIDs.filter(isNaN).length).toBe(0, {
+        expect(resequencedIDs.filter(isNaN)).toHaveLength(0, {
             message: "column resequenced should be existing records with IDs",
         });
     });
@@ -5589,14 +5612,13 @@ test("delete a column in grouped on m2o", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban class="o_kanban_test" on_create="quick_create">
+            <kanban default_group_by="product_id" class="o_kanban_test" on_create="quick_create">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     // check the initial rendering
@@ -5615,10 +5637,10 @@ test("delete a column in grouped on m2o", async () => {
             message: "should be able to fold the column",
         }
     );
-    expect(queryAll(".o_column_edit", { root: getKanbanColumnDropdownMenu(0) })).toHaveCount(1, {
+    expect(queryAll(".o_group_edit", { root: getKanbanColumnDropdownMenu(0) })).toHaveCount(1, {
         message: "should be able to edit the column",
     });
-    expect(queryAll(".o_column_delete", { root: getKanbanColumnDropdownMenu(0) })).toHaveCount(1, {
+    expect(queryAll(".o_group_delete", { root: getKanbanColumnDropdownMenu(0) })).toHaveCount(1, {
         message: "should be able to delete the column",
     });
     expect(
@@ -5660,10 +5682,10 @@ test("delete a column in grouped on m2o", async () => {
             message: "should be able to fold the column",
         }
     );
-    expect(queryAll(".o_column_edit", { root: getKanbanColumnDropdownMenu(0) })).toHaveCount(0, {
+    expect(queryAll(".o_group_edit", { root: getKanbanColumnDropdownMenu(0) })).toHaveCount(0, {
         message: "should be able to edit the column",
     });
-    expect(queryAll(".o_column_delete", { root: getKanbanColumnDropdownMenu(0) })).toHaveCount(0, {
+    expect(queryAll(".o_group_delete", { root: getKanbanColumnDropdownMenu(0) })).toHaveCount(0, {
         message: "should not be able to delete the column",
     });
     expect(
@@ -5678,11 +5700,8 @@ test("delete a column in grouped on m2o", async () => {
         "get_views",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "unlink",
         "web_read_group",
-        "web_search_read",
         "web_search_read",
     ]);
     expect(".o_kanban_group").toHaveCount(2, {
@@ -5731,14 +5750,13 @@ test("create a column, delete it and create another one", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban on_create="quick_create">
+            <kanban default_group_by="product_id" on_create="quick_create">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     expect(".o_kanban_group").toHaveCount(2);
@@ -5778,6 +5796,8 @@ test("delete an empty column, then a column with records.", async () => {
                 __extra_domain: [["product_id", "=", 7]],
                 product_id: [7, "empty group"],
                 __count: 0,
+                __fold: false,
+                __records: [],
             });
             result.length = 3;
             firstLoad = false;
@@ -5887,13 +5907,13 @@ test("edit a column in grouped on m2o", async () => {
 
     expect(".modal").toHaveCount(0, { message: "the modal should be closed" });
     expect(queryText(".o_column_title", { root: getKanbanColumn(1) })).toBe("ged\n(2)");
-    expect(nbRPCs).toBe(4, {
-        message: "should have done 1 write, 1 web_read_group and 2 search_read",
+    expect(nbRPCs).toBe(2, {
+        message: "should have done 1 write, 1 web_read_group",
     });
 });
 
 test("edit a column propagates right context", async () => {
-    expect.assertions(4);
+    expect.assertions(3);
 
     Product._views["form"] = `
         <form string="Product">
@@ -5903,7 +5923,7 @@ test("edit a column propagates right context", async () => {
     serverState.lang = "nb_NO";
 
     onRpc(({ method, model, kwargs }) => {
-        if (model === "partner" && method === "web_search_read") {
+        if (model === "partner" && method === "web_read_group") {
             expect(kwargs.context.lang).toBe("nb_NO", {
                 message: "lang is present in context for partner operations",
             });
@@ -5937,14 +5957,13 @@ test("quick create column should be opened if there is no column", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
         domain: [["foo", "=", "norecord"]],
     });
 
@@ -5960,14 +5979,13 @@ test("quick create column should close on window click if there is no column", a
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
         domain: [["foo", "=", "norecord"]],
     });
 
@@ -5988,14 +6006,13 @@ test("quick create several columns in a row", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     expect(".o_kanban_group").toHaveCount(2, { message: "should have two columns" });
@@ -6039,14 +6056,13 @@ test("quick create column with enter", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     await quickCreateKanbanColumn();
@@ -6083,14 +6099,13 @@ test("empty stages kanban examples", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban examples="test">
+            <kanban default_group_by="product_id" examples="test">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     expect(".o_kanban_stages_nocontent").toHaveCount(1, {
@@ -6151,14 +6166,13 @@ test("quick create column with x_name as _rec_name", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
     await quickCreateKanbanColumn();
     await editKanbanColumnName("New Column 1");
@@ -6174,6 +6188,7 @@ test("count of folded groups in empty kanban with sample data", async () => {
                 product_id: [1, "New"],
                 __count: 0,
                 __extra_domain: [],
+                __records: [],
             },
             {
                 product_id: [2, "In Progress"],
@@ -6236,14 +6251,13 @@ test("empty stages kanban examples: with folded columns", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban examples="test">
+            <kanban default_group_by="product_id" examples="test">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     // click to see the examples
@@ -6289,14 +6303,13 @@ test("empty stages kanban examples: apply button's display text", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban examples="test">
+            <kanban default_group_by="product_id" examples="test">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     // click to see the examples
@@ -6314,6 +6327,7 @@ test("nocontent helper after adding a record (kanban with progressbar)", async (
                 __extra_domain: [["product_id", "=", 3]],
                 __count: 0,
                 product_id: [3, "hello"],
+                __records: [],
             },
         ],
     }));
@@ -6440,6 +6454,7 @@ test("no nocontent helper for grouped kanban with empty groups", async () => {
         const result = parent();
         for (const group of result.groups) {
             group.__count = 0;
+            group.__records = [];
         }
         return result;
     });
@@ -6470,14 +6485,13 @@ test("stages nocontent helper for grouped kanban with no records", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
         noContentHelp: "No content helper",
     });
 
@@ -6494,14 +6508,13 @@ test("basic nocontent helper is shown when no longer creating column", async () 
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
         noContentHelp: "No content helper",
     });
 
@@ -6542,14 +6555,13 @@ test("no nocontent helper is hidden when quick creating a column", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
         noContentHelp: "No content helper",
     });
 
@@ -6571,6 +6583,7 @@ test("remove nocontent helper after adding a record", async () => {
                 __extra_domain: [["product_id", "=", 3]],
                 __count: 0,
                 product_id: [3, "hello"],
+                __records: [],
             },
         ],
         length: 1,
@@ -6611,6 +6624,7 @@ test("remove nocontent helper when adding a record", async () => {
                 __extra_domain: [["product_id", "=", 3]],
                 __count: 0,
                 product_id: [3, "hello"],
+                __records: [],
             },
         ],
         length: 1,
@@ -6650,6 +6664,7 @@ test("nocontent helper is displayed again after canceling quick create", async (
                 __extra_domain: [["product_id", "=", 3]],
                 __count: 0,
                 product_id: [3, "hello"],
+                __records: [],
             },
         ],
         length: 1,
@@ -6686,14 +6701,13 @@ test("nocontent helper for grouped kanban (on m2o field) with no records with no
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban group_create="false">
+            <kanban default_group_by="product_id" group_create="false">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
         noContentHelp: "No content helper",
     });
 
@@ -6714,14 +6728,13 @@ test("nocontent helper for grouped kanban (on date field) with no records with n
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban group_create="false">
+            <kanban default_group_by="date" group_create="false">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["date"],
         noContentHelp: "No content helper",
     });
 
@@ -6737,14 +6750,13 @@ test("empty grouped kanban with sample data and no columns", async () => {
 
     await mountView({
         arch: `
-            <kanban sample="1">
+            <kanban default_group_by="product_id" sample="1">
                 <templates>
                     <div t-name="card">
                         <field name="foo"/>
                     </div>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
         resModel: "partner",
         type: "kanban",
         noContentHelp: "No content helper",
@@ -6769,6 +6781,7 @@ test("empty kanban with sample data grouped by date range (fill temporal)", asyn
                         ["date", ">=", "2022-12-01"],
                         ["date", "<", "2023-01-01"],
                     ],
+                    __records: [],
                 },
             ],
             length: 1,
@@ -6996,6 +7009,8 @@ test("empty kanban with sample data", async () => {
         message: "there should be 10 sample records",
     });
     expect(".o_view_nocontent").toHaveCount(1);
+    expect(".ribbon").toHaveCount(1);
+    expect(".ribbon").toHaveText("SAMPLE DATA");
 
     await toggleSearchBarMenu();
     await toggleMenuItem("Match nothing");
@@ -7003,6 +7018,7 @@ test("empty kanban with sample data", async () => {
     expect(".o_content").not.toHaveClass("o_view_sample_data");
     expect(".o_kanban_record:not(.o_kanban_ghost)").toHaveCount(0);
     expect(".o_view_nocontent").toHaveCount(1);
+    expect(".ribbon").toHaveCount(0);
 });
 
 test("empty grouped kanban with sample data and many2many_tags", async () => {
@@ -7122,12 +7138,14 @@ test("non empty kanban with sample data", async () => {
     expect(".o_content").not.toHaveClass("o_view_sample_data");
     expect(".o_kanban_record:not(.o_kanban_ghost)").toHaveCount(4);
     expect(".o_view_nocontent").toHaveCount(0);
+    expect(".ribbon").toHaveCount(0);
 
     await toggleSearchBarMenu();
     await toggleMenuItem("Match nothing");
 
     expect(".o_content").not.toHaveClass("o_view_sample_data");
     expect(".o_kanban_record:not(.o_kanban_ghost)").toHaveCount(0);
+    expect(".ribbon").toHaveCount(0);
 });
 
 test("empty grouped kanban with sample data: add a column", async () => {
@@ -7136,6 +7154,7 @@ test("empty grouped kanban with sample data: add a column", async () => {
         result.groups = this.env["product"].map((r) => ({
             product_id: [r.id, r.display_name],
             __count: 0,
+            __records: [], // Open group by default
             __extra_domain: [["product_id", "=", r.id]],
         }));
         result.length = result.groups.length;
@@ -7144,14 +7163,13 @@ test("empty grouped kanban with sample data: add a column", async () => {
 
     await mountView({
         arch: `
-            <kanban sample="1">
+            <kanban default_group_by="product_id" sample="1">
                 <templates>
                     <div t-name="card">
                         <field name="foo"/>
                     </div>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
         resModel: "partner",
         type: "kanban",
     });
@@ -7207,7 +7225,7 @@ test("empty grouped kanban with sample data: cannot fold a column", async () => 
 
     await toggleKanbanColumnActions(0);
 
-    expect(getDropdownMenu(".o_kanban_config").querySelector(".o_kanban_toggle_fold")).toHaveClass(
+    expect(getDropdownMenu(".o_group_config").querySelector(".o_kanban_toggle_fold")).toHaveClass(
         "disabled"
     );
 });
@@ -7220,6 +7238,7 @@ test("empty grouped kanban with sample data: delete a column", async () => {
             product_id: [1, "New"],
             __count: 0,
             __extra_domain: [],
+            __records: [],
         },
     ];
 
@@ -7235,14 +7254,13 @@ test("empty grouped kanban with sample data: delete a column", async () => {
         resModel: "partner",
         type: "kanban",
         arch: `
-            <kanban sample="1">
+            <kanban default_group_by="product_id" sample="1">
                 <templates>
                     <div t-name="card">
                         <field name="foo"/>
                     </div>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     expect(".o_content").toHaveClass("o_view_sample_data");
@@ -7267,6 +7285,7 @@ test("empty grouped kanban with sample data: add a column and delete it right aw
         result.groups = this.env["product"].map((r) => ({
             product_id: [r.id, r.display_name],
             __count: 0,
+            __records: [], // Open group by default
             __extra_domain: [["product_id", "=", r.id]],
         }));
         result.length = result.groups.length;
@@ -7277,14 +7296,13 @@ test("empty grouped kanban with sample data: add a column and delete it right aw
         resModel: "partner",
         type: "kanban",
         arch: `
-            <kanban sample="1">
+            <kanban default_group_by="product_id" sample="1">
                 <templates>
                     <div t-name="card">
                         <field name="foo"/>
                     </div>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     expect(".o_content").toHaveClass("o_view_sample_data");
@@ -7365,6 +7383,7 @@ test("kanban with sample data grouped by m2o and existing groups", async () => {
         groups: [
             {
                 __count: 0,
+                __records: [],
                 product_id: [3, "hello"],
                 __extra_domain: [["product_id", "=", "3"]],
             },
@@ -7617,8 +7636,8 @@ test("rendering date and datetime (value)", async () => {
             </kanban>`,
     });
 
-    expect(getKanbanRecord({ index: 0 }).querySelector(".date")).toHaveText("01/25/2017");
-    expect(getKanbanRecord({ index: 1 }).querySelector(".datetime")).toHaveText("12/12/2016 11:55");
+    expect(getKanbanRecord({ index: 0 }).querySelector(".date")).toHaveText("Jan 25, 2017");
+    expect(getKanbanRecord({ index: 1 }).querySelector(".datetime")).toHaveText("Dec 12, 2016, 11:55 AM");
 });
 
 test("rendering date and datetime (raw value)", async () => {
@@ -7756,7 +7775,7 @@ test("resequence columns in grouped by m2o", async () => {
 
 test.tags("desktop");
 test("resequence all when creating new record + partial resequencing", async () => {
-    onRpc("web_resequence", async ({ args, kwargs }) => {
+    onRpc("web_resequence", ({ args, kwargs }) => {
         const [ids] = args;
         const { field_name: fieldName, offset } = kwargs;
         expect.step({ ids, ...(offset ? { offset } : {}) });
@@ -7772,14 +7791,13 @@ test("resequence all when creating new record + partial resequencing", async () 
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <templates>
                     <t t-name="card">
                         <field name="id"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     await quickCreateKanbanColumn();
@@ -7858,7 +7876,7 @@ test("open config dropdown on kanban with records and groups draggable off", asy
         groupBy: ["product_id"],
     });
 
-    expect(".o_kanban_group .o_kanban_config").toHaveCount(2);
+    expect(".o_kanban_group .o_group_config").toHaveCount(2);
     expect(".o-dropdown--menu").toHaveCount(0);
 
     await toggleKanbanColumnActions(0);
@@ -7946,7 +7964,7 @@ test("edit the kanban color with the colorpicker", async () => {
         })
     ).toHaveCount(12, { message: "the color picker should have 12 children (the colors)" });
 
-    await contains(".o_kanban_colorpicker a.o_kanban_color_9").click();
+    await contains(".o_kanban_colorpicker .o_kanban_color_9").click();
 
     // should write on the color field
     expect.verifySteps(["write-color-9"]);
@@ -7978,7 +7996,7 @@ test("kanban with colorpicker and node with color attribute", async () => {
     });
     expect(getKanbanRecord({ index: 0 })).toHaveClass("o_kanban_color_3");
     await toggleKanbanRecordDropdown(0);
-    await contains(`.o_kanban_colorpicker li[title="Raspberry"] a.o_kanban_color_9`).click();
+    await contains(`.o_kanban_colorpicker .o_kanban_color_9[title="Raspberry"]`).click();
     // should write on the color field
     expect.verifySteps(["write-color-9"]);
     expect(getKanbanRecord({ index: 0 })).toHaveClass("o_kanban_color_9");
@@ -8010,7 +8028,7 @@ test("edit the kanban color with translated colors resulting in the same terms",
     });
 
     await toggleKanbanRecordDropdown(0);
-    await contains(".o_kanban_colorpicker a.o_kanban_color_9").click();
+    await contains(".o_kanban_colorpicker .o_kanban_color_9").click();
     expect(getKanbanRecord({ index: 0 })).toHaveClass("o_kanban_color_9");
 });
 
@@ -8037,9 +8055,8 @@ test("colorpicker doesn't appear when missing access rights", async () => {
 
 test("load more records in column", async () => {
     onRpc("web_search_read", ({ kwargs }) => {
-        expect.step(`${kwargs.limit} - ${kwargs.offset}`);
+        expect.step(`web_search_read ${kwargs.limit} - ${kwargs.offset}`);
     });
-
     await mountView({
         type: "kanban",
         resModel: "partner",
@@ -8067,8 +8084,8 @@ test("load more records in column", async () => {
         message: "there should now be 3 records in the column",
     });
     // the records should be correctly fetched
-    expect.verifySteps(["2 - 0", "2 - 0", "4 - 0"]);
     expect(getKanbanRecordTexts(1)).toEqual(["1", "2", "3"]);
+    expect.verifySteps(["web_search_read 4 - 0"]);
 
     // reload
     await validateSearch();
@@ -8077,7 +8094,7 @@ test("load more records in column", async () => {
         message: "there should still be 3 records in the column after reload",
     });
     expect(getKanbanRecordTexts(1)).toEqual(["1", "2", "3"]);
-    expect.verifySteps(["2 - 0", "4 - 0"]);
+    expect.verifySteps([]); // managed by web_read_group
 });
 
 test("load more records in column with x2many", async () => {
@@ -8088,9 +8105,8 @@ test("load more records in column with x2many", async () => {
     // record [2] will be loaded after
 
     onRpc("web_search_read", ({ kwargs }) => {
-        expect.step(`web_search_read ${kwargs.limit}-${kwargs.offset}`);
+        expect.step(`web_search_read ${kwargs.limit} - ${kwargs.offset}`);
     });
-
     await mountView({
         type: "kanban",
         resModel: "partner",
@@ -8112,7 +8128,6 @@ test("load more records in column with x2many", async () => {
         "silver",
         "",
     ]);
-    expect.verifySteps(["web_search_read 2-0", "web_search_read 2-0"]);
 
     // load more
     await clickKanbanLoadMore(1);
@@ -8123,7 +8138,7 @@ test("load more records in column with x2many", async () => {
         "",
         "gold",
     ]);
-    expect.verifySteps(["web_search_read 4-0"]);
+    expect.verifySteps(["web_search_read 4 - 0"]);
 });
 
 test("update buttons after column creation", async () => {
@@ -8133,7 +8148,7 @@ test("update buttons after column creation", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
@@ -8310,14 +8325,13 @@ test("move a record then put it again in the same column", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <templates>
                     <t t-name="card">
                         <field name="display_name"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     await editKanbanColumnName("column1");
@@ -8361,14 +8375,13 @@ test("resequence a record twice", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <templates>
                     <t t-name="card">
                         <field name="display_name"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     await editKanbanColumnName("column1");
@@ -8507,8 +8520,6 @@ test("column progressbars properly work", async () => {
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
     ]);
 });
 
@@ -8519,7 +8530,7 @@ test("filter on progressbar in new groups", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban on_create="quick_create" quick_create_view="some_view_ref">
+            <kanban default_group_by="product_id" on_create="quick_create" quick_create_view="some_view_ref">
                 <progressbar field="foo" colors='{"yop": "success", "gnap": "warning", "blip": "danger"}'/>
                 <templates>
                     <t t-name="card">
@@ -8527,7 +8538,6 @@ test("filter on progressbar in new groups", async () => {
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     expect(".o_kanban_group").toHaveCount(2);
@@ -8606,8 +8616,6 @@ test('column progressbars: "false" bar is clickable', async () => {
         "web_read_group",
         "has_group",
         "web_search_read",
-        "web_search_read",
-        "web_search_read",
         "read_progress_bar",
     ]);
 });
@@ -8655,8 +8663,6 @@ test('column progressbars: "false" bar with sum_field', async () => {
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "formatted_read_group",
         "web_search_read",
         "read_progress_bar",
@@ -8700,7 +8706,7 @@ test("column progressbars: creating a new column should create a new progressbar
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <progressbar field="foo" colors='{"yop": "success", "gnap": "warning", "blip": "danger"}'/>
                 <templates>
                     <t t-name="card">
@@ -8708,7 +8714,6 @@ test("column progressbars: creating a new column should create a new progressbar
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     expect(".o_kanban_counter").toHaveCount(2);
@@ -8728,8 +8733,6 @@ test("column progressbars: creating a new column should create a new progressbar
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "name_create",
         "web_resequence",
     ]);
@@ -8772,8 +8775,6 @@ test("column progressbars on quick create properly update counter", async () => 
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "onchange",
         "name_create",
         "onchange",
@@ -8814,7 +8815,6 @@ test("column progressbars are working with load more", async () => {
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
         "web_search_read",
         "web_search_read",
     ]);
@@ -8860,7 +8860,6 @@ test("column progressbars with an active filter are working with load more", asy
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
         "web_search_read",
         "read_progress_bar",
         "web_search_read",
@@ -8917,12 +8916,9 @@ test("column progressbars on archiving records update counter", async () => {
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "action_archive",
         "read_progress_bar",
         "web_read_group",
-        "web_search_read",
     ]);
 });
 
@@ -8967,13 +8963,44 @@ test("kanban with progressbars: correctly update env when archiving records", as
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "action_archive",
         "read_progress_bar",
         "web_read_group",
-        "web_search_read",
     ]);
+});
+
+test("kanban with progressbars: slow read_progress_bar", async () => {
+    const def = new Deferred();
+    onRpc("read_progress_bar", () => def);
+
+    await mountView({
+        type: "kanban",
+        resModel: "partner",
+        arch: `
+            <kanban>
+            <progressbar field="foo" colors='{"yop": "success", "gnap": "warning", "blip": "danger"}' sum_field="int_field"/>
+            <templates>
+                <t t-name="card">
+                    <field name="foo"/>
+                </t>
+            </templates>
+        </kanban>`,
+        groupBy: ["bar"],
+    });
+
+    expect(".o_kanban_view").toHaveCount(1);
+    expect(".o_kanban_group").toHaveCount(2);
+    expect(".o_kanban_group:nth-child(2) .o_column_progress").toHaveCount(1);
+    expect(".o_kanban_group:nth-child(2) .o_column_progress .progress-bar").toHaveCount(0);
+    expect(".o_kanban_group:nth-child(2) .o_kanban_header").toHaveText("Yes");
+
+    def.resolve();
+    await animationFrame();
+    expect(".o_kanban_view").toHaveCount(1);
+    expect(".o_kanban_group").toHaveCount(2);
+    expect(".o_kanban_group:nth-child(2) .o_column_progress").toHaveCount(1);
+    expect(".o_kanban_group:nth-child(2) .o_column_progress .progress-bar").toHaveCount(3);
+    expect(".o_kanban_group:nth-child(2) .o_kanban_header").toHaveText("Yes\n36");
 });
 
 test("RPCs when (re)loading kanban view progressbars", async () => {
@@ -9004,13 +9031,9 @@ test("RPCs when (re)loading kanban view progressbars", async () => {
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         // reload
         "read_progress_bar",
         "web_read_group",
-        "web_search_read",
-        "web_search_read",
     ]);
 });
 
@@ -9054,11 +9077,9 @@ test("RPCs when (de)activating kanban view progressbar filters", async () => {
         "web_read_group",
         "has_group",
         "web_read_group domain []",
-        "web_search_read",
-        "web_search_read",
         "formatted_read_group", // recomputes aggregates
         "web_search_read",
-        'formatted_read_group domain ["&",["bar","=",true],["foo","=","yop"]]', // perform web_read_group only on second column (bar=true)
+        'formatted_read_group domain ["&",["bar","=",true],["foo","=","yop"]]', // perform formatted_read_group only on second column (bar=true)
         "read_progress_bar",
         "formatted_read_group",
         "formatted_read_group",
@@ -9067,7 +9088,7 @@ test("RPCs when (de)activating kanban view progressbar filters", async () => {
         // activate filter
         "formatted_read_group", // recomputes aggregates
         "web_search_read",
-        'formatted_read_group domain ["&",["bar","=",true],["foo","=","gnap"]]', // perform web_read_group only on second column (bar=true)
+        'formatted_read_group domain ["&",["bar","=",true],["foo","=","gnap"]]', // perform formatted_read_group only on second column (bar=true)
         "read_progress_bar",
         "formatted_read_group",
         "formatted_read_group",
@@ -9129,8 +9150,6 @@ test("drag & drop records grouped by m2o with progressbar", async () => {
         "web_read_group",
         "has_group",
         "web_search_read",
-        "web_search_read",
-        "web_search_read",
         "web_save",
         "read_progress_bar",
         "web_resequence",
@@ -9191,8 +9210,6 @@ test("d&d records grouped by date with progressbar with aggregates", async () =>
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "web_save",
         "read_progress_bar",
         "formatted_read_group",
@@ -9230,8 +9247,6 @@ test("progress bar subgroup count recompute", async () => {
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "web_search_read",
         "read_progress_bar",
     ]);
@@ -9273,8 +9288,6 @@ test("progress bar recompute after d&d to and from other column", async () => {
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "web_save",
         "read_progress_bar",
         "web_resequence",
@@ -9316,8 +9329,6 @@ test("progress bar recompute after filter selection", async () => {
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
     ]);
 
     await contains(".progress-bar.bg-success", { root: getKanbanColumn(1) }).click();
@@ -9332,7 +9343,7 @@ test("progress bar recompute after filter selection", async () => {
 
     expect(getKanbanColumnTooltips()).toEqual(["3 yop"]);
     expect(getKanbanCounters()).toEqual(["3"]);
-    expect.verifySteps(["read_progress_bar", "web_read_group", "web_search_read"]);
+    expect.verifySteps(["read_progress_bar", "web_read_group"]);
 });
 
 test("progress bar recompute after filter selection (aggregates)", async () => {
@@ -9370,8 +9381,6 @@ test("progress bar recompute after filter selection (aggregates)", async () => {
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
     ]);
 
     await contains(".progress-bar.bg-success", { root: getKanbanColumn(1) }).click();
@@ -9392,17 +9401,10 @@ test("progress bar recompute after filter selection (aggregates)", async () => {
 
     expect(getKanbanColumnTooltips()).toEqual(["3 yop"]);
     expect(getKanbanCounters()).toEqual(["600"]);
-    expect.verifySteps(["read_progress_bar", "web_read_group", "web_search_read"]);
+    expect.verifySteps(["read_progress_bar", "web_read_group"]);
 });
 
 test("progress bar with false aggregate value", async () => {
-    // false aggregate values happen in case of different currencies being used
-    // inside the same group
-    onRpc("web_read_group", ({ parent }) => {
-        const result = parent();
-        result.groups[0]["salary:sum"] = false;
-        return result;
-    });
     await mountView({
         type: "kanban",
         resModel: "partner",
@@ -9418,14 +9420,13 @@ test("progress bar with false aggregate value", async () => {
         groupBy: ["product_id"],
     });
 
-    expect(".o_kanban_counter:first .o_animated_number").toHaveCount(0);
-    expect(".o_kanban_counter:last .o_animated_number").toHaveCount(1);
+    expect(".o_kanban_counter .o_animated_number").toHaveCount(2);
 
     expect(".o_kanban_counter:last .o_animated_number").toHaveText("$3,722");
-    expect(".o_kanban_counter:first b").toHaveText("—");
-    expect(".o_kanban_counter:first b").toHaveAttribute(
-        "data-tooltip",
-        "Different currencies cannot be aggregated"
+    expect(".o_kanban_counter:first .o_animated_number").toHaveText("3,750?");
+    expect(".o_kanban_counter:first .o_animated_number").toHaveAttribute(
+        "title",
+        "Salary: different currencies cannot be aggregated"
     );
 });
 
@@ -9482,10 +9483,16 @@ test("progress bar with aggregates: activate bars (grouped by many2one)", async 
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
+                        <field name="float_field"/>
                     </t>
                 </templates>
             </kanban>`,
         groupBy: ["product_id"],
+    });
+
+    onRpc("partner", "web_read_group", ({ kwargs }) => {
+        // float_field is not in the progressbar, then never ask his aggregation
+        expect(kwargs.aggregates).not.toInclude("float_field:sum");
     });
 
     expect(getKanbanColumnTooltips(0)).toEqual(["2 yop", "1 gnap", "1 blip"]);
@@ -9658,8 +9665,6 @@ test("column progressbars on quick create with quick_create_view", async () => {
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "get_views",
         "onchange",
         "web_save",
@@ -9729,8 +9734,6 @@ test("progressbars and active filter with quick_create_view", async () => {
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "formatted_read_group",
         "web_search_read",
         "read_progress_bar",
@@ -10423,7 +10426,7 @@ test("ungrouped kanban with handle field", async () => {
     onRpc("web_search_read", ({ kwargs }) => {
         expect.step(`web_search_read: order: ${kwargs.order}`);
     });
-    onRpc("web_resequence", async ({ args }) => {
+    onRpc("web_resequence", ({ args }) => {
         expect(args[0]).toEqual([2, 1, 3, 4], {
             message: "should write the sequence in correct order",
         });
@@ -10688,16 +10691,11 @@ test("progressbar filter state is kept unchanged when domain is updated (records
         "web_read_group",
         "has_group",
         "web_search_read",
-        "web_search_read",
-        "web_search_read",
         "read_progress_bar",
         "read_progress_bar",
         "web_read_group",
-        "web_search_read",
         "read_progress_bar",
         "web_read_group",
-        "web_search_read",
-        "web_search_read",
     ]);
 });
 
@@ -10774,18 +10772,12 @@ test("progressbar filter state is kept unchanged when domain is updated (emptyin
         "web_read_group",
         "has_group",
         "web_search_read",
-        "web_search_read",
-        "web_search_read",
         "read_progress_bar",
         "read_progress_bar",
         "web_read_group",
         "web_search_read",
-        "web_search_read",
-        "web_search_read",
         "read_progress_bar",
         "web_read_group",
-        "web_search_read",
-        "web_search_read",
     ]);
 });
 
@@ -10849,8 +10841,6 @@ test("filtered column counters when dropping in non-matching record", async () =
         "web_read_group",
         "has_group",
         "web_search_read",
-        "web_search_read",
-        "web_search_read",
         "read_progress_bar",
         "web_save",
         "read_progress_bar",
@@ -10894,8 +10884,6 @@ test("filtered column is reloaded when dragging out its last record", async () =
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
     ]);
 
     // Apply an active filter
@@ -11331,8 +11319,6 @@ test("basic rendering with 2 groupbys", async () => {
         "get_views",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
     ]);
 });
 
@@ -11341,7 +11327,7 @@ test("basic rendering with a date groupby with a granularity", async () => {
 
     stepAllNetworkCalls();
     onRpc("web_read_group", ({ method, kwargs }) => {
-        expect(kwargs.aggregates).toEqual(["__count"]);
+        expect(kwargs.aggregates).toEqual([]);
         expect(kwargs.groupby).toEqual(["date:day"]);
     });
 
@@ -11369,8 +11355,6 @@ test("basic rendering with a date groupby with a granularity", async () => {
         "get_views",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
     ]);
 });
 
@@ -11635,8 +11619,6 @@ test("Color '200' (gray) can be used twice (for false value and another value) i
         "web_read_group",
         "has_group",
         "web_search_read",
-        "web_search_read",
-        "web_search_read",
         "read_progress_bar",
         "web_search_read",
         "read_progress_bar",
@@ -11729,8 +11711,6 @@ test("update field on which progress bars are computed", async () => {
         "web_read_group",
         "has_group",
         "web_search_read",
-        "web_search_read",
-        "web_search_read",
         "read_progress_bar",
         "web_save",
         "read_progress_bar",
@@ -11808,7 +11788,7 @@ test("click on the progressBar of a new column", async () => {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban on_create="quick_create">
+            <kanban default_group_by="product_id" on_create="quick_create">
                 <progressbar field="state" colors='{"abc": "success", "def": "warning", "ghi": "danger"}' />
                 <templates>
                     <div t-name="card">
@@ -11817,7 +11797,6 @@ test("click on the progressBar of a new column", async () => {
                     </div>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
         domain: [["id", ">", 0]],
     });
 
@@ -11846,9 +11825,8 @@ test("keep focus in cp when pressing arrowdown and no kanban card", async () => 
     await mountView({
         type: "kanban",
         resModel: "partner",
-        groupBy: ["product_id"],
         arch: `
-            <kanban on_create="quick_create">
+            <kanban default_group_by="product_id" on_create="quick_create">
                 <templates>
                     <t t-name="card">
                         <field name="display_name"/>
@@ -12096,14 +12074,13 @@ test("column quick create - title and placeholder", async function (assert) {
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <templates>
                     <t t-name="card">
                         <field name="int_field"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
 
     expect(".o_column_quick_create.o_quick_create_folded").toHaveProperty(
@@ -12233,8 +12210,6 @@ test("drag record to folded column, with progressbars", async () => {
         "read_progress_bar",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "web_save",
         "read_progress_bar",
         "formatted_read_group",
@@ -12295,8 +12270,6 @@ test("quick create record in grouped kanban in a form view dialog", async () => 
         "get_views",
         "web_read_group", // initial web_read_group
         "has_group",
-        "web_search_read", // initial search_read (first column)
-        "web_search_read", // initial search_read (second column)
         "onchange", // quick create
         "name_create", // should perform a name_create to create the record
         "get_views", // load views for form view dialog
@@ -12519,8 +12492,6 @@ test("d&d records grouped by m2o with m2o displayed in records", async () => {
         "get_views",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
     ]);
     expect(queryAllTexts(".o_kanban_record")).toEqual(["hello", "hello", "xmo", "xmo"]);
 
@@ -12639,8 +12610,6 @@ test("rerenders only once after resequencing records", async () => {
         "get_views",
         "web_read_group",
         "has_group",
-        "web_search_read",
-        "web_search_read",
         "web_save",
         "web_resequence",
         "web_save",
@@ -12664,6 +12633,7 @@ test("sample server: _mockWebReadGroup API", async () => {
         groups: [
             {
                 __count: 0,
+                __records: [],
                 state: false,
                 "date:month": ["2022-12-01", "December 2022"],
                 __extra_domain: [
@@ -12716,13 +12686,7 @@ test("scroll on group unfold and progressbar click", async () => {
         groupBy: ["product_id"],
     });
 
-    expect.verifySteps([
-        "get_views",
-        "read_progress_bar",
-        "web_read_group",
-        "has_group",
-        "web_search_read",
-    ]);
+    expect.verifySteps(["get_views", "read_progress_bar", "web_read_group", "has_group"]);
     queryOne(".o_content").style.maxHeight = "80px";
     on(".o_content", "scroll", () => expect.step("scrolled"));
 
@@ -12895,7 +12859,7 @@ test("Kanban: no reset of the groupby when a non-empty column is deleted", async
 
     // check availability of delete action in kanban header's config dropdown
     await toggleKanbanColumnActions(2);
-    expect(queryAll(".o_column_delete", { root: getKanbanColumnDropdownMenu(2) })).toHaveCount(1, {
+    expect(queryAll(".o_group_delete", { root: getKanbanColumnDropdownMenu(2) })).toHaveCount(1, {
         message: "should be able to delete the column",
     });
 
@@ -12988,6 +12952,31 @@ test("searchbar filters are displayed directly (with progressbar)", async () => 
 });
 
 test.tags("desktop");
+test(`searchbar in kanban view doesn't take focus after unselected all items`, async () => {
+    await mountView({
+        resModel: "partner",
+        type: "kanban",
+        arch: `
+            <kanban>
+                <templates>
+                    <t t-name="card">
+                        <field name="foo"/>
+                    </t>
+                </templates>
+            </kanban>`,
+    });
+    expect(`.o_searchview_input`).toBeFocused({
+        message: "The search input should have the focus",
+    });
+
+    await contains(`.o_kanban_record`).click({ altKey: true });
+    await contains(`.o_kanban_record.o_record_selected`).click();
+    expect(`.o_searchview_input`).not.toBeFocused({
+        message: "The search input shouldn't have the focus",
+    });
+});
+
+test.tags("desktop");
 test("group by properties and drag and drop", async () => {
     expect.assertions(7);
 
@@ -13020,34 +13009,41 @@ test("group by properties and drag and drop", async () => {
                 "properties.my_char": "aaa",
                 __extra_domain: [["properties.my_char", "=", "aaa"]],
                 __count: 1,
+                __records: [
+                    {
+                        id: 2,
+                        properties: [
+                            {
+                                name: "my_char",
+                                string: "My Char",
+                                type: "char",
+                                value: "aaa",
+                            },
+                        ],
+                    },
+                ],
             },
             {
                 "properties.my_char": "bbb",
                 __extra_domain: [["properties.my_char", "=", "bbb"]],
                 __count: 1,
+                __records: [
+                    {
+                        id: 3,
+                        properties: [
+                            {
+                                name: "my_char",
+                                string: "My Char",
+                                type: "char",
+                                value: "bbb",
+                            },
+                        ],
+                    },
+                ],
             },
         ],
         length: 3,
     }));
-    onRpc("web_search_read", ({ kwargs }) => {
-        const value = kwargs.domain[0][2];
-        return {
-            length: 1,
-            records: [
-                {
-                    id: value === "aaa" ? 2 : 3,
-                    properties: [
-                        {
-                            name: "my_char",
-                            string: "My Char",
-                            type: "char",
-                            value: value,
-                        },
-                    ],
-                },
-            ],
-        };
-    });
     onRpc("web_resequence", () => {
         expect.step("resequence");
         return [];
@@ -13228,7 +13224,7 @@ test("quick create a column by pressing enter when input is focused", async () =
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
@@ -13298,9 +13294,7 @@ test("Correct values for progress bar with toggling filter and slow RPC", async 
 test("group by numeric field (with aggregator)", async () => {
     onRpc("web_read_group", ({ kwargs }) => {
         expect(kwargs.groupby).toEqual(["int_field"]);
-        expect(kwargs.aggregates).toEqual(["__count", "float_field:sum"], {
-            message: "Don't aggregate int_field since it is grouped by itself",
-        });
+        expect(kwargs.aggregates).toEqual([]); // No progressbar - no aggregate needed
         expect.step("web_read_group");
     });
     await mountView({
@@ -13736,14 +13730,13 @@ test("groups will be scrolled to on unfold if outside of viewport", async () => 
         type: "kanban",
         resModel: "partner",
         arch: `
-            <kanban>
+            <kanban default_group_by="product_id">
                 <templates>
                     <t t-name="card">
                         <field name="foo"/>
                     </t>
                 </templates>
             </kanban>`,
-        groupBy: ["product_id"],
     });
     disableAnimations();
     expect(".o_content").toHaveProperty("scrollLeft", 0);
@@ -13805,7 +13798,7 @@ test("hide pager in the kanban view with sample data", async () => {
     });
 
     expect(".o_content").toHaveClass("o_view_sample_data");
-    expect(".o_cp_pager").not.toBeVisible();
+    expect(".o_cp_pager").not.toHaveCount();
 });
 
 test.tags("desktop");
@@ -13892,7 +13885,7 @@ test("click on New while kanban is loading", async () => {
 });
 
 test("click on New while kanban is loading (with quick create)", async () => {
-    onRpc("web_search_read", () => new Deferred());
+    onRpc("web_read_group", () => new Deferred());
     await mountView({
         arch: `
             <kanban on_create="quick_create">
@@ -13914,4 +13907,573 @@ test("click on New while kanban is loading (with quick create)", async () => {
 
     await createKanbanRecord();
     expect.verifySteps(["create record"]);
+});
+
+test(`kanban with custom cog action that has a confirmation target="new" action`, async () => {
+    const contextualAction = {
+        id: 80,
+        name: "Sort of confirmation dialog",
+        res_model: "partner",
+        context: "{}",
+        views: [[false, "form"]],
+        type: "ir.actions.act_window",
+        target: "new",
+    };
+    Partner._toolbar = {
+        action: [contextualAction],
+        print: [],
+    };
+    Partner._views = {
+        kanban: `
+            <kanban>
+                <t t-name="card">
+                    <field name="foo"/>
+                </t>
+            </kanban>`,
+        search: `<search/>`,
+        form: `
+            <form>
+                Are you sure blablabla
+                <footer>
+                    <button name="my_action" type="action" string="Do it"/>
+                </footer>
+            </form>`,
+    };
+    defineActions([
+        {
+            id: 1,
+            name: "Partner",
+            res_model: "partner",
+            views: [[false, "kanban"]],
+        },
+        {
+            id: 2,
+            name: "Partner",
+            res_model: "partner",
+            views: [[false, "form"]],
+            res_id: 1,
+            xml_id: "my_action",
+        },
+        contextualAction,
+    ]);
+
+    stepAllNetworkCalls();
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+    expect(".o_kanban_view").toHaveCount(1);
+
+    await keyDown("alt");
+    await contains(".o_kanban_record:nth-of-type(1)").click();
+    expect(".o_selection_box").toHaveCount(1);
+    await contains(`.o_cp_action_menus button:has(.fa-cog)`).click();
+    await contains(`.o-dropdown-item:contains(Sort of confirmation dialog)`).click();
+    expect(".o_dialog").toHaveCount(1);
+
+    await contains(".o_dialog footer button:contains(Do it)").click();
+    expect(".o_dialog").toHaveCount(0);
+    expect(".o_form_view").toHaveCount(1);
+
+    // should not reload the list view when confirming with Do it
+    expect.verifySteps([
+        "/web/webclient/translations",
+        "/web/webclient/load_menus",
+        "/web/action/load",
+        "get_views",
+        "web_search_read",
+        "has_group",
+        "/web/action/load",
+        "get_views",
+        "onchange",
+        "web_save",
+        "/web/action/load",
+        "get_views",
+        "web_read",
+    ]);
+});
+
+test(`cache web_read_group (no change)`, async () => {
+    let def;
+    onRpc("web_read_group", () => def);
+
+    Partner._views = {
+        "list,false": `<list><field name="foo"/></list>`,
+        "kanban,false": `
+            <kanban default_group_by="bar">
+                <templates>
+                    <t t-name="card">
+                        <field name="foo"/>
+                    </t>
+                </templates>
+            </kanban>`,
+        "search,false": `<search/>`,
+    };
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partners Action",
+            res_model: "partner",
+            views: [[false, "kanban"]],
+            search_view_id: [false, "search"],
+        },
+        {
+            id: 2,
+            name: "Another action",
+            res_model: "partner",
+            views: [[false, "list"]],
+            search_view_id: [false, "search"],
+        },
+    ]);
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+    expect(`.o_kanban_view`).toHaveCount(1);
+    expect(`.o_kanban_group`).toHaveCount(2);
+    expect(queryAllTexts(`.o_kanban_header`)).toEqual(["No\n(1)", "Yes\n(3)"]);
+
+    // execute another action to remove the kanban from the DOM
+    await getService("action").doAction(2);
+    expect(`.o_list_view`).toHaveCount(1);
+
+    // execute again action 1, but web_read_group is delayed
+    def = new Deferred();
+    await getService("action").doAction(1);
+    expect(`.o_kanban_view`).toHaveCount(1);
+    expect(`.o_kanban_group`).toHaveCount(2);
+    expect(queryAllTexts(`.o_kanban_header`)).toEqual(["No\n(1)", "Yes\n(3)"]);
+
+    // simulate the return of web_read_group => nothing should have changed
+    def.resolve();
+    await animationFrame();
+    expect(`.o_kanban_view`).toHaveCount(1);
+    expect(`.o_kanban_group`).toHaveCount(2);
+    expect(queryAllTexts(`.o_kanban_header`)).toEqual(["No\n(1)", "Yes\n(3)"]);
+});
+
+test(`cache web_read_group (change)`, async () => {
+    let def;
+    onRpc("web_read_group", () => def);
+
+    Partner._views = {
+        "list,false": `<list><field name="foo"/></list>`,
+        "kanban,false": `
+            <kanban default_group_by="int_field">
+                <templates>
+                    <t t-name="card">
+                        <field name="foo"/>
+                    </t>
+                </templates>
+            </kanban>`,
+        "search,false": `<search/>`,
+    };
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partners Action",
+            res_model: "partner",
+            views: [[false, "kanban"]],
+            search_view_id: [false, "search"],
+        },
+        {
+            id: 2,
+            name: "Another action",
+            res_model: "partner",
+            views: [[false, "list"]],
+            search_view_id: [false, "search"],
+        },
+    ]);
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+    expect(`.o_kanban_view`).toHaveCount(1);
+    expect(`.o_kanban_group`).toHaveCount(4);
+    expect(queryAllTexts(`.o_kanban_group .o_kanban_header`)).toEqual([
+        "-4\n(1)",
+        "9\n(1)",
+        "10\n(1)",
+        "17\n(1)",
+    ]);
+
+    // simulate the create of new records by someone else
+    MockServer.env.partner.create([{ int_field: 44 }, { int_field: -4 }]);
+
+    // execute another action to remove the kanban from the DOM
+    await getService("action").doAction(2);
+    expect(`.o_list_view`).toHaveCount(1);
+
+    // execute again action 1, but web_read_group is delayed
+    def = new Deferred();
+    await getService("action").doAction(1);
+    expect(`.o_kanban_view`).toHaveCount(1);
+    expect(`.o_kanban_group`).toHaveCount(4);
+    expect(queryAllTexts(`.o_kanban_group .o_kanban_header`)).toEqual([
+        "-4\n(1)",
+        "9\n(1)",
+        "10\n(1)",
+        "17\n(1)",
+    ]);
+
+    // simulate the return of web_read_group => the data should have been updated
+    def.resolve();
+    await animationFrame();
+    expect(`.o_kanban_view`).toHaveCount(1);
+    expect(`.o_kanban_group`).toHaveCount(5);
+    expect(queryAllTexts(`.o_kanban_group .o_kanban_header`)).toEqual([
+        "-4\n(2)",
+        "9\n(1)",
+        "10\n(1)",
+        "17\n(1)",
+        "44\n(1)",
+    ]);
+});
+
+test(`cache web_read_group (no data, no change)`, async () => {
+    let def;
+    onRpc("web_read_group", () => def);
+
+    Partner._records = [];
+    Partner._views = {
+        "list,false": `<list><field name="foo"/></list>`,
+        "kanban,false": `
+            <kanban default_group_by="product_id">
+                <templates>
+                    <t t-name="card">
+                        <field name="foo"/>
+                    </t>
+                </templates>
+            </kanban>`,
+        "search,false": `<search/>`,
+    };
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partners Action",
+            res_model: "partner",
+            views: [[false, "kanban"]],
+            search_view_id: [false, "search"],
+        },
+        {
+            id: 2,
+            name: "Another action",
+            res_model: "partner",
+            views: [[false, "list"]],
+            search_view_id: [false, "search"],
+        },
+    ]);
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+    expect(`.o_kanban_view .o_column_quick_create`).toHaveCount(1);
+    expect(`.o_kanban_view .o_kanban_stages_nocontent`).toHaveCount(1);
+
+    // execute another action to remove the kanban from the DOM
+    await getService("action").doAction(2);
+    expect(`.o_list_view`).toHaveCount(1);
+
+    // execute again action 1, but web_read_group is delayed
+    def = new Deferred();
+    await getService("action").doAction(1);
+    expect(`.o_kanban_view .o_column_quick_create`).toHaveCount(1);
+    expect(`.o_kanban_view .o_kanban_stages_nocontent`).toHaveCount(1);
+
+    // simulate the return of web_read_group => the sample data should still be displayed
+    def.resolve();
+    await animationFrame();
+    expect(`.o_kanban_view .o_column_quick_create`).toHaveCount(1);
+    expect(`.o_kanban_view .o_kanban_stages_nocontent`).toHaveCount(1);
+});
+
+test(`cache web_read_group (no data, change)`, async () => {
+    let def;
+    onRpc("web_read_group", () => def);
+
+    Partner._records = [];
+    Partner._views = {
+        "list,false": `<list><field name="foo"/></list>`,
+        "kanban,false": `
+            <kanban sample="1" default_group_by="product_id">
+                <templates>
+                    <t t-name="card">
+                        <field name="foo"/>
+                    </t>
+                </templates>
+            </kanban>`,
+        "search,false": `<search/>`,
+    };
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partners Action",
+            res_model: "partner",
+            views: [[false, "kanban"]],
+            search_view_id: [false, "search"],
+        },
+        {
+            id: 2,
+            name: "Another action",
+            res_model: "partner",
+            views: [[false, "list"]],
+            search_view_id: [false, "search"],
+        },
+    ]);
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+    expect(`.o_kanban_view .o_column_quick_create`).toHaveCount(1);
+    expect(`.o_kanban_view .o_kanban_stages_nocontent`).toHaveCount(1);
+
+    // simulate the create of new records by someone else
+    MockServer.env.partner.create([{ product_id: 3 }, { product_id: 5 }]);
+
+    // execute another action to remove the kanban from the DOM
+    await getService("action").doAction(2);
+    expect(`.o_list_view`).toHaveCount(1);
+
+    // execute again action 1, but web_read_group is delayed
+    def = new Deferred();
+    await getService("action").doAction(1);
+    expect(`.o_kanban_view .o_column_quick_create`).toHaveCount(1);
+    expect(`.o_kanban_view .o_kanban_stages_nocontent`).toHaveCount(1);
+
+    // simulate the return of web_read_group => the data should have been updated
+    def.resolve();
+    await animationFrame();
+    expect(`.o_kanban_view`).toHaveCount(1);
+    expect(`.o_kanban_group`).toHaveCount(2);
+    expect(queryAllTexts(`.o_kanban_group .o_kanban_header`)).toEqual(["hello\n(1)", "xmo\n(1)"]);
+});
+
+test(`cache web_read_group (group_expand: groups, then no group)`, async () => {
+    // this test simulates that we are on a grouped kanban, with the group_expand feature, i.e.
+    // empty groups are shown, and when we first go to the view, there are groups, but empty, so
+    // sample data is displayed. Then, when we come back, we retrieve the data from the cache, but
+    // the rpc returns no group, so the view must be properly updated.
+    let def;
+    let withGroups = true;
+    onRpc("web_read_group", async () => {
+        if (withGroups) {
+            return {
+                groups: [
+                    {
+                        __extra_domain: [["product_id", "=", 3]],
+                        __records: [],
+                        __count: 0,
+                        product_id: [3, "xphone"],
+                    },
+                ],
+                length: 1,
+            };
+        } else {
+            await def;
+            return { groups: [], length: 0 };
+        }
+    });
+
+    Partner._records = [];
+    Partner._views = {
+        "list,false": `<list><field name="foo"/></list>`,
+        "kanban,false": `
+            <kanban sample="1" default_group_by="product_id">
+                <templates>
+                    <t t-name="card">
+                        <field name="foo"/>
+                    </t>
+                </templates>
+            </kanban>`,
+        "search,false": `<search/>`,
+    };
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partners Action",
+            res_model: "partner",
+            views: [[false, "kanban"]],
+            search_view_id: [false, "search"],
+        },
+        {
+            id: 2,
+            name: "Another action",
+            res_model: "partner",
+            views: [[false, "list"]],
+            search_view_id: [false, "search"],
+        },
+    ]);
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+    expect(`.o_kanban_view .o_view_sample_data`).toHaveCount(1);
+    expect(`.o_kanban_view .o_kanban_group`).toHaveCount(1);
+
+    // execute another action to remove the kanban from the DOM
+    await getService("action").doAction(2);
+    expect(`.o_list_view`).toHaveCount(1);
+
+    // simulate the removal of the (only) empty group
+    withGroups = false;
+
+    // execute again action 1, but web_read_group is delayed
+    def = new Deferred();
+    await getService("action").doAction(1);
+    expect(`.o_kanban_view .o_view_sample_data`).toHaveCount(1);
+    expect(`.o_kanban_view .o_kanban_group`).toHaveCount(1);
+
+    // simulate the return of web_read_group => the data should have been updated
+    def.resolve();
+    await animationFrame();
+    expect(`.o_kanban_view`).toHaveCount(1);
+    expect(`.o_kanban_view .o_view_sample_data`).toHaveCount(0);
+    expect(`.o_kanban_view .o_column_quick_create`).toHaveCount(1);
+    expect(`.o_kanban_view .o_kanban_stages_nocontent`).toHaveCount(1);
+});
+
+test(`cache web_read_group (group_expand: groups, then more groups)`, async () => {
+    // this test simulates that we are on a grouped kanban, with the group_expand feature, i.e.
+    // empty groups are shown, and when we first go to the view, there are groups, but empty, so
+    // sample data is displayed. Then, when we come back, we retrieve the data from the cache, but
+    // the rpc returns more (or less, but still some) groups. Theoretically, we should remain in
+    // sample mode and display the updated groups. We do correctly display the groups, but the
+    // sample mode is left, because it is a quite complex usecase to deal with, and we don't think
+    // it would be worth the complexity. This test simply encodes the current behavior, that we may
+    // change in the future if we want to.
+    let def;
+    const groups = [
+        {
+            __extra_domain: [["product_id", "=", 3]],
+            __records: [],
+            __count: 0,
+            product_id: [3, "xphone"],
+        },
+    ];
+    onRpc("web_read_group", async () => {
+        await def;
+        return {
+            groups,
+            length: groups.length,
+        };
+    });
+
+    Partner._records = [];
+    Partner._views = {
+        "list,false": `<list><field name="foo"/></list>`,
+        "kanban,false": `
+            <kanban sample="1" default_group_by="product_id">
+                <templates>
+                    <t t-name="card">
+                        <field name="foo"/>
+                    </t>
+                </templates>
+            </kanban>`,
+        "search,false": `<search/>`,
+    };
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partners Action",
+            res_model: "partner",
+            views: [[false, "kanban"]],
+            search_view_id: [false, "search"],
+        },
+        {
+            id: 2,
+            name: "Another action",
+            res_model: "partner",
+            views: [[false, "list"]],
+            search_view_id: [false, "search"],
+        },
+    ]);
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+    expect(`.o_kanban_view .o_view_sample_data`).toHaveCount(1);
+    expect(`.o_kanban_view .o_kanban_group`).toHaveCount(1);
+
+    // execute another action to remove the kanban from the DOM
+    await getService("action").doAction(2);
+    expect(`.o_list_view`).toHaveCount(1);
+
+    // simulate the addition of another empty group
+    groups.push({
+        __extra_domain: [["product_id", "=", 5]],
+        __records: [],
+        __count: 0,
+        product_id: [5, "xpad"],
+    });
+
+    // execute again action 1, but web_read_group is delayed
+    def = new Deferred();
+    await getService("action").doAction(1);
+    expect(`.o_kanban_view .o_view_sample_data`).toHaveCount(1);
+    expect(`.o_kanban_view .o_kanban_group`).toHaveCount(1);
+
+    // simulate the return of web_read_group => the data should have been updated
+    def.resolve();
+    await animationFrame();
+    expect(`.o_kanban_view .o_view_sample_data`).toHaveCount(0); // would be ok to remain in sample
+    expect(`.o_kanban_view .o_kanban_group`).toHaveCount(2);
+});
+
+test(`cache web_read_group: less groups than in cache`, async () => {
+    // this test simulates that we are on a grouped kanban and the rpc returns less groups than we
+    // got from the cache. Those missing groups should be properly removed from the UI on update.
+    let def;
+    onRpc("web_read_group", () => def);
+
+    Partner._views = {
+        "list,false": `<list><field name="foo"/></list>`,
+        "kanban,false": `
+            <kanban sample="1" default_group_by="product_id">
+                <templates>
+                    <t t-name="card">
+                        <field name="foo"/>
+                    </t>
+                </templates>
+            </kanban>`,
+        "search,false": `<search/>`,
+    };
+
+    defineActions([
+        {
+            id: 1,
+            name: "Partners Action",
+            res_model: "partner",
+            views: [[false, "kanban"]],
+            search_view_id: [false, "search"],
+        },
+        {
+            id: 2,
+            name: "Another action",
+            res_model: "partner",
+            views: [[false, "list"]],
+            search_view_id: [false, "search"],
+        },
+    ]);
+
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(1);
+    expect(`.o_kanban_view .o_kanban_group`).toHaveCount(2);
+    expect(queryAllTexts(`.o_kanban_group .o_kanban_header`)).toEqual(["hello\n(2)", "xmo\n(2)"]);
+
+    // execute another action to remove the kanban from the DOM
+    await getService("action").doAction(2);
+    expect(`.o_list_view`).toHaveCount(1);
+
+    // simulate a move of records from first group to the second one
+    MockServer.env.partner.write([1, 3], { product_id: 5 });
+
+    // execute again action 1, but web_read_group is delayed
+    def = new Deferred();
+    await getService("action").doAction(1);
+    expect(`.o_kanban_view .o_kanban_group`).toHaveCount(2);
+    expect(queryAllTexts(`.o_kanban_group .o_kanban_header`)).toEqual(["hello\n(2)", "xmo\n(2)"]);
+
+    // simulate the return of web_read_group => the data should have been updated
+    def.resolve();
+    await animationFrame();
+    expect(`.o_kanban_view .o_kanban_group`).toHaveCount(1);
+    expect(queryAllTexts(`.o_kanban_group .o_kanban_header`)).toEqual(["xmo\n(4)"]);
 });

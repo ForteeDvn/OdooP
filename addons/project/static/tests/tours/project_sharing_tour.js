@@ -1,6 +1,6 @@
 import { delay } from "@odoo/hoot-dom";
 import { registry } from "@web/core/registry";
-import { stepUtils } from "@web_tour/tour_service/tour_utils";
+import { stepUtils } from "@web_tour/tour_utils";
 
 const projectSharingSteps = [...stepUtils.goToAppSteps("project.menu_main_pm", 'Go to the Project App.'), {
     trigger: ".o_kanban_record:contains(Project Sharing)",
@@ -22,9 +22,12 @@ const projectSharingSteps = [...stepUtils.goToAppSteps("project.menu_main_pm", '
     trigger: '.ui-autocomplete a.dropdown-item:contains("Georges")',
     run: "click",
 }, {
-    trigger: '.modal div[name="collaborator_ids"] div[name="access_mode"] select',
-    content: 'Select "Edit" as Access mode in the "Share Project" wizard.',
-    run: 'select "edit"',
+    trigger: '.modal div[name="collaborator_ids"] div[name="access_mode"] input',
+    content: 'Open Access mode selection dropdown.',
+    run: 'click',
+},{
+    trigger: '.o_select_menu_item:contains(Edit)',
+    run: 'click',
 }, {
     trigger: '.modal footer > button[name="action_share_record"]',
     content: 'Confirm the project sharing with this portal user.',
@@ -39,11 +42,13 @@ const projectSharingSteps = [...stepUtils.goToAppSteps("project.menu_main_pm", '
     run: function () {
         window.location.href = window.location.origin + '/my/projects';
     },
+    expectUnloadPage: true,
 }, {
     id: 'project_sharing_feature',
     trigger: 'table > tbody > tr a:has(span:contains(Project Sharing))',
     content: 'Select "Project Sharing" project to go to project sharing feature for this project.',
     run: "click",
+    expectUnloadPage: true,
 }, {
     trigger: '.o_project_sharing .o_kanban_renderer',
     content: 'Wait the project sharing feature be loaded',
@@ -148,6 +153,7 @@ registry.category("web_tour.tours").add("project_sharing_with_blocked_task_tour"
         trigger: 'table > tbody > tr a:has(span:contains("Project Sharing"))',
         content: 'Click on the portal project.',
         run: "click",
+        expectUnloadPage: true,
     }, {
         trigger: 'article.o_kanban_record',
         content: 'Click on the task',
@@ -171,6 +177,7 @@ registry.category("web_tour.tours").add("portal_project_sharing_tour_with_disall
             content:
                 'Select "Project Sharing" project to go to project sharing feature for this project.',
             run: "click",
+            expectUnloadPage: true,
         },
         {
             trigger: ".o_project_sharing",
@@ -211,7 +218,11 @@ registry.category("web_tour.tours").add("portal_project_sharing_tour_with_disall
 registry.category("web_tour.tours").add("test_04_project_sharing_chatter_message_reactions", {
     url: "/my/projects",
     steps: () => [
-        { trigger: "table > tbody > tr a:has(span:contains(Project Sharing))", run: "click" },
+        {
+            trigger: "table > tbody > tr a:has(span:contains(Project Sharing))",
+            run: "click",
+            expectUnloadPage: true,
+        },
         { trigger: ".o_project_sharing" },
         { trigger: ".o_kanban_record:contains('Test Task with messages')", run: "click" },
         { trigger: ".o-mail-Message" },
@@ -222,7 +233,11 @@ registry.category("web_tour.tours").add("test_04_project_sharing_chatter_message
 registry.category("web_tour.tours").add("portal_project_sharing_chatter_mention_users", {
     url: "/my/projects",
     steps: () => [
-        { trigger: "table > tbody > tr a:has(span:contains(Project Sharing))", run: "click" },
+        {
+            trigger: "table > tbody > tr a:has(span:contains(Project Sharing))",
+            run: "click",
+            expectUnloadPage: true,
+        },
         { trigger: ".o_project_sharing" },
         { trigger: ".o_kanban_record:contains('Test Task')", run: "click" },
         { trigger: ".o-mail-Composer-input", run: "edit @xxx" },

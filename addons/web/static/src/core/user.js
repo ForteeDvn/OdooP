@@ -198,6 +198,9 @@ export function _makeUser(session) {
             });
             Object.assign(settings, changedSettings);
         },
+        updateUserSettings(key, value) {
+            settings[key] = value;
+        },
         defaultCompany, // default company of the user, used if no cookie set
         allowedCompanies, // list of authorized companies for the user
         allowedCompaniesWithAncestors,
@@ -219,7 +222,7 @@ export function _makeUser(session) {
                 for (const companyId of companyIds) {
                     if (!newCompanyIds.includes(companyId)) {
                         newCompanyIds.push(companyId);
-                        addCompanies(allowedCompanies[companyId].child_ids);
+                        addCompanies(allowedCompanies.find((c) => c.id === companyId).child_ids);
                     }
                 }
             }
@@ -254,7 +257,9 @@ export const setLastConnectedUsers = (users) => {
     browser.localStorage.setItem(LAST_CONNECTED_USER_KEY, JSON.stringify(users.slice(0, 5)));
 };
 
-if (user.login && user.login !== "__system__") {
+if (!session.quick_login) {
+    browser.localStorage.removeItem(LAST_CONNECTED_USER_KEY);
+} else if (user.login && user.login !== "__system__") {
     const users = getLastConnectedUsers();
     const lastConnectedUsers = [
         {
@@ -268,3 +273,4 @@ if (user.login && user.login !== "__system__") {
     ];
     setLastConnectedUsers(lastConnectedUsers);
 }
+delete session.quick_login;

@@ -21,7 +21,7 @@ import re
 import tarfile
 import typing
 from collections import defaultdict, namedtuple
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from datetime import datetime
 from os.path import join
@@ -1014,17 +1014,25 @@ class TarFileWriter:
 
         self.tar.close()
 
-# Methods to export the translation file
-def trans_export(lang, modules, buffer, format, cr):
-    reader = TranslationModuleReader(cr, modules=modules, lang=lang)
-    writer = TranslationFileWriter(buffer, fileformat=format, lang=lang)
-    writer.write_rows(reader)
 
+# Methods to export the translation file
 # pylint: disable=redefined-builtin
-def trans_export_records(lang, model_name, ids, buffer, format, cr):
-    reader = TranslationRecordReader(cr, model_name, ids, lang=lang)
+def trans_export(lang, modules, buffer, format, env):
+    reader = TranslationModuleReader(env.cr, modules=modules, lang=lang)
+    if not reader:
+        return False
     writer = TranslationFileWriter(buffer, fileformat=format, lang=lang)
     writer.write_rows(reader)
+    return True
+
+
+def trans_export_records(lang, model_name, ids, buffer, format, env):
+    reader = TranslationRecordReader(env.cr, model_name, ids, lang=lang)
+    if not reader:
+        return False
+    writer = TranslationFileWriter(buffer, fileformat=format, lang=lang)
+    writer.write_rows(reader)
+    return True
 
 
 def _push(callback, term, source_line):
@@ -1159,6 +1167,9 @@ class TranslationReader:
         from odoo import api  # noqa: PLC0415
         self.env = api.Environment(cr, api.SUPERUSER_ID, {})
         self._to_translate = []
+
+    def __bool__(self):
+        return bool(self._to_translate)
 
     def __iter__(self):
         for module, source, name, res_id, ttype, comments, _record_id, value in self._to_translate:
@@ -1354,7 +1365,7 @@ class TranslationModuleReader(TranslationReader):
         modules = self._installed_modules if 'all' in self._modules else list(self._modules)
         xml_defined = set()
         for module in modules:
-            for filepath in get_datafile_translation_path(module, self.env):
+            for filepath in get_datafile_translation_path(module):
                 fileformat = os.path.splitext(filepath)[-1][1:].lower()
                 with file_open(filepath, mode='rb') as source:
                     for entry in translation_file_reader(source, fileformat=fileformat, module=module):
@@ -1470,6 +1481,11 @@ class TranslationModuleReader(TranslationReader):
                     # due to topdown, first iteration is in first level
                     break
 
+        IrModuleModule = self.env['ir.module.module']
+        for module in self._modules:
+            for translation in IrModuleModule._extract_resource_attachment_translations(module, self._lang):
+                self._push_translation(*translation)
+
 
 def DeepDefaultDict():
     return defaultdict(DeepDefaultDict)
@@ -1535,7 +1551,7 @@ class TranslationImporter:
     def _load(self, reader, lang, xmlids=None):
         if xmlids and not isinstance(xmlids, set):
             xmlids = set(xmlids)
-        valid_langs = get_base_langs(lang) + [lang]
+        valid_langs = get_base_langs(lang)
         for row in reader:
             if not row.get('value') or not row.get('src'):  # ignore empty translations
                 continue
@@ -1732,36 +1748,39 @@ def load_language(cr, lang):
     installer.lang_install()
 
 
-def get_base_langs(lang: str) -> str:
-    # properly get the base lang, including for exceptions like cr@latin and es_419
-    base_langs = [lang.split('_')[0]]
-    # Exception for Spanish locales: they have two bases, es and es_419:
-    if 'es' in base_langs and lang not in ('es_ES', 'es_419'):
-        base_langs.insert(1, 'es_419')
-    return base_langs
+def get_base_langs(lang: str) -> list[str]:
+    base_lang = lang.split('_', 1)[0]
+    langs = [base_lang]
+    # LAC (~non-peninsular) spanishes have a second base
+    if base_lang == 'es' and lang not in ('es_ES', 'es_419'):
+        langs.append('es_419')
+    # HK Chinese ~ Taiwan Chinese
+    if lang == 'zh_HK':
+        langs.append('zh_TW')
+    if lang != base_lang:
+        langs.append(lang)
+    return langs
 
 
-def get_po_paths(module_name: str, lang: str, env: Environment | None = None):
-    base_langs = get_base_langs(lang)
-    # Load the base as a fallback in case a translation is missing:
-    po_names = base_langs + [lang]
-    po_paths = [
+def get_po_paths(module_name: str, lang: str) -> Iterator[str]:
+    po_paths = (
         join(module_name, dir_, filename + '.po')
-        for filename in OrderedSet(po_names)
+        for filename in get_base_langs(lang)
         for dir_ in ('i18n', 'i18n_extra')
-    ]
+    )
     for path in po_paths:
         with suppress(FileNotFoundError):
-            yield file_path(path, env=env)
+            yield file_path(path)
 
 
-def get_datafile_translation_path(module_name: str, env: Environment | None = None):
-    from odoo.modules import get_manifest  # noqa: PLC0415
-    manifest = get_manifest(module_name)
+def get_datafile_translation_path(module_name: str) -> Iterator[str]:
+    from odoo.modules import Manifest  # noqa: PLC0415
+    # if we are importing a module, we have an env, hide warnings
+    manifest = Manifest.for_addon(module_name, display_warning=False) or {}
     for data_type in ('data', 'demo'):
         for path in manifest.get(data_type, ()):
             if path.endswith(('.xml', '.csv')):
-                yield file_path(join(module_name, path), env=env)
+                yield file_path(join(module_name, path))
 
 
 class CodeTranslations:

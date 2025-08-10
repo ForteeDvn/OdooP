@@ -6,23 +6,23 @@ from odoo.fields import Domain
 bypass_token = object()
 DOMAINS = {
     'res.company':
-        lambda rec, operator, value: [('id', 'in', rec.env['account.move.line']._where_calc([
+        lambda rec, operator, value: [('id', 'in', rec.env['account.move.line']._search([
             ('company_id.restrictive_audit_trail', operator, value),
-        ], active_test=False).subselect('company_id'))],
+        ], active_test=False, bypass_access=True).subselect('company_id'))],
     'account.move':
         lambda rec, operator, value: [('company_id.restrictive_audit_trail', operator, value)],
     'account.account':
         lambda rec, operator, value: [('used', operator, value), ('company_ids.restrictive_audit_trail', operator, value)],
     'account.tax':
-        lambda rec, operator, value: [('id', 'in', rec.env['account.move.line']._where_calc([
+        lambda rec, operator, value: [('id', 'in', rec.env['account.move.line']._search([
             ('tax_line_id', '!=', False),
             ('company_id.restrictive_audit_trail', operator, value),
-        ], active_test=False).subselect('tax_line_id'))],
+        ], active_test=False, bypass_access=True).subselect('tax_line_id'))],
     'res.partner':
-        lambda rec, operator, value: [('id', 'in', rec.env['account.move.line']._where_calc([
+        lambda rec, operator, value: [('id', 'in', rec.env['account.move.line']._search([
             ('partner_id', '!=', False),
             ('company_id.restrictive_audit_trail', operator, value),
-        ], active_test=False).subselect('partner_id'))],
+        ], active_test=False, bypass_access=True).subselect('partner_id'))],
     }
 
 
@@ -84,9 +84,9 @@ class MailMessage(models.Model):
             audit_log_preview = (title or '') + '\n'
             audit_log_preview += "\n".join(
                 "%(old_value)s ⇨ %(new_value)s (%(field)s)" % {
-                    'old_value': fmt_vals['oldValue']['value'],
-                    'new_value': fmt_vals['newValue']['value'],
-                    'field': fmt_vals['changedField'],
+                    'old_value': fmt_vals['oldValue'],
+                    'new_value': fmt_vals['newValue'],
+                    'field': fmt_vals['fieldInfo']['changedField'],
                 }
                 for fmt_vals in tracking_value_ids._tracking_value_format()
             )
@@ -161,12 +161,12 @@ class MailMessage(models.Model):
             operator in ('in', 'not in') and any(isinstance(v, str) for v in value)
         ):
             res_id_domain = [('res_id', 'in', self.env[model]._search([('display_name', operator, value)]))]
-        elif operator in ('any', 'not any'):
+        elif operator in ('any', 'not any', 'any!', 'not any!'):
             if isinstance(value, Domain):
                 query = self.env[model]._search(value)
             else:
                 query = value
-            res_id_domain = [('res_id', 'in' if operator == 'any' else 'not in', query)]
+            res_id_domain = [('res_id', 'in' if operator in ('any', 'any!') else 'not in', query)]
         elif operator in ('in', 'not in'):
             res_id_domain = [('res_id', operator, value)]
         else:

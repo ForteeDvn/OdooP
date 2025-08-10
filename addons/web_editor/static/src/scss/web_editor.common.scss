@@ -100,7 +100,7 @@ html, body {
     height: 100%;
 }
 
-pre {    
+pre {
     padding: map-get($spacers, 2) map-get($spacers, 3);
     border: $border-width solid $border-color;
     border-radius: $border-radius;
@@ -164,8 +164,6 @@ ul.o_checklist {
             cursor: pointer;
         }
         &.o_checked {
-            text-decoration: line-through;
-            opacity: 0.5;
             &::before {
                 content: "✓";
                 display: flex;
@@ -174,6 +172,19 @@ ul.o_checklist {
                 justify-content: center;
                 padding-left: 1px #{"/*rtl:ignore*/"};
                 padding-top: 1px;
+            }
+
+            &:has(ul, ol)::before {
+                opacity: 0.5;
+            }
+
+            &:not(:has(ul, ol)) {
+                text-decoration: line-through;
+                opacity: 0.5;
+            }
+            &:has(ul, ol) > :not(ul, ol) {
+                text-decoration: line-through;
+                opacity: 0.5;
             }
         }
     }
@@ -471,7 +482,7 @@ a.o_underline {
     &::before {
         transform: scale(-1, 1);
         content: "";
-        @include o-position-absolute($top: 0, $left: 50px);
+        @include o-position-absolute($top: 12px, $left: 40px);
         width: 100px;
         height: 150px;
         opacity: .5;
@@ -834,6 +845,27 @@ section, .oe_img_bg, [data-oe-shape-data] {
     // are not rendered (invisible) when inside a gradient.
     .fa {
         display: inherit;
+    }
+
+    %o-text-gradient-decoration {
+        background-size: 100% 0.1em;
+        background-repeat: repeat-x;
+        background-image: inherit !important;
+        text-decoration-color: transparent !important;
+        color: transparent;
+        caret-color: black;
+    }
+    * {
+        background-size: 0px;
+        background-image: inherit !important;
+    }
+    s:not(font[style*="-webkit-text-fill-color"] s) {
+        @extend %o-text-gradient-decoration;
+        background-position: 0 50%;
+    }
+    u:not(font[style*="-webkit-text-fill-color"] u) {
+        @extend %o-text-gradient-decoration;
+        background-position: 0 95%;
     }
 }
 

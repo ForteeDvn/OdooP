@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 import base64
@@ -19,73 +18,6 @@ from odoo.tools import html2plaintext, sql
 from odoo.tools.pdf import PdfFileReader
 
 _logger = logging.getLogger(__name__)
-
-
-class SlideSlidePartner(models.Model):
-    _name = 'slide.slide.partner'
-    _description = 'Slide / Partner decorated m2m'
-    _table = 'slide_slide_partner'
-    _rec_name = 'partner_id'
-
-    slide_id = fields.Many2one('slide.slide', string="Content", ondelete="cascade", index=True, required=True)
-    slide_category = fields.Selection(related='slide_id.slide_category')
-    channel_id = fields.Many2one(
-        'slide.channel', string="Channel",
-        related="slide_id.channel_id", store=True, index=True, ondelete='cascade')
-    partner_id = fields.Many2one('res.partner', index=True, required=True, ondelete='cascade')
-    vote = fields.Integer('Vote', default=0)
-    completed = fields.Boolean('Completed')
-    quiz_attempts_count = fields.Integer('Quiz attempts count', default=0)
-
-    _slide_partner_uniq = models.Constraint(
-        'unique(slide_id, partner_id)',
-        'A partner membership to a slide must be unique!',
-    )
-    _check_vote = models.Constraint(
-        'CHECK(vote IN (-1, 0, 1))',
-        'The vote must be 1, 0 or -1.',
-    )
-
-    @api.model_create_multi
-    def create(self, vals_list):
-        res = super().create(vals_list)
-        completed = res.filtered('completed')
-        if completed:
-            completed._recompute_completion()
-        return res
-
-    def write(self, values):
-        slides_completion_to_recompute = self.env['slide.slide.partner']
-        if 'completed' in values:
-            slides_completion_to_recompute = self.filtered(
-                lambda slide_partner: slide_partner.completed != values['completed'])
-
-        res = super().write(values)
-
-        if slides_completion_to_recompute:
-            slides_completion_to_recompute._recompute_completion()
-
-        return res
-
-    def _recompute_completion(self):
-        self.env['slide.channel.partner'].search([
-            ('channel_id', 'in', self.channel_id.ids),
-            ('partner_id', 'in', self.partner_id.ids),
-            ('member_status', 'not in', ('completed', 'invited'))
-        ])._recompute_completion()
-
-
-class SlideTag(models.Model):
-    """ Tag to search slides across channels. """
-    _name = 'slide.tag'
-    _description = 'Slide Tag'
-
-    name = fields.Char('Name', required=True, translate=True)
-
-    _slide_tag_unique = models.Constraint(
-        'UNIQUE(name)',
-        'A tag must be unique!',
-    )
 
 
 class SlideSlide(models.Model):
@@ -600,12 +532,13 @@ class SlideSlide(models.Model):
     def _compute_website_absolute_url(self):
         super()._compute_website_absolute_url()
 
-    @api.depends('website_absolute_url', 'is_published')
+    @api.depends('is_published')
     def _compute_website_share_url(self):
-        self.website_share_url = '#'
+        self.website_share_url = False
         for slide in self:
-            if slide.website_absolute_url != '#':
-                slide.website_share_url = f'{slide.website_absolute_url}/share'
+            if slide.id:  # ensure we can build the URL
+                base_url = slide.channel_id.get_base_url()
+                slide.website_share_url = '%s/slides/slide/%s/share' % (base_url, slide.id)
 
     @api.depends('channel_id.can_publish')
     def _compute_can_publish(self):
@@ -657,7 +590,8 @@ class SlideSlide(models.Model):
                 slide.channel_id.channel_partner_ids._recompute_completion()
         return slides
 
-    def write(self, values):
+    def write(self, vals):
+        values = vals
         if values.get('is_category'):
             values['is_preview'] = True
             values['is_published'] = True
@@ -703,7 +637,7 @@ class SlideSlide(models.Model):
         """Sets the sequence to zero so that it always lands at the beginning
         of the newly selected course as an uncategorized slide"""
         default = dict(default or {})
-        if 'slide.channel' not in self._context.get('__copy_data_seen', {}) and 'sequence' not in default:
+        if 'slide.channel' not in self.env.context.get('__copy_data_seen', {}) and 'sequence' not in default:
             default['sequence'] = 0
         return super().copy_data(default=default)
 
@@ -811,15 +745,6 @@ class SlideSlide(models.Model):
                 **kwargs,
             )
         return True
-
-    def _generate_signed_token(self, partner_id):
-        """ Lazy generate the acces_token and return it signed by the given partner_id
-            :rtype tuple (string, int)
-            :return (signed_token, partner_id)
-        """
-        if not self.access_token:
-            self.write({'access_token': self._default_access_token()})
-        return self._sign_token(partner_id)
 
     def _send_share_email(self, email, fullscreen):
         courses_without_templates = self.channel_id.filtered(lambda channel: not channel.share_slide_template_id)

@@ -7,7 +7,7 @@ import { localization } from "@web/core/l10n/localization";
 import { Pager } from "@web/core/pager/pager";
 import { evaluateBooleanExpr } from "@web/core/py_js/py";
 import { registry } from "@web/core/registry";
-import { useBus, useService } from "@web/core/utils/hooks";
+import { useAutofocus, useBus, useService } from "@web/core/utils/hooks";
 import { useSortable } from "@web/core/utils/sortable_owl";
 import { getTabableElements } from "@web/core/utils/ui";
 import { AGGREGATABLE_FIELD_TYPES, combineModifiers } from "@web/model/relational_model/utils";
@@ -27,15 +27,19 @@ import {
     Component,
     onMounted,
     onPatched,
+    onWillDestroy,
     onWillPatch,
     onWillRender,
     status,
     useExternalListener,
     useRef,
+    useState,
 } from "@odoo/owl";
 import { _t } from "@web/core/l10n/translation";
 import { exprToBoolean } from "@web/core/utils/strings";
 import { MOVABLE_RECORD_TYPES } from "@web/model/relational_model/dynamic_group_list";
+import { ActionHelper } from "@web/views/action_helper";
+import { GroupConfigMenu } from "@web/views/view_components/group_config_menu";
 
 /**
  * @typedef {import('@web/model/relational_model/dynamic_list').DynamicList} DynamicList
@@ -96,8 +100,19 @@ export class ListRenderer extends Component {
     static groupRowTemplate = "web.ListRenderer.GroupRow";
     static useMagicColumnWidths = true;
     static LONG_TOUCH_THRESHOLD = 400;
-    static components = { DropdownItem, Field, ViewButton, CheckBox, Dropdown, Pager, Widget };
+    static components = {
+        DropdownItem,
+        Field,
+        ViewButton,
+        CheckBox,
+        Dropdown,
+        Pager,
+        Widget,
+        ActionHelper,
+        GroupConfigMenu,
+    };
     static defaultProps = { allowSelectors: false, cycleOnTab: true };
+
     static props = [
         "activeActions?",
         "list",
@@ -171,6 +186,9 @@ export class ListRenderer extends Component {
             this.columns = this.getActiveColumns();
             this.withHandleColumn = this.columns.some((col) => col.widget === "handle");
         });
+        this.state = useState({ groupInput: false });
+        this.groupInputRef = useRef("groupInput");
+        useAutofocus({ refName: "groupInput" });
         let dataRowId;
         let dataGroupId;
         this.rootRef = useRef("root");
@@ -265,6 +283,10 @@ export class ListRenderer extends Component {
             this.lastEditedCell = null;
         });
         this.isRTL = localization.direction === "rtl";
+        this.dialogClose = [];
+        onWillDestroy(() => {
+            this.dialogClose.forEach((close) => close());
+        });
     }
 
     displaySaveNotification() {
@@ -388,6 +410,17 @@ export class ListRenderer extends Component {
 
     get activeActions() {
         return this.props.activeActions || {};
+    }
+
+    get canCreateGroup() {
+        const { archInfo, list, readonly } = this.props;
+        const { activeActions, defaultGroupBy } = archInfo;
+        return (
+            !readonly &&
+            activeActions.createGroup &&
+            list.groupByField.type === "many2one" &&
+            list.groupByField.name === defaultGroupBy?.[0]
+        );
     }
 
     get canResequenceRows() {
@@ -653,38 +686,32 @@ export class ListRenderer extends Component {
                     column.options.currency_field ||
                     this.fields[fieldName].currency_field ||
                     "currency_id";
-                if (!(currencyField in this.props.list.activeFields)) {
-                    aggregates[fieldName] = {
-                        help: _t("No currency provided"),
-                        value: "—",
-                    };
-                    continue;
-                }
-                if (this.props.list.isGrouped) {
-                    currencyId = values.find((v) => v[currencyField]?.length)?.[currencyField][0];
-                } else {
-                    currencyId = values[0][currencyField] && values[0][currencyField].id;
-                }
-                if (currencyId && func) {
-                    let sameCurrency;
-                    if (this.props.list.isGrouped) {
-                        sameCurrency = values.every(
-                            (value) =>
-                                value[currencyField].length === 0 ||
-                                (value[currencyField].length === 1 &&
-                                    currencyId === value[currencyField][0])
-                        );
+                if (currencyField in this.props.list.activeFields) {
+                    if (this.props.list.isGrouped && !this.props.list.selection.length) {
+                        currencyId = values.find((v) => v[currencyField]?.length)?.[
+                            currencyField
+                        ][0];
                     } else {
-                        sameCurrency = values.every(
-                            (value) => currencyId === value[currencyField].id
-                        );
+                        currencyId = values[0][currencyField] && values[0][currencyField].id;
                     }
-                    if (!sameCurrency) {
-                        aggregates[fieldName] = {
-                            help: _t("Different currencies cannot be aggregated"),
-                            value: "—",
-                        };
-                        continue;
+                    if (currencyId && func) {
+                        let sameCurrency;
+                        if (this.props.list.isGrouped && !this.props.list.selection.length) {
+                            sameCurrency = values.every(
+                                (value) =>
+                                    !value[currencyField] ||
+                                    value[currencyField].length === 0 ||
+                                    (value[currencyField].length === 1 &&
+                                        currencyId === value[currencyField][0])
+                            );
+                        } else {
+                            sameCurrency = values.every(
+                                (value) => currencyId === value[currencyField]?.id
+                            );
+                        }
+                        if (!sameCurrency) {
+                            currencyId = false;
+                        }
                     }
                 }
             }
@@ -698,25 +725,42 @@ export class ListRenderer extends Component {
                 if (currencyId) {
                     formatOptions.currencyId = currencyId;
                 }
-                aggregates[fieldName] = {
-                    help: attrs[func],
-                    value: formatter ? formatter(aggregatedValue, formatOptions) : aggregatedValue,
-                };
+                if (currencyId === false) {
+                    aggregates[fieldName] = {
+                        help: _t("Different currencies cannot be aggregated"),
+                        value: formatter
+                            ? formatter(aggregatedValue, formatOptions)
+                            : aggregatedValue,
+                        warning: true,
+                    };
+                } else {
+                    aggregates[fieldName] = {
+                        help: attrs[func],
+                        value: formatter
+                            ? formatter(aggregatedValue, formatOptions)
+                            : aggregatedValue,
+                    };
+                }
             }
         }
         return aggregates;
+    }
+
+    getGroupConfigMenuProps(group) {
+        return {
+            activeActions: this.props.activeActions,
+            configItems: registry.category("group_config_items").getEntries(),
+            deleteGroup: async () => await this.props.list.deleteGroups([group]),
+            dialogClose: this.dialogClose,
+            group,
+            list: this.props.list,
+        };
     }
 
     formatGroupAggregate(group, column) {
         const { widget, attrs } = column;
         const field = this.props.list.fields[column.name];
         const aggregateValue = group.aggregates[column.name];
-        if (aggregateValue === false) {
-            return {
-                help: _t("Different currencies cannot be aggregated"),
-                value: "—",
-            };
-        }
         if (
             !(column.name in group.aggregates) ||
             widget === "handle" ||
@@ -731,8 +775,16 @@ export class ListRenderer extends Component {
             digits: attrs.digits ? JSON.parse(attrs.digits) : field.digits,
             escape: true,
         };
-        if (field.type === "monetary" || widget === "monetary") {
-            formatOptions.currencyId = group.aggregates[field.currency_field][0];
+        if (field.type === "monetary") {
+            const currencies = group.aggregates[field.currency_field];
+            if (currencies.length > 1 && aggregateValue !== false) {
+                return {
+                    help: _t("Different currencies cannot be aggregated"),
+                    value: formatter ? formatter(aggregateValue, formatOptions) : aggregateValue,
+                    warning: true,
+                };
+            }
+            formatOptions.currencyId = currencies[0];
         }
         return {
             value: formatter ? formatter(aggregateValue, formatOptions) : aggregateValue,
@@ -991,18 +1043,21 @@ export class ListRenderer extends Component {
     // [ group name ][ aggregate cells  ][ pager]
     // TODO: move this somewhere, compute this only once (same result for each groups actually) ?
     getFirstAggregateIndex(group) {
+        const aggregates = group ? group.aggregates : this.aggregates;
         return this.columns.findIndex(
             (col) =>
-                col.name in group.aggregates &&
+                col.name in aggregates &&
                 col.widget !== "handle" &&
-                AGGREGATABLE_FIELD_TYPES.includes(col.fieldType)
+                AGGREGATABLE_FIELD_TYPES.includes(this.fields[col.name].type)
         );
     }
     getLastAggregateIndex(group) {
+        const aggregates = group ? group.aggregates : this.aggregates;
         const reversedColumns = [...this.columns].reverse(); // reverse is destructive
         const index = reversedColumns.findIndex(
             (col) =>
-                col.name in group.aggregates && AGGREGATABLE_FIELD_TYPES.includes(col.fieldType)
+                col.name in aggregates &&
+                AGGREGATABLE_FIELD_TYPES.includes(this.fields[col.name].type)
         );
         return index > -1 ? this.columns.length - index - 1 : -1;
     }
@@ -1322,6 +1377,29 @@ export class ListRenderer extends Component {
     }
 
     /**
+     * @param {KeyboardEvent} ev
+     */
+    onGroupInputKeydown(ev) {
+        const hotkey = getActiveHotkey(ev);
+        if (hotkey === "enter") {
+            ev.stopPropagation();
+            this.addNewGroup();
+        }
+        if (hotkey === "escape") {
+            ev.stopPropagation();
+            this.state.showGroupInput = false;
+        }
+    }
+
+    addNewGroup() {
+        this.state.showGroupInput = false;
+        const value = this.groupInputRef.el.value;
+        if (value) {
+            this.props.list.createGroup(value);
+        }
+    }
+
+    /**
      * @param {HTMLElement} row
      * @param {HTMLTableCellElement} cell
      */
@@ -1528,6 +1606,33 @@ export class ListRenderer extends Component {
         return false;
     }
 
+    editNextRecord(record, group) {
+        const list = this.props.list;
+        const topReCreate = this.props.editable === "top" && record.isNew;
+        const index = list.records.indexOf(record);
+        let futureRecord = list.records[index + 1];
+        if (topReCreate && index === 0) {
+            futureRecord = null;
+        }
+
+        if (!futureRecord && !this.canCreate) {
+            futureRecord = list.records[0];
+        }
+
+        if (futureRecord) {
+            list.leaveEditMode({ validate: true }).then((canProceed) => {
+                if (canProceed) {
+                    list.enterEditMode(futureRecord);
+                }
+            });
+        } else if (this.lastIsDirty || !record.canBeAbandoned || this.displayRowCreates) {
+            this.add({ group });
+        } else {
+            futureRecord = list.records.at(0);
+            list.enterEditMode(futureRecord);
+        }
+    }
+
     /**
      * @param {string} hotkey
      * @param {HTMLTableCellElement} cell
@@ -1621,28 +1726,7 @@ export class ListRenderer extends Component {
                 break;
             }
             case "enter": {
-                const index = list.records.indexOf(record);
-                let futureRecord = list.records[index + 1];
-                if (topReCreate && index === 0) {
-                    futureRecord = null;
-                }
-
-                if (!futureRecord && !this.canCreate) {
-                    futureRecord = list.records[0];
-                }
-
-                if (futureRecord) {
-                    list.leaveEditMode({ validate: true }).then((canProceed) => {
-                        if (canProceed) {
-                            list.enterEditMode(futureRecord);
-                        }
-                    });
-                } else if (this.lastIsDirty || !record.canBeAbandoned || this.displayRowCreates) {
-                    this.add({ group });
-                } else {
-                    futureRecord = list.records.at(0);
-                    list.enterEditMode(futureRecord);
-                }
+                this.editNextRecord(record, group);
                 break;
             }
             case "escape": {
@@ -1835,6 +1919,13 @@ export class ListRenderer extends Component {
     }
 
     /**
+     * @param {Group} group
+     */
+    showGroupConfigMenu(group) {
+        return group.value && ["many2one", "many2many"].includes(group.groupByField.type);
+    }
+
+    /**
      * Returns true if the focus was toggled inside the same cell.
      *
      * @param {string} hotkey
@@ -1845,7 +1936,7 @@ export class ListRenderer extends Component {
             return false;
         }
         const focusableEls = getTabableElements(cell).filter(
-            (el) => el === document.activeElement || ["INPUT", "TEXTAREA"].includes(el.tagName)
+            (el) => el === document.activeElement || ["INPUT", "BUTTON", "TEXTAREA"].includes(el.tagName)
         );
         const index = focusableEls.indexOf(document.activeElement);
         return (
@@ -1958,13 +2049,16 @@ export class ListRenderer extends Component {
      * @param {PointerEvent} ev
      */
     onGlobalClick(ev) {
-        if (!this.editedRecord) {
-            return; // there's no row in edition
+        if (!(this.editedRecord || this.state.showGroupInput)) {
+            return; // there's no row or group in edition
         }
 
         this.tableRef.el.querySelector("tbody").classList.remove("o_keyboard_navigation");
 
         const target = ev.target;
+        if (this.state.showGroupInput && this.groupInputRef.el !== target) {
+            this.state.showGroupInput = false;
+        }
         if (this.tableRef.el.contains(target) && target.closest(".o_data_row")) {
             // ignore clicks inside the table that are originating from a record row
             // as they are handled directly by the renderer.

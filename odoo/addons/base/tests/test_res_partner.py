@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 from contextlib import contextmanager
@@ -282,7 +281,7 @@ class TestPartner(TransactionCaseWithUserDemo):
         self.assertEqual(partners[0][1], 'B Raoul chirurgiens-dentistes.fr', 'Incorrect partner returned, should be the first active')
 
     def test_name_search_with_user(self):
-        """ Check name_search on partner, especially with domain based on auto_join
+        """ Check name_search on partner, especially with domain based on bypass_search_access
         user_ids field. Check specific SQL of name_search correctly handle joined tables. """
         test_partner = self.env['res.partner'].create({'name': 'Vlad the Impaler'})
         test_user = self.env['res.users'].create({'name': 'Vlad the Impaler', 'login': 'vlad', 'email': 'vlad.the.impaler@example.com'})
@@ -331,6 +330,45 @@ class TestPartner(TransactionCaseWithUserDemo):
         self.assertEqual(child_contact.with_context(lang='en_US').display_name, 'Parent, Other')
 
         self.assertEqual(child_contact.with_context(lang='fr_FR').display_name, 'Parent, Autre')
+
+    def test_main_user_id(self):
+        """Test main_user_id compute, including OdooBot special case and priority among several users."""
+        self.assertEqual(self.env.ref("base.partner_root").main_user_id, self.env.ref("base.user_root"))
+        partner = self.env["res.partner"].create({"name": "Test Partner"})
+        # archived users are ignored
+        self.env["res.users"].create(
+            {"active": False, "login": "archived_user", "partner_id": partner.id},
+        )
+        self.assertFalse(partner.main_user_id)
+        # portal users are taken as last resort
+        portal_user = self.env["res.users"].create(
+            {
+                "group_ids": [Command.set([self.ref("base.group_portal")])],
+                "login": "portal_user",
+                "partner_id": partner.id,
+            },
+        )
+        self.assertEqual(partner.main_user_id, portal_user)
+        # internal users are preferred over portal users
+        internal_user = self.env["res.users"].create(
+            {
+                "group_ids": [Command.set([self.ref("base.group_user")])],
+                "login": "internal_user",
+                "partner_id": partner.id,
+            },
+        )
+        self.assertEqual(partner.main_user_id, internal_user)
+        # smaller id is preferred when other conditions are the same to ensure determinism
+        self.env["res.users"].create(
+            {
+                "group_ids": [Command.set([self.ref("base.group_user")])],
+                "login": "internal_user_1d_2",
+                "partner_id": partner.id,
+            },
+        )
+        self.assertEqual(partner.main_user_id, internal_user)
+        # current user is always preferred
+        self.assertEqual(partner.with_user(portal_user).main_user_id, portal_user)
 
 
 @tagged('res_partner', 'res_partner_address')
@@ -1013,6 +1051,14 @@ class TestPartnerAddressCompany(TransactionCase):
         self.assertEqual(res_jetha, "Jethala\nPowder gali\nGokuldham Society", "name should contain comma separated name and address")
         res_bhide = test_partner_bhide.with_context(show_address=1).display_name
         self.assertEqual(res_bhide, "Atmaram Bhide", "name should contain only name if address is not available, without extra commas")
+
+        # Check that a child contact having no name shows the formatted display name as {parent_name} \t --{contact_type}--
+        test_partner_invoice = self.env['res.partner'].create({'parent_id': self.test_parent.id, 'type': 'invoice'})
+        self.assertEqual(
+            test_partner_invoice.with_context(formatted_display_name=True).display_name,
+            "GhostStep \t --Invoice--",
+            "Formatted display name should show parent name and type when child contact has no name",
+        )
 
     def test_accessibility_of_company_partner_from_branch(self):
         """ Check accessibility of company partner from branch. """

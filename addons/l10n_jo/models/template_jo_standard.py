@@ -14,8 +14,6 @@ class AccountChartTemplate(models.AbstractModel):
             'property_account_expense_id': 'jo_account_500101',
             'property_account_income_id': 'jo_account_400101',
             'property_stock_valuation_account_id': 'jo_account_100502',
-            'property_stock_account_input_categ_id': 'jo_account_100503',
-            'property_stock_account_output_categ_id': 'jo_account_100504',
             'property_stock_account_production_cost_id': 'jo_account_100505',
             'code_digits': '6',
         }
@@ -25,6 +23,7 @@ class AccountChartTemplate(models.AbstractModel):
         return {
             self.env.company.id: {
                 'account_fiscal_country_id': 'base.jo',
+                'tax_calculation_rounding_method': 'round_globally',
                 'bank_account_code_prefix': '1000',
                 'cash_account_code_prefix': '1009',
                 'transfer_account_code_prefix': '1001',

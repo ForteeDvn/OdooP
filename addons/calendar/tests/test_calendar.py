@@ -1,15 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
+import base64
+import freezegun
+
 from datetime import datetime, timedelta
 
 from odoo import fields, Command
 from odoo.tests import Form, new_test_user
 from odoo.addons.base.tests.common import SavepointCaseWithUserDemo
-
-import freezegun
-import pytz
-import re
-import base64
 
 
 class TestCalendar(SavepointCaseWithUserDemo):
@@ -75,154 +73,6 @@ class TestCalendar(SavepointCaseWithUserDemo):
         events = self.CalendarEvent.search(domain, order='start desc, name desc')
         self.assertEqual(list(events), [foo2, bar2, bar1, foo1])
 
-    def test_event_activity(self):
-        # ensure meeting activity type exists
-        meeting_act_type = self.env['mail.activity.type'].search([('category', '=', 'meeting')], limit=1)
-        if not meeting_act_type:
-            meeting_act_type = self.env['mail.activity.type'].create({
-                'name': 'Meeting Test',
-                'category': 'meeting',
-            })
-
-        # have a test model inheriting from activities
-        test_record = self.env['res.partner'].create({
-            'name': 'Test',
-        })
-        now = datetime.now()
-        test_user = self.user_demo
-        test_name, test_description, test_description2 = 'Test-Meeting', 'Test-Description', 'NotTest'
-        test_note, test_note2 = '<p>Test-Description</p>', '<p>NotTest</p>'
-
-        # create using default_* keys
-        test_event = self.env['calendar.event'].with_user(test_user).with_context(
-            default_res_model=test_record._name,
-            default_res_id=test_record.id,
-        ).create({
-            'name': test_name,
-            'description': test_description,
-            'start': fields.Datetime.to_string(now + timedelta(days=-1)),
-            'stop': fields.Datetime.to_string(now + timedelta(hours=2)),
-            'user_id': self.env.user.id,
-        })
-        self.assertEqual(test_event.res_model, test_record._name)
-        self.assertEqual(test_event.res_id, test_record.id)
-        self.assertEqual(len(test_record.activity_ids), 1)
-        self.assertEqual(test_record.activity_ids.summary, test_name)
-        self.assertEqual(test_record.activity_ids.note, test_note)
-        self.assertEqual(test_record.activity_ids.user_id, self.env.user)
-        self.assertEqual(test_record.activity_ids.date_deadline, (now + timedelta(days=-1)).date())
-
-        # updating event should update activity
-        test_event.write({
-            'name': '%s2' % test_name,
-            'description': test_description2,
-            'start': fields.Datetime.to_string(now + timedelta(days=-2)),
-            'user_id': test_user.id,
-        })
-        self.assertEqual(test_record.activity_ids.summary, '%s2' % test_name)
-        self.assertEqual(test_record.activity_ids.note, test_note2)
-        self.assertEqual(test_record.activity_ids.user_id, test_user)
-        self.assertEqual(test_record.activity_ids.date_deadline, (now + timedelta(days=-2)).date())
-
-        # update event with a description that have a special character and a new line
-        test_description3 = 'Test & <br> Description'
-        test_note3 = '<p>Test &amp; <br> Description</p>'
-        test_event.write({
-            'description': test_description3,
-        })
-
-        self.assertEqual(test_record.activity_ids.note, test_note3)
-
-        # deleting meeting should delete its activity
-        test_record.activity_ids.unlink()
-        self.assertEqual(self.env['calendar.event'], self.env['calendar.event'].search([('name', '=', test_name)]))
-
-        # create using active_model keys
-        test_event = self.env['calendar.event'].with_user(self.user_demo).with_context(
-            active_model=test_record._name,
-            active_id=test_record.id,
-        ).create({
-            'name': test_name,
-            'description': test_description,
-            'start': now + timedelta(days=-1),
-            'stop': now + timedelta(hours=2),
-            'user_id': self.env.user.id,
-        })
-        self.assertEqual(test_event.res_model, test_record._name)
-        self.assertEqual(test_event.res_id, test_record.id)
-        self.assertEqual(len(test_record.activity_ids), 1)
-
-    def test_event_activity_user_sync(self):
-        # ensure phonecall activity type exists
-        activty_type = self.env['mail.activity.type'].create({
-            'name': 'Call',
-            'category': 'phonecall'
-        })
-        activity = self.env['mail.activity'].create({
-            'summary': 'Call with Demo',
-            'activity_type_id': activty_type.id,
-            'note': 'Schedule call with Admin',
-            'res_model_id': self.env['ir.model']._get_id('res.partner'),
-            'res_id': self.env['res.partner'].create({'name': 'Test Partner'}).id,
-            'user_id': self.user_demo.id,
-        })
-        action_context = activity.action_create_calendar_event().get('context', {})
-        event_from_activity = self.env['calendar.event'].with_context(action_context).create({
-            'start': '2022-07-27 14:30:00',
-            'stop': '2022-07-27 16:30:00',
-        })
-        # Check that assignation of the activity hasn't changed, and event is having
-        # correct values set in attendee and organizer related fields
-        self.assertEqual(activity.user_id, self.user_demo)
-        self.assertEqual(event_from_activity.partner_ids, activity.user_id.partner_id)
-        self.assertEqual(event_from_activity.attendee_ids.partner_id, activity.user_id.partner_id)
-        self.assertEqual(event_from_activity.user_id, activity.user_id)
-
-    def test_activity_event_multiple_meetings(self):
-        # Creating multiple meetings from an activity creates additional activities
-        # ensure meeting activity type exists
-        meeting_act_type = self.env['mail.activity.type'].search([('category', '=', 'meeting')], limit=1)
-        if not meeting_act_type:
-            meeting_act_type = self.env['mail.activity.type'].create({
-                'name': 'Meeting Test',
-                'category': 'meeting',
-            })
-
-        # have a test model inheriting from activities
-        test_record = self.env['res.partner'].create({
-            'name': 'Test',
-        })
-
-        activity_id = self.env['mail.activity'].create({
-            'summary': 'Meeting with partner',
-            'activity_type_id': meeting_act_type.id,
-            'res_model_id': self.env['ir.model']._get_id('res.partner'),
-            'res_id': test_record.id,
-        })
-
-        calendar_action = activity_id.with_context(default_res_model='res.partner', default_res_id=test_record.id).action_create_calendar_event()
-        event_1 = self.env['calendar.event'].with_context(calendar_action['context']).create({
-            'name': 'Meeting 1',
-            'start': datetime(2025, 3, 10, 17),
-            'stop': datetime(2025, 3, 10, 22),
-        })
-
-        self.assertEqual(event_1.activity_ids, activity_id)
-
-        total_activities = self.env['mail.activity'].search_count(domain=[])
-
-        event_2 = self.env['calendar.event'].with_context(calendar_action['context']).create({
-            'name': 'Meeting 2',
-            'start': datetime(2025, 3, 11, 17),
-            'stop': datetime(2025, 3, 11, 22),
-        })
-        self.assertEqual(event_1.activity_ids, activity_id, "Event 1's activity should still be the first activity")
-        self.assertEqual(activity_id.calendar_event_id, event_1, "The first activity's event should still be event 1")
-        self.assertEqual(total_activities + 1, self.env['mail.activity'].search_count(domain=[]), "1 more activity record should have been created (by event 2)")
-        self.assertNotEqual(event_2.activity_ids, activity_id, "Event 2's activity should not be the first activity")
-        self.assertEqual(event_2.activity_ids.activity_type_id, activity_id.activity_type_id, "Event 2's activity should be the same activity type as the first activity")
-        self.assertEqual(test_record.activity_ids, activity_id | event_2.activity_ids, "Resource record should now have both activities")
-
     def test_event_allday(self):
         self.env.user.tz = 'Pacific/Honolulu'
 
@@ -273,74 +123,6 @@ class TestCalendar(SavepointCaseWithUserDemo):
         self.assertEqual(f.month_by, "date", "The default value should be displayed")
         self.assertEqual(f.end_type, "count", "The default value should be displayed")
         self.assertEqual(f.rrule_type, "weekly", "The default value should be displayed")
-
-    def test_event_activity_timezone(self):
-        activty_type = self.env['mail.activity.type'].create({
-            'name': 'Meeting',
-            'category': 'meeting'
-        })
-
-        activity_id = self.env['mail.activity'].create({
-            'summary': 'Meeting with partner',
-            'activity_type_id': activty_type.id,
-            'res_model_id': self.env['ir.model']._get_id('res.partner'),
-            'res_id': self.env['res.partner'].create({'name': 'A Partner'}).id,
-        })
-
-        calendar_event = self.env['calendar.event'].create({
-            'name': 'Meeting with partner',
-            'activity_ids': [(6, False, activity_id.ids)],
-            'start': '2018-11-12 21:00:00',
-            'stop': '2018-11-13 00:00:00',
-        })
-
-        # Check output in UTC
-        self.assertEqual(str(activity_id.date_deadline), '2018-11-12')
-
-        # Check output in the user's tz
-        # write on the event to trigger sync of activities
-        calendar_event.with_context({'tz': 'Australia/Brisbane'}).write({
-            'start': '2018-11-12 21:00:00',
-        })
-
-        self.assertEqual(str(activity_id.date_deadline), '2018-11-13')
-
-    def test_event_allday_activity_timezone(self):
-        # Covers use case of commit eef4c3b48bcb4feac028bf640b545006dd0c9b91
-        # Also, read the comment in the code at calendar.event._inverse_dates
-        activty_type = self.env['mail.activity.type'].create({
-            'name': 'Meeting',
-            'category': 'meeting'
-        })
-
-        activity_id = self.env['mail.activity'].create({
-            'summary': 'Meeting with partner',
-            'activity_type_id': activty_type.id,
-            'res_model_id': self.env['ir.model']._get_id('res.partner'),
-            'res_id': self.env['res.partner'].create({'name': 'A Partner'}).id,
-        })
-
-        calendar_event = self.env['calendar.event'].create({
-            'name': 'All Day',
-            'start': "2018-10-16 00:00:00",
-            'start_date': "2018-10-16",
-            'stop': "2018-10-18 00:00:00",
-            'stop_date': "2018-10-18",
-            'allday': True,
-            'activity_ids': [(6, False, activity_id.ids)],
-        })
-
-        # Check output in UTC
-        self.assertEqual(str(activity_id.date_deadline), '2018-10-16')
-
-        # Check output in the user's tz
-        # write on the event to trigger sync of activities
-        calendar_event.with_context({'tz': 'Pacific/Honolulu'}).write({
-            'start': '2018-10-16 00:00:00',
-            'start_date': '2018-10-16',
-        })
-
-        self.assertEqual(str(activity_id.date_deadline), '2018-10-16')
 
     @freezegun.freeze_time('2023-10-06 10:00:00')
     def test_event_creation_mail(self):
@@ -525,6 +307,77 @@ class TestCalendar(SavepointCaseWithUserDemo):
         })
         self.assertTrue(set(new_partners) == set(self.event_tech_presentation.videocall_channel_id.channel_partner_ids.ids), 'new partners must be invited to the channel')
 
+    def test_search_current_attendee_status(self):
+        """ Test searching for events based on the current user's attendance status. """
+        # Create a second user to ensure the filter is specific to the current user
+        user_test = new_test_user(self.env, login='user_test_calendar_filter')
+
+        # Create events with different attendee statuses for both users
+        event_accepted = self.env['calendar.event'].create({
+            'name': 'Event Demo Accepted',
+            'start': datetime(2025, 1, 1, 10, 0),
+            'stop': datetime(2025, 1, 1, 11, 0),
+            'attendee_ids': [
+                Command.create({'partner_id': self.user_demo.partner_id.id, 'state': 'accepted'}),
+                Command.create({'partner_id': user_test.partner_id.id, 'state': 'needsAction'}),
+            ]
+        })
+        event_declined = self.env['calendar.event'].create({
+            'name': 'Event Demo Declined',
+            'start': datetime(2025, 1, 2, 10, 0),
+            'stop': datetime(2025, 1, 2, 11, 0),
+            'attendee_ids': [
+                Command.create({'partner_id': self.user_demo.partner_id.id, 'state': 'declined'}),
+                Command.create({'partner_id': user_test.partner_id.id, 'state': 'accepted'}),
+            ]
+        })
+        event_tentative = self.env['calendar.event'].create({
+            'name': 'Event Demo Tentative',
+            'start': datetime(2025, 1, 3, 10, 0),
+            'stop': datetime(2025, 1, 3, 11, 0),
+            'attendee_ids': [
+                Command.create({'partner_id': self.user_demo.partner_id.id, 'state': 'tentative'}),
+                Command.create({'partner_id': user_test.partner_id.id, 'state': 'declined'}),
+            ]
+        })
+        event_other_user = self.env['calendar.event'].create({
+            'name': 'Event Other User Only',
+            'start': datetime(2025, 1, 4, 10, 0),
+            'stop': datetime(2025, 1, 4, 11, 0),
+            'attendee_ids': [
+                Command.create({'partner_id': user_test.partner_id.id, 'state': 'accepted'}),
+            ]
+        })
+
+        # Perform searches as the demo user and assert the results
+        CalendarEvent_Demo = self.env['calendar.event'].with_user(self.user_demo)
+
+        # Search for 'Yes' (accepted)
+        accepted_events = CalendarEvent_Demo.search([('current_status', '=', 'accepted')])
+        self.assertEqual(accepted_events, event_accepted, "Should find only the event where the demo user has accepted.")
+
+        # Search for 'No' (declined)
+        declined_events = CalendarEvent_Demo.search([('current_status', '=', 'declined')])
+        self.assertEqual(declined_events, event_declined, "Should find only the event where the demo user has declined.")
+
+        # Search for 'Maybe' (tentative)
+        tentative_events = CalendarEvent_Demo.search([('current_status', '=', 'tentative')])
+        self.assertEqual(tentative_events, event_tentative, "Should find only the event where the demo user is tentative.")
+
+        # Search for events where status is not 'No' (declined)
+        not_declined_events = CalendarEvent_Demo.search([('current_status', '!=', 'declined')])
+        self.assertIn(event_accepted, not_declined_events, "Accepted events should be in the result.")
+        self.assertIn(event_tentative, not_declined_events, "Tentative events should be in the result.")
+        self.assertNotIn(event_declined, not_declined_events, "Declined events should NOT be in the result.")
+        self.assertNotIn(event_other_user, not_declined_events, "Events where the user is not an attendee should NOT be in the result.")
+
+        # Search using the 'in' operator
+        in_events = CalendarEvent_Demo.search([('current_status', 'in', ['accepted', 'tentative'])])
+        self.assertEqual(len(in_events), 2, "Should find two events for 'accepted' or 'tentative'.")
+        self.assertIn(event_accepted, in_events, "Should find the accepted event in the 'in' search.")
+        self.assertIn(event_tentative, in_events, "Should find the tentative event in the 'in' search.")
+
+
     def test_event_duplication_allday(self):
         """Test that a calendar event is successfully duplicated with dates."""
         # Create an event
@@ -583,3 +436,26 @@ class TestCalendar(SavepointCaseWithUserDemo):
         channel_member_2 = self.event_tech_presentation.videocall_channel_id.channel_member_ids[1]
         channel_member._rtc_join_call()
         self.assertFalse(channel_member_2.rtc_inviting_session_id)
+
+    def test_calendar_res_id_fallback_when_res_id_is_0(self):
+        user_admin = self.env.ref('base.user_admin')
+        context_defaults = {
+            'default_res_model': user_admin._name,
+            'default_res_id': user_admin.id,
+        }
+
+        self.env['mail.activity.type'].create({
+            'name': 'Meeting',
+            'category': 'meeting'
+        })
+
+        event = self.env['calendar.event'].with_user(user_admin).with_context(**context_defaults).create({
+            'name': 'All Day',
+            'start': "2018-10-16 00:00:00",
+            'start_date': "2018-10-16",
+            'stop': "2018-10-18 00:00:00",
+            'stop_date': "2018-10-18",
+            'allday': True,
+            'res_id': 0,
+        })
+        self.assertTrue(event.res_id)

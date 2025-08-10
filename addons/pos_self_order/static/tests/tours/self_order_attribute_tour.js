@@ -2,6 +2,7 @@ import { registry } from "@web/core/registry";
 import * as Utils from "@pos_self_order/../tests/tours/utils/common";
 import * as CartPage from "@pos_self_order/../tests/tours/utils/cart_page_util";
 import * as ProductPage from "@pos_self_order/../tests/tours/utils/product_page_util";
+import * as LandingPage from "@pos_self_order/../tests/tours/utils/landing_page_util";
 
 registry.category("web_tour.tours").add("self_attribute_selector", {
     steps: () => [
@@ -29,10 +30,10 @@ registry.category("web_tour.tours").add("self_attribute_selector", {
             { name: "Fabric", value: "Leather" },
         ]),
         CartPage.checkProduct("Desk Organizer", "8.17", "1"),
-        Utils.clickBtn("Pay"),
+        Utils.clickBtn("Order"),
         Utils.clickBtn("Ok"),
         Utils.clickBtn("My Order"),
-        Utils.clickBtn("Pay"),
+        Utils.clickBtn("Order"),
         Utils.clickBtn("Ok"),
         Utils.checkIsNoBtn("Order Now"),
     ],
@@ -60,16 +61,18 @@ registry.category("web_tour.tours").add("selfAlwaysAttributeVariants", {
         ProductPage.clickProduct("Chair"),
         ...ProductPage.setupAttribute([{ name: "Color", value: "White" }]),
         Utils.clickBtn("Checkout"),
-        CartPage.checkProduct("Chair (White)", "10", "1"),
+        CartPage.checkProduct("Chair", "10", "1"),
+        CartPage.checkAttribute("Chair", [{ name: "Color", value: "White" }]),
         CartPage.clickBack(),
         ProductPage.clickProduct("Chair"),
         ...ProductPage.setupAttribute([{ name: "Color", value: "Red" }]),
         Utils.clickBtn("Checkout"),
-        CartPage.checkProduct("Chair (Red)", "15", "1"),
-        Utils.clickBtn("Pay"),
+        CartPage.checkProduct("Chair", "15", "1"),
+        CartPage.checkAttribute("Chair", [{ name: "Color", value: "Red" }]),
+        Utils.clickBtn("Order"),
         Utils.clickBtn("Ok"),
         Utils.clickBtn("My Order"),
-        Utils.clickBtn("Pay"),
+        Utils.clickBtn("Order"),
         Utils.clickBtn("Ok"),
         Utils.checkIsNoBtn("Order Now"),
     ],
@@ -78,9 +81,9 @@ registry.category("web_tour.tours").add("selfAlwaysAttributeVariants", {
 registry.category("web_tour.tours").add("self_order_product_info", {
     steps: () => [
         Utils.clickBtn("Order Now"),
+        LandingPage.selectLocation("Test-In"),
         {
-            trigger:
-                ".self_order_product_card:contains('Product Info Test') .product-information-tag",
+            trigger: ".o_self_product_box:contains('Product Info Test') .product_info_icon",
             run: "click",
         },
         {

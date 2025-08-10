@@ -1,16 +1,18 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
-from base64 import b64encode
+from base64 import b64encode, b64decode
 from collections import defaultdict
 from datetime import datetime
 import logging
 from lxml import etree
+import re
 import uuid
 
 from odoo import _, api, Command, fields, models, modules
 from odoo.addons.base.models.ir_qweb_fields import Markup, nl2br, nl2br_enclose
 from odoo.addons.account_edi_proxy_client.models.account_edi_proxy_user import AccountEdiProxyError
 from odoo.addons.l10n_it_edi.models.account_payment_method_line import L10N_IT_PAYMENT_METHOD_SELECTION
+from odoo.addons.l10n_it_edi.tools.remove_signature import remove_signature
 from odoo.exceptions import LockError, UserError
 from odoo.tools import cleanup_xml_node, float_compare, float_is_zero, float_repr, html2plaintext
 from odoo.tools.sql import column_exists, create_column
@@ -19,6 +21,7 @@ _logger = logging.getLogger(__name__)
 
 
 WAITING_STATES = ('being_sent', 'processing', 'forward_attempt')
+FATTURAPA_FILENAME_RE = "[A-Z]{2}[A-Za-z0-9]{2,28}_[A-Za-z0-9]{0,5}.((?i:xml.p7m|xml))"
 
 
 # -------------------------------------------------------------------------
@@ -79,12 +82,7 @@ class AccountMove(models.Model):
     )
     l10n_it_edi_transaction = fields.Char(copy=False, string="FatturaPA Transaction")
     l10n_it_edi_attachment_file = fields.Binary(copy=False, attachment=True)
-    l10n_it_edi_attachment_id = fields.Many2one(
-        comodel_name='ir.attachment',
-        string="FatturaPA Attachment",
-        compute=lambda self: self._compute_linked_attachment_id('l10n_it_edi_attachment_id', 'l10n_it_edi_attachment_file'),
-        depends=['l10n_it_edi_attachment_file'],
-    )
+    l10n_it_edi_attachment_name = fields.Char(string="FatturaPA Attachment")
     l10n_it_edi_proxy_mode = fields.Selection(related="company_id.l10n_it_edi_proxy_user_id.edi_mode", depends=['company_id'])
     l10n_it_edi_button_label = fields.Char(compute="_compute_l10n_it_edi_button_label")
     l10n_it_edi_is_self_invoice = fields.Boolean(compute="_compute_l10n_it_edi_is_self_invoice")
@@ -252,29 +250,80 @@ class AccountMove(models.Model):
         for move in self:
             move.show_reset_to_draft_button = not move.l10n_it_edi_transaction and move.show_reset_to_draft_button
 
+    def _get_xml_tree(self, file_data):
+        """ Some FatturaPA XMLs need to be parsed with `recover=True`,
+            and some have signatures that need to be removed prior to parsing.
+        """
+        # EXTENDS 'account'
+        res = super()._get_xml_tree(file_data)
+
+        # If the file was not correctly parsed, retry parsing it.
+        if res is None and self._is_l10n_it_edi_import_file(file_data):
+            def parse_xml(parser, name, content):
+                try:
+                    return etree.fromstring(content, parser)
+                except (etree.ParseError, ValueError) as e:
+                    _logger.info("XML parsing of %s failed: %s", name, e)
+
+            parser = etree.XMLParser(recover=True, resolve_entities=False)
+            xml_tree = parse_xml(parser, file_data['name'], file_data['raw'])
+            xml_tree = (
+                xml_tree if xml_tree is not None else
+                # The file may have a Cades signature, so we try removing it.
+                parse_xml(parser, file_data['name'], remove_signature(file_data['raw']))
+            )
+            if xml_tree is None:
+                _logger.info("Italian EDI invoice file %s cannot be decoded.", file_data['name'])
+            return xml_tree
+
+        return res
+
+    def _is_l10n_it_edi_import_file(self, file_data):
+        is_xml = (
+            file_data['name'].endswith('.xml')
+            or file_data['mimetype'].endswith('/xml')
+            or 'text/plain' in file_data['mimetype']
+            and file_data['raw']
+            and file_data['raw'].startswith(b'<?xml'))
+        is_p7m = file_data['mimetype'] == 'application/pkcs7-mime'
+        return (is_xml or is_p7m) and re.search(FATTURAPA_FILENAME_RE, file_data['name'])
+
+    def _get_import_file_type(self, file_data):
+        """ Identify FatturaPA XML and P7M files. """
+        # EXTENDS 'account'
+        if self._is_l10n_it_edi_import_file(file_data) and file_data['xml_tree'] is not None:
+            return 'l10n_it.fatturapa'
+        return super()._get_import_file_type(file_data)
+
+    def _unwrap_attachment(self, file_data, recurse=True):
+        """ Divide a FatturaPA file into constituent invoices and create a new attachment for each invoice after the first. """
+        # EXTENDS 'account'
+        if file_data['import_file_type'] != 'l10n_it.fatturapa':
+            return super()._unwrap_attachment(file_data, recurse)
+
+        embedded = self._split_xml_into_new_attachments(file_data, tag='FatturaElettronicaBody')
+        if embedded and recurse:
+            embedded.extend(self._unwrap_attachments(embedded, recurse=True))
+        return embedded
+
     def _get_edi_decoder(self, file_data, new=False):
         # EXTENDS 'account'
-        if file_data['type'] == 'l10n_it_edi':
-            return self._l10n_it_edi_import_invoice
-        return super()._get_edi_decoder(file_data, new=new)
+        if file_data['import_file_type'] == 'l10n_it.fatturapa':
+            # Italy needs a custom order in prediction, since prediction generally deduces taxes
+            # from products, while in Italian EDI, taxes are generally explicited in the XML file
+            # while the product may not be labelled exactly the same as in the database.
+            def decoder(invoice, file_data, new=False):
+                self.with_context(disable_onchange_name_predictive=True)._l10n_it_edi_import_invoice(invoice, file_data, new)
+            return {
+                'priority': 20,
+                'decoder': decoder,
+            }
+        return super()._get_edi_decoder(file_data, new)
 
     def _post(self, soft=True):
         # EXTENDS 'account'
         self.with_context(skip_is_manually_modified=True).write({'l10n_it_edi_header': False})
         return super()._post(soft)
-
-    def _extend_with_attachments(self, attachments, new=False):
-        result = False
-        # Prediction is an enterprise feature.
-        if self._is_prediction_enabled():
-            # Italy needs a custom order in prediction, since prediction generally deduces taxes
-            # from products, while in Italian EDI, taxes are generally explicited in the XML file
-            # while the product may not be labelled exactly the same as in the database
-            l10n_it_attachments = attachments.filtered(lambda rec: rec._is_l10n_it_edi_import_file())
-            if l10n_it_attachments:
-                attachments = attachments - l10n_it_attachments
-                result = super(AccountMove, self.with_context(disable_onchange_name_predictive=True))._extend_with_attachments(l10n_it_attachments, new)
-        return result or super()._extend_with_attachments(attachments, new)
 
     def _get_fields_to_detach(self):
         # EXTENDS account
@@ -321,9 +370,10 @@ class AccountMove(models.Model):
             }
 
         attachment_vals = self._l10n_it_edi_get_attachment_values(pdf_values=None)
-        self.env['ir.attachment'].create(attachment_vals)
-        self.invalidate_recordset(fnames=['l10n_it_edi_attachment_id', 'l10n_it_edi_attachment_file'])
-        self.message_post(attachment_ids=self.l10n_it_edi_attachment_id.ids)
+        self.l10n_it_edi_attachment_file = b64encode(attachment_vals['raw'])
+        self.l10n_it_edi_attachment_name = attachment_vals['name']
+        self.invalidate_recordset(fnames=['l10n_it_edi_attachment_name', 'l10n_it_edi_attachment_file'])
+        self.message_post(attachments=[(self.l10n_it_edi_attachment_name, attachment_vals['raw'])])
         self._l10n_it_edi_send({self: attachment_vals})
         self.is_move_sent = True
 
@@ -345,18 +395,18 @@ class AccountMove(models.Model):
         # EXTENDS 'account'
         self.ensure_one()
         if filetype == 'fatturapa':
-            if fatturapa_attachment := self.l10n_it_edi_attachment_id:
+            if fatturapa_attachment := self.l10n_it_edi_attachment_file:
                 return {
-                    'filename': fatturapa_attachment.name,
+                    'filename': self.l10n_it_edi_attachment_name,
                     'filetype': 'xml',
-                    'content': fatturapa_attachment.raw,
+                    'content': b64decode(fatturapa_attachment),
                 }
         return super()._get_invoice_legal_documents(filetype, allow_fallback=allow_fallback)
 
     def get_extra_print_items(self):
         # EXTENDS 'account' - add possibility to download all FatturaPA XML files
         print_items = super().get_extra_print_items()
-        if self.l10n_it_edi_attachment_id:
+        if self.filtered('l10n_it_edi_attachment_file'):
             print_items.append({
                 'key': 'download_xml_fatturapa',
                 'description': _('XML FatturaPA'),
@@ -365,7 +415,7 @@ class AccountMove(models.Model):
         return print_items
 
     def action_invoice_download_fatturapa(self):
-        if invoices_with_fatturapa := self.filtered('l10n_it_edi_attachment_id'):
+        if invoices_with_fatturapa := self.filtered('l10n_it_edi_attachment_file'):
             return {
                 'type': 'ir.actions.act_url',
                 'url': f'/account/download_invoice_documents/{",".join(map(str, invoices_with_fatturapa.ids))}/fatturapa',
@@ -408,7 +458,9 @@ class AccountMove(models.Model):
                     downpayment_moves_description = ', '.join(downpayment_moves.mapped('name'))
                     sep = ', ' if description else ''
                     description = f"{description}{sep}{downpayment_moves_description}"
-            description = description or "NO NAME"
+            # Workaround: remove line breaks due to Tax Agency portal bug.
+            # This deviates from Odoo's standard behavior and must be reviewed if the issue gets fixed.
+            description = description and description.replace('\n', ' ').strip() or "NO NAME"
 
             # Price unit.
             if quantity:
@@ -504,6 +556,8 @@ class AccountMove(models.Model):
 
     @api.model
     def _l10n_it_edi_grouping_function_base_lines(self, base_line, tax_data):
+        if not tax_data:
+            return None
         tax = tax_data['tax']
         return {
             'tax_amount_field': -23.0 if tax.amount == -11.5 else tax.amount,
@@ -513,6 +567,8 @@ class AccountMove(models.Model):
 
     @api.model
     def _l10n_it_edi_grouping_function_tax_lines(self, base_line, tax_data):
+        if not tax_data:
+            return None
         tax = tax_data['tax']
 
         if tax._l10n_it_is_split_payment():
@@ -535,8 +591,26 @@ class AccountMove(models.Model):
 
     @api.model
     def _l10n_it_edi_grouping_function_total(self, base_line, tax_data):
+        if not tax_data:
+            return None
         skip = tax_data['is_reverse_charge'] or self._l10n_it_edi_is_neg_split_payment(tax_data)
         return not skip
+
+    def _prepare_product_base_line_for_taxes_computation(self, product_line):
+        """
+            Prepares tax base line. Rounding lines must appear in the XML,
+            so they are converted to regular lines with tax exemption code ('N2.2').
+        """
+        base_line = super()._prepare_product_base_line_for_taxes_computation(product_line)
+
+        if product_line.display_type == 'rounding':
+            base_line.update({
+                'quantity': 1,
+                'price_unit': -product_line.amount_currency,
+                'tax_ids': self._l10n_it_edi_search_tax_for_import(self.company_id, 0.0, l10n_it_exempt_reason='N2.2'),
+            })
+
+        return base_line
 
     def _l10n_it_edi_get_values(self, pdf_values=None):
         self.ensure_one()
@@ -552,9 +626,9 @@ class AccountMove(models.Model):
         convert_to_euros = self.currency_id.name != 'EUR'
 
         # Base lines.
-        base_amls = self.line_ids.filtered(lambda x: x.display_type == 'product')
+        base_amls = self.line_ids.filtered(lambda x: x.display_type == 'product' or x.display_type == 'rounding')
         base_lines = [self._prepare_product_base_line_for_taxes_computation(x) for x in base_amls]
-        tax_amls = self.line_ids.filtered(lambda x: x.display_type == 'tax')
+        tax_amls = self.line_ids.filtered('tax_repartition_line_id')
         tax_lines = [self._prepare_tax_line_for_taxes_computation(x) for x in tax_amls]
 
         if reverse_charge_refund:
@@ -626,7 +700,7 @@ class AccountMove(models.Model):
             importo_totale_documento += values['base_amount_currency']
             importo_totale_documento += values['tax_amount_currency']
 
-        company = self.company_id
+        company = self.company_id._l10n_it_get_edi_company()
         partner = self.commercial_partner_id
         sender = company
         buyer = partner if not is_self_invoice else company
@@ -648,8 +722,11 @@ class AccountMove(models.Model):
             abs(self.amount_total / self.amount_total_signed), precision_digits=5,
         ) if convert_to_euros and self.invoice_line_ids else None
 
+        # Aggregated linked invoices
+        linked_moves = (self._get_reconciled_invoices() | self.reversed_entry_id).filtered(lambda move: move.date <= self.date)
+
         # Reduce downpayment views to a single recordset
-        downpayment_moves = self.invoice_line_ids._get_downpayment_lines().move_id
+        linked_moves |= self.invoice_line_ids._get_downpayment_lines().move_id
 
         return {
             'record': self,
@@ -678,8 +755,7 @@ class AccountMove(models.Model):
             'formato_trasmissione': formato_trasmissione,
             'document_type': document_type,
             'payment_method': self.l10n_it_payment_method,
-            'downpayment_moves': downpayment_moves,
-            'reconciled_moves': self._get_reconciled_invoices(),
+            'linked_moves': linked_moves,
             'rc_refund': reverse_charge_refund,
             'conversion_rate': conversion_rate,
             'balance_multiplicator': -1 if self.is_inbound() else 1,
@@ -696,7 +772,7 @@ class AccountMove(models.Model):
         """
         self.ensure_one()
         scopes = []
-        for line in self.invoice_line_ids.filtered(lambda l: l.display_type not in ('line_note', 'line_section')):
+        for line in self.invoice_line_ids.filtered(lambda l: l.display_type not in ('line_section', 'line_subsection', 'line_note')):
             tax_ids_with_tax_scope = line.tax_ids.filtered(lambda x: x.tax_scope)
             if tax_ids_with_tax_scope:
                 scopes += tax_ids_with_tax_scope.mapped('tax_scope')
@@ -758,7 +834,7 @@ class AccountMove(models.Model):
         return any(
             professional_fee_tag.id in line.account_id.tag_ids.ids
             for line in self.invoice_line_ids
-            if line.display_type not in ('line_note', 'line_section')
+            if line.display_type not in ('line_section', 'line_subsection', 'line_note')
         )
 
     def _l10n_it_edi_features_for_document_type_selection(self):
@@ -777,6 +853,7 @@ class AccountMove(models.Model):
             'services_or_goods': services_or_goods,
             'goods_in_italy': services_or_goods == 'consu' and self._l10n_it_edi_goods_in_italy(),
             'professional_fees': self._l10n_it_edi_is_professional_fees(),
+            **({'debit_note': True} if self.debit_origin_id else {}),
         }
 
     def _l10n_it_edi_document_type_mapping(self):
@@ -787,7 +864,8 @@ class AccountMove(models.Model):
                      'self_invoice': False,
                      'simplified': False,
                      'downpayment': False,
-                     'professional_fees': False},
+                     'professional_fees': False,
+                     'debit_note': False},
             'TD02': {'move_types': ['out_invoice'],
                      'import_type': 'in_invoice',
                      'self_invoice': False,
@@ -807,7 +885,8 @@ class AccountMove(models.Model):
             'TD05': {'move_types': ['in_invoice', 'out_invoice'],
                      'import_type': 'in_invoice',
                      'self_invoice': False,
-                     'simplified': False},
+                     'simplified': False,
+                     'debit_note': True},
             'TD06': {'move_types': ['out_invoice'],
                      'import_type': 'in_invoice',
                      'self_invoice': False,
@@ -860,7 +939,8 @@ class AccountMove(models.Model):
         }
 
     def _l10n_it_edi_get_document_type(self):
-        """ Compare the features of the invoice to the requirements of each Document Type (TDxx)
+        """ Retrieve document type from the move. If not set, compare the features
+        of the invoice to the requirements of each Document Type (TDxx)
         FatturaPA until you find a valid one. """
 
         def compare(actual_values, expected_values):
@@ -873,6 +953,9 @@ class AccountMove(models.Model):
                 return actual_values in expected_values
             # We compare other features directly, one on one
             return actual_values == expected_values
+
+        if self.l10n_it_document_type:
+            return self.l10n_it_document_type.code
 
         invoice_features = self._l10n_it_edi_features_for_document_type_selection()
         for document_type_code, document_type_features in self._l10n_it_edi_document_type_mapping().items():
@@ -961,8 +1044,8 @@ class AccountMove(models.Model):
         """
         proxy_acks = []
         retrigger = False
-        moves = self.env['account.move']
 
+        attachment_vals = []
         for id_transaction, invoice_data in invoices_data.items():
 
             # The IAP server has a maximum number of documents it can send.
@@ -974,30 +1057,51 @@ class AccountMove(models.Model):
 
             # `_l10n_it_edi_create_move_from_attachment` will create an empty move
             # then try and fill it with the content imported from the attachment.
-            # Should the import fail, thanks to try..except and savepoint,
+            # Should the import fail, thanks to try..except and rollback,
             # we will anyway end up with an empty `in_invoice` with the attachment posted on it.
-            if move := self.with_company(proxy_user.company_id)._l10n_it_edi_create_move_with_attachment(
+            if filename_and_decrypted_content := self._l10n_it_edi_check_and_decrypt_content(
                 invoice_data['filename'],
                 invoice_data['file'],
                 invoice_data['key'],
                 proxy_user,
             ):
+                attachment_vals.append({
+                    'name': filename_and_decrypted_content[0],
+                    'raw': filename_and_decrypted_content[1],
+                    'type': 'binary',
+                })
 
-                if not modules.module.current_test:
-                    self.env.cr.commit()
-                moves |= move
             proxy_acks.append(id_transaction)
 
-        # Extend created moves with the related attachments and commit
-        for move in moves:
-            move._extend_with_attachments(move.l10n_it_edi_attachment_id, new=True)
-            if not modules.module.current_test:
-                self.env.cr.commit()
+        if attachment_vals:
+            attachments = self.env['ir.attachment'].with_company(proxy_user.company_id).create(attachment_vals)
+
+            # Unwrap the attachments. Potentially each FatturaPA file can get unwrapped into several sub-attachments that
+            # should each create one invoice.
+            files_data = self._to_files_data(attachments)
+            files_data.extend(self._unwrap_attachments(files_data))
+
+            moves = self.with_company(proxy_user.company_id).create([{}] * len(files_data))
+
+            for move, file_data in zip(moves, files_data):
+                attachment = file_data['attachment']
+                attachment.write({'res_model': 'account.move', 'res_id': move.id, 'res_field': 'l10n_it_edi_attachment_file'})
+
+                # Post the attachment in the chatter
+                move.message_post(
+                    body=_("This invoice was retrieved from the SdI."),
+                    attachment_ids=attachment.ids
+                )
+
+            # Extend created moves with the related attachments.
+            for move, file_data in zip(moves, files_data):
+                move._extend_with_attachments([file_data], new=True)
 
         return {"retrigger": retrigger, "proxy_acks": proxy_acks}
 
-    def _l10n_it_edi_create_move_with_attachment(self, filename, content, key, proxy_user):
-        """ Creates a move and save an incoming file from the SdI as its attachment.
+    def _l10n_it_edi_check_and_decrypt_content(self, filename, content, key, proxy_user):
+        """ Check whether an incoming file from the SdI should be created as a new attachment,
+            and try to decrypt it.
 
             :param filename:       name of the file to be saved.
             :param content:        encrypted content of the file to be saved.
@@ -1023,22 +1127,7 @@ class AccountMove(models.Model):
             _logger.warning("Cannot decrypt e-invoice: %s, %s", filename, e)
             return False
 
-        # Create the attachment, an empty move, then attach the two and commit
-        move = self.with_company(proxy_user.company_id).create({})
-        attachment = Attachment.create({
-            'name': filename,
-            'raw': decrypted_content,
-            'type': 'binary',
-            'res_model': 'account.move',
-            'res_id': move.id,
-            'res_field': 'l10n_it_edi_attachment_file'
-        })
-        move.with_context(
-            account_predictive_bills_disable_prediction=True,
-            no_new_invoice=True,
-        ).message_post(attachment_ids=attachment.ids)
-
-        return move
+        return filename, decrypted_content
 
     def _l10n_it_edi_search_partner(self, company, vat, codice_fiscale, email, destination_code=None):
         base_domain = self.env['res.partner']._check_company_domain(company)
@@ -1092,10 +1181,10 @@ class AccountMove(models.Model):
         }, []
 
     def _l10n_it_edi_import_invoice(self, invoice, data, is_new):
-        """ Decodes a l10n_it_edi move into an Odoo move.
+        """ Decode a FatturaPA attachment into an Odoo move.
 
         :param data:   the dictionary with the content to be imported
-                       keys: 'filename', 'content', 'xml_tree', 'type', 'sort_weight'
+                       keys: 'name', 'raw', 'xml_tree', 'import_file_type'
         :param is_new: whether the move is newly created or to be updated
         :returns:      the imported move
         """
@@ -1103,6 +1192,8 @@ class AccountMove(models.Model):
             buyer_seller_info = self._l10n_it_buyer_seller_info()
 
             tree = data['xml_tree']
+            # Identify the first invoice if there are several in the file.
+            tree = tree.find('.//FatturaElettronicaBody')
             company = self.company_id
 
             # There are 2 cases:
@@ -1306,18 +1397,11 @@ class AccountMove(models.Model):
                 })]
 
             for element in tree.xpath('.//Allegati'):
-                attachment_64 = self.env['ir.attachment'].create({
-                    'name': get_text(element, './/NomeAttachment'),
-                    'datas': str.encode(get_text(element, './/Attachment')),
-                    'type': 'binary',
-                    'res_model': 'account.move',
-                    'res_id': self.id,
-                })
-
-                # no_new_invoice to prevent from looping on the.message_post that would create a new invoice without it
-                self.with_context(no_new_invoice=True).sudo().message_post(
+                self.l10n_it_edi_attachment_name = get_text(element, './/NomeAttachment')
+                self.l10n_it_edi_attachment_file = b64decode(get_text(element, './/Attachment'))
+                self.sudo().message_post(
                     body=(_("Attachment from XML")),
-                    attachment_ids=[attachment_64.id],
+                    attachments=[(self.l10n_it_edi_attachment_name, self.l10n_it_edi_attachment_file)],
                 )
 
             for message in message_to_log:
@@ -1394,12 +1478,16 @@ class AccountMove(models.Model):
                 percentage = round(tax_amount / (amount - tax_amount) * 100)
             move_line.price_unit = amount / (1 + percentage / 100)
 
-        move_line.tax_ids = []
+        move_line.tax_ids = [Command.clear()]
         if percentage is not None:
             l10n_it_exempt_reason = get_text(element, './/Natura').upper() or False
             extra_domain = extra_info.get('type_tax_use_domain', [('type_tax_use', '=', 'purchase')])
+            if move_line.product_id:
+                extra_domain = list(extra_domain)
+                tax_scope = 'service' if move_line.product_id.type == 'service' else 'consu'
+                extra_domain += [('tax_scope', 'in', [tax_scope, False])]
             if tax := self._l10n_it_edi_search_tax_for_import(company, percentage, extra_domain, l10n_it_exempt_reason=l10n_it_exempt_reason):
-                move_line.tax_ids += tax
+                move_line.tax_ids |= tax
             else:
                 message = Markup("<br/>").join((
                     _("Tax not found for line with description '%s'", move_line.name),
@@ -1414,7 +1502,7 @@ class AccountMove(models.Model):
                 move_line.tax_ids = [Command.set(fitting_taxes)]
 
         # Discounts
-        if discounts := element.xpath('.//ScontoMaggiorazione'):
+        if (discounts := element.xpath('.//ScontoMaggiorazione')) and not float_is_zero(move_line.price_unit, precision_rounding=move_line.currency_id.rounding):
             current_unit_price = move_line.price_unit
             # We apply the discounts in the order they are found in the XML.
             # The first discount is applied to the unit price, the second to the result of the first, etc.
@@ -1424,7 +1512,7 @@ class AccountMove(models.Model):
             for discount in discounts:
                 discount_type = get_text(discount, './/Tipo')
                 discount_sign = -1 if discount_type == 'MG' else 1
-                if discount_percentage := get_float(discount, './/Percentuale'):
+                if (discount_percentage := get_float(discount, './/Percentuale')) and not float_is_zero(discount_percentage, precision_rounding=move_line.currency_id.rounding):
                     current_unit_price *= discount_sign * (100 - discount_percentage) / 100
                 elif discount_amount := get_float(discount, './/Importo'):
                     current_unit_price -= discount_sign * discount_amount
@@ -1625,15 +1713,15 @@ class AccountMove(models.Model):
            See ES documentation 2.2
         '''
         a = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-        # Each company should have its own filename sequence. If it does not exist, create it
-        n = self.env['ir.sequence'].with_company(self.company_id).next_by_code('l10n_it_edi.fattura_filename')
+        company = self.company_id._l10n_it_get_edi_company()
+        n = self.env['ir.sequence'].with_company(company).next_by_code('l10n_it_edi.fattura_filename')
         if not n:
             # The offset is used to avoid conflicts with existing filenames
             offset = 62 ** 4
             sequence = self.env['ir.sequence'].sudo().create({
                 'name': 'FatturaPA Filename Sequence',
                 'code': 'l10n_it_edi.fattura_filename',
-                'company_id': self.company_id.id,
+                'company_id': company.id,
                 'number_next': offset,
             })
             n = sequence._next()
@@ -1646,8 +1734,8 @@ class AccountMove(models.Model):
             progressive_number = a[m] + progressive_number
 
         return '%(country_code)s%(codice)s_%(progressive_number)s.xml' % {
-            'country_code': self.company_id.country_id.code,
-            'codice': self.company_id.partner_id._l10n_it_edi_normalized_codice_fiscale(),
+            'country_code': company.country_id.code,
+            'codice': company.partner_id._l10n_it_edi_normalized_codice_fiscale(),
             'progressive_number': progressive_number.zfill(5),
         }
 
@@ -1754,7 +1842,7 @@ class AccountMove(models.Model):
         proxy_user = self.company_id.l10n_it_edi_proxy_user_id
         if proxy_user.edi_mode == 'demo':
             for move in self:
-                filename = move.l10n_it_edi_attachment_id and move.l10n_it_edi_attachment_id.name or '???'
+                filename = move.l10n_it_edi_attachment_name or '???'
                 self._l10n_it_edi_write_send_state(
                     transformed_notification={
                         'l10n_it_edi_state': 'forwarded',
@@ -1848,8 +1936,8 @@ class AccountMove(models.Model):
         filename = parsed_notification.get('filename')
         errors = parsed_notification.get('errors', [])
         date = parsed_notification.get('date', fields.Date.today())
-        if not filename and self.l10n_it_edi_attachment_id:
-            filename = self.l10n_it_edi_attachment_id.name
+        if not filename and self.l10n_it_edi_attachment_name:
+            filename = self.l10n_it_edi_attachment_name
         outcome = parsed_notification.get('outcome', False)
         if not outcome:
             new_state = state_map.get(sdi_state, False)
@@ -1881,7 +1969,7 @@ class AccountMove(models.Model):
         })
 
         if message and old_state != new_state:
-            self.with_context(no_new_invoice=True).sudo().message_post(body=message)
+            self.sudo().message_post(body=message)
 
         if new_state == 'rejected':
             self.l10n_it_edi_attachment_file = False

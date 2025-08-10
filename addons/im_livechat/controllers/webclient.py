@@ -21,6 +21,15 @@ class WebClient(WebclientController):
         super()._process_request_for_internal_user(store, name, params)
         if name == "im_livechat.channel":
             store.add(request.env["im_livechat.channel"].search([]), ["are_you_inside", "name"])
+        if name == "/im_livechat/session/data":
+            channel_id = params.get("channel_id")
+            if not channel_id:
+                return
+            channel = request.env["discuss.channel"].search([("id", "=", channel_id)])
+            if not channel:
+                return
+            fields_to_store = channel._get_livechat_session_fields_to_store()
+            store.add(channel, fields=fields_to_store)
 
     @classmethod
     def _process_request_for_all(self, store: Store, name, params):
@@ -28,7 +37,7 @@ class WebClient(WebclientController):
         if name == "init_livechat":
             partner, guest = request.env["res.partner"]._get_current_persona()
             if partner:
-                store.add_global_values(self_partner=Store.One(partner))
+                store.add_global_values(self_partner=Store.One(partner, extra_fields="email"))
             if guest:
                 store.add_global_values(self_guest=Store.One(guest))
             # sudo - im_livechat.channel: allow access to live chat channel to
@@ -50,10 +59,13 @@ class WebClient(WebclientController):
                 .match_rule(params, url, country_id)
             ):
                 matching_rule = matching_rule.with_context(
-                    lang=request.env["chatbot.script"]._get_chatbot_language()
+                    lang=request.env["chatbot.script"]._get_chatbot_language(),
                 )
                 store.add_global_values(livechat_rule=Store.One(matching_rule))
             store.add_global_values(
                 livechat_available=matching_rule.action != "hide_button"
-                and bool(matching_rule.chatbot_script_id or channel.available_operator_ids)
+                and bool(matching_rule._is_bot_configured() or channel.available_operator_ids),
+                can_download_transcript=bool(
+                    request.env.ref("im_livechat.action_report_livechat_conversation", False),
+                ),
             )

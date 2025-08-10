@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 import random
@@ -9,8 +8,9 @@ import werkzeug
 
 from odoo import api, exceptions, fields, models, _
 from odoo.exceptions import AccessError, UserError, ValidationError
-from odoo.osv import expression
+from odoo.fields import Domain
 from odoo.tools import is_html_empty
+from odoo.tools.urls import urljoin as url_join
 
 
 class SurveySurvey(models.Model):
@@ -27,11 +27,11 @@ class SurveySurvey(models.Model):
         return str(uuid.uuid4())
 
     @api.model
-    def default_get(self, fields_list):
-        result = super().default_get(fields_list)
+    def default_get(self, fields):
+        result = super().default_get(fields)
         # allows to propagate the text one write in a many2one widget after
         # clicking on 'Create and Edit...' to the popup form.
-        if 'title' in fields_list and not result.get('title') and self.env.context.get('default_name'):
+        if 'title' in fields and not result.get('title') and self.env.context.get('default_name'):
             result['title'] = self.env.context.get('default_name')
         return result
 
@@ -334,11 +334,11 @@ class SurveySurvey(models.Model):
     def _compute_session_link(self):
         for survey in self:
             if survey.session_code:
-                survey.session_link = werkzeug.urls.url_join(
+                survey.session_link = url_join(
                     survey.get_base_url(),
                     '/s/%s' % survey.session_code)
             else:
-                survey.session_link = werkzeug.urls.url_join(
+                survey.session_link = url_join(
                     survey.get_base_url(),
                     survey.get_start_url())
 
@@ -675,19 +675,19 @@ class SurveySurvey(models.Model):
         """ Returns the number of attempts left. """
         self.ensure_one()
 
-        domain = [
+        domain = Domain([
             ('survey_id', '=', self.id),
             ('test_entry', '=', False),
             ('state', '=', 'done')
-        ]
+        ])
 
         if partner:
-            domain = expression.AND([domain, [('partner_id', '=', partner.id)]])
+            domain &= Domain('partner_id', '=', partner.id)
         else:
-            domain = expression.AND([domain, [('email', '=', email)]])
+            domain &= Domain('email', '=', email)
 
         if invite_token:
-            domain = expression.AND([domain, [('invite_token', '=', invite_token)]])
+            domain &= Domain('invite_token', '=', invite_token)
 
         return self.attempts_limit - self.env['survey.user_input'].search_count(domain)
 
@@ -823,8 +823,8 @@ class SurveySurvey(models.Model):
         A question/page will be determined as the last one if any of the following is true:
           - The survey layout is "one_page",
           - There are no more questions/page after `page_or_question` in `user_input`,
-          - All the following questions are conditional AND were not triggered by previous answers,
-            AND cannot be triggered by any answer given on the current page/question.
+          - All the following questions are conditional AND were not triggered by previous answers.
+            Not accounting for the question/page own conditionals.
         """
         if self.questions_layout == "one_page":
             return True
@@ -834,16 +834,11 @@ class SurveySurvey(models.Model):
         if not next_page_or_question_candidates:
             return True
         inactive_questions = user_input._get_inactive_conditional_questions()
-        __, triggered_questions_by_answer, __ = user_input._get_conditional_values()
         if self.questions_layout == 'page_per_question':
             return not (
                 any(next_question not in inactive_questions for next_question in next_page_or_question_candidates)
-                or any(answer in triggered_questions_by_answer for answer in page_or_question.suggested_answer_ids)
             )
         elif self.questions_layout == 'page_per_section':
-            for question in page_or_question.question_ids:
-                if any(answer in triggered_questions_by_answer for answer in question.suggested_answer_ids):
-                    return False
             for section in next_page_or_question_candidates:
                 if any(next_question not in inactive_questions for next_question in section.question_ids):
                     return False
@@ -872,7 +867,7 @@ class SurveySurvey(models.Model):
                 raise ValueError("Page id is needed for question layout 'page_per_section'")
             page_or_question_id = int(page_id)
             questions = self.env['survey.question'].sudo().search(
-                expression.AND([[('survey_id', '=', self.id)], [('page_id', '=', page_or_question_id)]]))
+                Domain('survey_id', '=', self.id) & Domain('page_id', '=', page_or_question_id))
         elif self.questions_layout == 'page_per_question':
             if not question_id:
                 raise ValueError("Question id is needed for question layout 'page_per_question'")

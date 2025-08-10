@@ -134,22 +134,19 @@ registry.category("web_tour.tours").add("TicketScreenTour", {
             inLeftSide([
                 ...ProductScreen.clickLine("Desk Pad"),
                 ...ProductScreen.selectedOrderlineHasDirect("Desk Pad", "-1"),
-                // Try changing the refund line to positive number.
+                // Try changing the refund line's qty, price, discount but altering of refund line not allowed.
                 // Error popup should show.
                 Numpad.click("2"),
                 Dialog.confirm(),
-                // Change the refund line quantity to -3 -- not allowed
-                // so error popup.
-                ...["+/-", "3"].map(Numpad.click),
+                ...["Price", "2"].map(Numpad.click),
                 Dialog.confirm(),
-                // Change the refund line quantity to -2 -- allowed.
-                ...["+/-", "2"].map(Numpad.click),
-                ...ProductScreen.selectedOrderlineHasDirect("Desk Pad", "-2"),
+                ...["%", "5"].map(Numpad.click),
+                Dialog.confirm(),
             ]),
             // Check if the amount being refunded changed to 2.
             ...ProductScreen.clickRefund(),
             TicketScreen.selectOrder("005"),
-            TicketScreen.toRefundTextContains("Refunding 2.00"),
+            TicketScreen.toRefundTextContains("Refunding 1.00"),
             Chrome.clickRegister(),
             { ...ProductScreen.back(), isActive: ["mobile"] },
             // Pay the refund order.
@@ -161,7 +158,7 @@ registry.category("web_tour.tours").add("TicketScreenTour", {
             // Check refunded quantity.
             ...ProductScreen.clickRefund(),
             TicketScreen.selectOrder("005"),
-            TicketScreen.refundedNoteContains("2.00 Refunded"),
+            TicketScreen.refundedNoteContains("1.00 Refunded"),
         ].flat(),
 });
 
@@ -188,6 +185,10 @@ registry.category("web_tour.tours").add("FiscalPositionNoTaxRefund", {
             ProductScreen.isShown(),
             { ...ProductScreen.back(), isActive: ["mobile"] },
             ProductScreen.totalAmountIs("100.00"),
+            ProductScreen.clickPayButton(),
+            PaymentScreen.clickPaymentMethod("Bank"),
+            PaymentScreen.clickValidate(),
+            ReceiptScreen.isShown(),
         ].flat(),
 });
 
@@ -355,4 +356,84 @@ registry.category("web_tour.tours").add("OrderTimeTour", {
             validateTimeStep,
         ].flat();
     },
+});
+
+registry
+    .category("web_tour.tours")
+    .add("test_consistent_refund_process_between_frontend_and_backend", {
+        steps: () =>
+            [
+                Chrome.startPoS(),
+                Dialog.confirm("Open Register"),
+                ProductScreen.addOrderline("Desk Pad", "2", "4"),
+                ProductScreen.clickPayButton(),
+                PaymentScreen.clickPaymentMethod("Bank"),
+                PaymentScreen.clickValidate(),
+                ReceiptScreen.isShown(),
+                ReceiptScreen.clickNextOrder(),
+                ...ProductScreen.clickRefund(),
+                TicketScreen.selectOrder("001"),
+                inLeftSide(Order.hasLine({ productName: "Desk Pad", withClass: ".selected" })),
+                ProductScreen.clickNumpad("1"),
+                TicketScreen.toRefundTextContains("To Refund: 1"),
+                TicketScreen.confirmRefund(),
+                PaymentScreen.clickPaymentMethod("Bank"),
+                PaymentScreen.clickValidate(),
+                ReceiptScreen.isShown(),
+            ].flat(),
+    });
+
+registry.category("web_tour.tours").add("test_paid_order_with_archived_product_loads", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            Dialog.confirm("Open Register"),
+            Chrome.clickOrders(),
+            TicketScreen.selectFilter("Paid"),
+            TicketScreen.nthRowContains(1, "0002"),
+            TicketScreen.selectOrder("0002"),
+            inLeftSide([
+                ...Order.hasLine({ productName: "Archived Product", withClass: ".selected" }),
+            ]),
+        ].flat(),
+});
+
+registry.category("web_tour.tours").add("test_order_invoice_search", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            Dialog.confirm("Open Register"),
+            ProductScreen.clickDisplayedProduct("Desk Pad"),
+            ProductScreen.clickPartnerButton(),
+            ProductScreen.clickCustomer("Partner Test 1"),
+            ProductScreen.clickPayButton(),
+            PaymentScreen.clickPaymentMethod("Bank"),
+            PaymentScreen.clickInvoiceButton(),
+            PaymentScreen.clickValidate(),
+            ReceiptScreen.isShown(),
+            Chrome.clickOrders(),
+            TicketScreen.selectFilter("Paid"),
+            TicketScreen.search("Invoice Number", "00001"),
+            TicketScreen.nthRowContains(1, "001", false),
+        ].flat(),
+});
+
+registry.category("web_tour.tours").add("test_order_with_existing_serial", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            Dialog.confirm("Open Register"),
+            ProductScreen.clickDisplayedProduct("Serial Product"),
+            ProductScreen.enterExistingLotNumber("SN1"),
+            ProductScreen.selectedOrderlineHas("Serial Product", "1.00"),
+            inLeftSide({
+                trigger: ".info-list:contains('SN SN1')",
+            }),
+            ProductScreen.clickDisplayedProduct("Serial Product"),
+            ProductScreen.enterExistingLotNumber("SN2"),
+            ProductScreen.selectedOrderlineHas("Serial Product", "2.00"),
+            inLeftSide({
+                trigger: ".info-list:contains('SN SN2')",
+            }),
+        ].flat(),
 });

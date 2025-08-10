@@ -1,6 +1,5 @@
 from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Iterable
 import contextlib
 import itertools
 import re
@@ -8,7 +7,6 @@ import json
 
 from odoo import api, fields, models, _, Command
 from odoo.fields import Domain
-from odoo.osv import expression
 from odoo.exceptions import UserError, ValidationError, RedirectWarning
 from odoo.tools import SQL, Query
 
@@ -20,7 +18,7 @@ ACCOUNT_CODE_NUMBER_REGEX = re.compile(r'(.*?)(\d*)(\D*?)$')
 
 class AccountAccount(models.Model):
     _name = 'account.account'
-    _inherit = ['mail.thread']
+    _inherit = ['mail.thread', 'mail.activity.mixin']
     _description = "Account"
     _order = "code, placeholder_code"
     _check_company_auto = True
@@ -108,6 +106,7 @@ class AccountAccount(models.Model):
         context={'append_fields': ['type_tax_use', 'company_id']})
     note = fields.Text('Internal Notes', tracking=True)
     company_ids = fields.Many2many('res.company', string='Companies', required=True, readonly=False,
+        depends_context=('uid',),  # To avoid cache pollution between sudo / non-sudo uses of the field
         default=lambda self: self.env.company)
     code_mapping_ids = fields.One2many(comodel_name='account.code.mapping', inverse_name='account_id')
     # Ensure `code_mapping_ids` is written before `company_ids` so we don't trigger the `_ensure_code_is_unique`
@@ -139,11 +138,11 @@ class AccountAccount(models.Model):
     # Form view: show code mapping tab or not
     display_mapping_tab = fields.Boolean(default=lambda self: len(self.env.user.company_ids) > 1, store=False)
 
-    def _field_to_sql(self, alias: str, field_expr: str, query: (Query | None) = None, flush: bool = True) -> SQL:
+    def _field_to_sql(self, alias: str, field_expr: str, query: (Query | None) = None) -> SQL:
         if field_expr == 'internal_group':
-            return SQL("split_part(%s, '_', 1)", self._field_to_sql(alias, 'account_type', query, flush))
+            return SQL("split_part(%s, '_', 1)", self._field_to_sql(alias, 'account_type', query))
         if field_expr == 'code':
-            return self.with_company(self.env.company.root_id).sudo()._field_to_sql(alias, 'code_store', query, flush)
+            return self.with_company(self.env.company.root_id).sudo()._field_to_sql(alias, 'code_store', query)
         if field_expr == 'placeholder_code':
             if 'account_first_company' not in query._joins:
                 # When multiple accounts are selected, ``placeholder_code`` is used for all of them
@@ -188,8 +187,13 @@ class AccountAccount(models.Model):
                 account_first_company_root_id=SQL.identifier('account_first_company', 'root_company_id'),
                 to_flush=self._fields['code_store'],
             )
+        if field_expr == 'root_id':
+            return SQL(
+                "SUBSTRING(%(placeholder_code)s, 1, 2)",
+                placeholder_code=self._field_to_sql(alias, 'placeholder_code', query),
+            )
 
-        return super()._field_to_sql(alias, field_expr, query, flush)
+        return super()._field_to_sql(alias, field_expr, query)
 
     @api.constrains('reconcile', 'account_type', 'tax_ids')
     def _constrains_reconcile(self):
@@ -217,7 +221,7 @@ class AccountAccount(models.Model):
         self.env['account.payment.method'].flush_model(['payment_type'])
         self.env['account.payment.method.line'].flush_model(['payment_method_id', 'payment_account_id'])
 
-        self._cr.execute('''
+        self.env.cr.execute('''
             SELECT
                 account.id,
                 journal.id
@@ -263,7 +267,7 @@ class AccountAccount(models.Model):
         ''', {
             'accounts': tuple(self.ids)
         })
-        res = self._cr.fetchone()
+        res = self.env.cr.fetchone()
         if res:
             account = self.env['account.account'].browse(res[0])
             journal = self.env['account.journal'].browse(res[1])
@@ -285,6 +289,8 @@ class AccountAccount(models.Model):
         if self.filtered(lambda a: a.account_type == 'asset_cash' and len(a.company_ids) > 1):
             raise ValidationError(_("Bank & Cash accounts cannot be shared between companies."))
 
+        # Need to invalidate the sudo cache as we might have just written on `company_ids`
+        self.invalidate_recordset(fnames=['company_ids'])
         for companies, accounts in self.grouped(lambda a: a.company_ids).items():
             if self.env['account.move.line'].sudo().search_count([
                 ('account_id', 'in', accounts.ids),
@@ -299,7 +305,7 @@ class AccountAccount(models.Model):
 
         self.env['account.account'].flush_model(['account_type'])
         self.env['account.journal'].flush_model(['type', 'default_account_id'])
-        self._cr.execute('''
+        self.env.cr.execute('''
             SELECT account.id
             FROM account_account account
             JOIN account_journal journal ON journal.default_account_id = account.id
@@ -309,7 +315,7 @@ class AccountAccount(models.Model):
             LIMIT 1;
         ''', [tuple(self.ids)])
 
-        if self._cr.fetchone():
+        if self.env.cr.fetchone():
             raise ValidationError(_("The account is already in use in a 'sale' or 'purchase' journal. This means that the account's type couldn't be 'receivable' or 'payable'."))
 
     @api.constrains('reconcile')
@@ -321,7 +327,7 @@ class AccountAccount(models.Model):
         self.env['account.journal'].flush_model(['company_id', 'default_account_id'])
         self.env['account.payment.method.line'].flush_model(['journal_id', 'payment_account_id'])
 
-        self._cr.execute('''
+        self.env.cr.execute('''
             SELECT journal.id
             FROM account_journal journal
             JOIN res_company company on journal.company_id = company.id
@@ -334,7 +340,7 @@ class AccountAccount(models.Model):
             'accounts': tuple(accounts.ids),
         })
 
-        rows = self._cr.fetchall()
+        rows = self.env.cr.fetchall()
         if rows:
             journals = self.env['account.journal'].browse([r[0] for r in rows])
             raise ValidationError(_(
@@ -355,7 +361,7 @@ class AccountAccount(models.Model):
     def _check_account_is_bank_journal_bank_account(self):
         self.env['account.account'].flush_model(['account_type'])
         self.env['account.journal'].flush_model(['type', 'default_account_id'])
-        self._cr.execute('''
+        self.env.cr.execute('''
             SELECT journal.id
               FROM account_journal journal
               JOIN account_account account ON journal.default_account_id = account.id
@@ -364,7 +370,7 @@ class AccountAccount(models.Model):
              LIMIT 1;
         ''', [tuple(self.ids)])
 
-        if self._cr.fetchone():
+        if self.env.cr.fetchone():
             raise ValidationError(_("You cannot change the type of an account set as Bank Account on a journal to Receivable or Payable."))
 
     @api.depends_context('company')
@@ -687,10 +693,10 @@ class AccountAccount(models.Model):
     def _search_internal_group(self, operator, value):
         if operator != 'in':
             return NotImplemented
-        return expression.OR([
-            [('account_type', '=like', self._get_internal_group(v) + '%')]
+        return Domain.OR(
+            Domain('account_type', '=like', self._get_internal_group(v) + '%')
             for v in value
-        ])
+        )
 
     @api.depends('account_type')
     def _compute_reconcile(self):
@@ -725,22 +731,22 @@ class AccountAccount(models.Model):
         got assigned.
         """
         self.ensure_one()
-        if 'import_account_opening_balance' not in self._cr.precommit.data:
-            data = self._cr.precommit.data['import_account_opening_balance'] = {}
-            self._cr.precommit.add(self._load_precommit_update_opening_move)
+        if 'import_account_opening_balance' not in self.env.cr.precommit.data:
+            data = self.env.cr.precommit.data['import_account_opening_balance'] = {}
+            self.env.cr.precommit.add(self._load_precommit_update_opening_move)
         else:
-            data = self._cr.precommit.data['import_account_opening_balance']
+            data = self.env.cr.precommit.data['import_account_opening_balance']
         data.setdefault(self.env.company.id, {}).setdefault(self.id, [None, None])
         index = 0 if field == 'debit' else 1
         data[self.env.company.id][self.id][index] = amount
 
     @api.model
-    def default_get(self, default_fields):
+    def default_get(self, fields):
         """If we're creating a new account through a many2one, there are chances that we typed the account code
         instead of its name. In that case, switch both fields values.
         """
         context = {}
-        if 'name' in default_fields or 'code' in default_fields:
+        if 'name' in fields or 'code' in fields:
             default_name = self.env.context.get('default_name')
             default_code = self.env.context.get('default_code')
             if default_name and not default_code:
@@ -750,9 +756,9 @@ class AccountAccount(models.Model):
                     default_name = False
                 context.update({'default_name': default_name, 'default_code': default_code})
 
-        defaults = super(AccountAccount, self.with_context(**context)).default_get(default_fields)
+        defaults = super(AccountAccount, self.with_context(**context)).default_get(fields)
 
-        if 'code_mapping_ids' in default_fields and 'code_mapping_ids' not in defaults:
+        if 'code_mapping_ids' in fields and 'code_mapping_ids' not in defaults:
             defaults['code_mapping_ids'] = [Command.create({'company_id': c.id}) for c in self.env.user.company_ids]
 
         return defaults
@@ -780,7 +786,7 @@ class AccountAccount(models.Model):
         elif move_type in self.env['account.move'].get_outbound_types(include_receipts=True):
             domain.append(('account_id.internal_group', '=', 'expense'))
 
-        query = self.env['account.move.line']._where_calc(domain)
+        query = self.env['account.move.line']._search(domain, bypass_access=True)
         if not filter_never_user_accounts:
             _kind, rhs_table, condition = query._joins['account_move_line__account_id']
             query._joins['account_move_line__account_id'] = (SQL("RIGHT JOIN"), rhs_table, condition)
@@ -836,7 +842,7 @@ class AccountAccount(models.Model):
     @api.model
     @api.readonly
     def name_search(self, name='', domain=None, operator='ilike', limit=100):
-        move_type = self._context.get('move_type')
+        move_type = self.env.context.get('move_type')
         if not move_type:
             return super().name_search(name, domain, operator, limit)
 
@@ -865,7 +871,7 @@ class AccountAccount(models.Model):
 
     @api.model
     def _search_display_name(self, operator, value):
-        if operator in expression.NEGATIVE_TERM_OPERATORS:
+        if Domain.is_negative_operator(operator):
             return NotImplemented
         if operator == 'in':
             names = value
@@ -960,7 +966,7 @@ class AccountAccount(models.Model):
         Instead, the opening balances are collected and this method is called once at the end
         to update the opening move accordingly.
         """
-        data = self._cr.precommit.data.pop('import_account_opening_balance', {})
+        data = self.env.cr.precommit.data.pop('import_account_opening_balance', {})
 
         for company_id, account_values in data.items():
             self.env['res.company'].browse(company_id)._update_opening_move({
@@ -1082,9 +1088,13 @@ class AccountAccount(models.Model):
         if vals.get('deprecated') and self.env["account.tax.repartition.line"].search_count([('account_id', 'in', self.ids)], limit=1):
             raise UserError(_("You cannot deprecate an account that is used in a tax distribution."))
 
-        res = super(AccountAccount, self.with_context(defer_account_code_checks=True)).write(vals)
+        res = super(AccountAccount, self.with_context(defer_account_code_checks=True, prefetch_fields=not any(field in vals for field in ['code', 'account_type']))).write(vals)
 
         if not self.env.context.get('defer_account_code_checks') and {'company_ids', 'code', 'code_mapping_ids'} & vals.keys():
+            if 'company_ids' in vals:
+                # Because writing on the field without sudo won't update the sudo cache (and vice versa)
+                # we need to invalidate so that the sudo cache is up-to-date
+                self.invalidate_recordset(fnames=['company_ids'])
             self._ensure_code_is_unique()
 
         return res
@@ -1547,7 +1557,7 @@ class AccountGroup(models.Model):
 
     @api.model
     def _search_display_name(self, operator, value):
-        if operator in expression.NEGATIVE_TERM_OPERATORS:
+        if Domain.is_negative_operator(operator):
             return NotImplemented
         if operator == 'in':
             return [

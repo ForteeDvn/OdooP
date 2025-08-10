@@ -46,7 +46,8 @@ export class ResUsers extends webModels.ResUsers {
                         fields: [
                             "active",
                             "avatar_128",
-                            "isAdmin",
+                            "im_status",
+                            "is_admin",
                             "name",
                             "notification_type",
                             "user",
@@ -171,6 +172,10 @@ export class ResUsers extends webModels.ResUsers {
                     id: modelName, // for simplicity
                     model: modelName,
                     name: modelName,
+                    domain:
+                        modelName && "active" in this.env[modelName]._fields
+                            ? [["active", "in", [true, false]]]
+                            : [],
                     overdue_count: 0,
                     planned_count: 0,
                     today_count: 0,
@@ -188,5 +193,9 @@ export class ResUsers extends webModels.ResUsers {
             ];
         }
         return Object.values(userActivitiesByModelName);
+    }
+
+    _get_store_avatar_card_fields() {
+        return ["email", "im_status", "name", "partner_id", "phone", "share"];
     }
 }

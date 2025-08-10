@@ -3,7 +3,7 @@ import { Component, useState } from "@odoo/owl";
 import { useService } from "@web/core/utils/hooks";
 
 export class NewContentSystrayItem extends Component {
-    static template = "html_builder.NewContentSystrayItem";
+    static template = "website.NewContentSystrayItem";
     static components = { NewContentModal };
     static props = {
         onNewPage: Function,
@@ -15,6 +15,7 @@ export class NewContentSystrayItem extends Component {
     }
 
     onClick() {
+        this.websiteContext.showResourceEditor = false;
         this.websiteContext.showNewContentModal = !this.websiteContext.showNewContentModal;
     }
 }

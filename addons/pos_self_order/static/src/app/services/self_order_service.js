@@ -13,6 +13,7 @@ import { OrderReceipt } from "@point_of_sale/app/screens/receipt_screen/receipt/
 import { HWPrinter } from "@point_of_sale/app/utils/printer/hw_printer";
 import { renderToElement } from "@web/core/utils/render";
 import { TimeoutPopup } from "@pos_self_order/app/components/timeout_popup/timeout_popup";
+import { UnavailableProductsDialog } from "@pos_self_order/app/components/unavailable_product_dialog/unavailable_product_dialog";
 import { constructFullProductName, deduceUrl, random5Chars } from "@point_of_sale/utils";
 import { getOrderLineValues } from "./card_utils";
 import {
@@ -45,7 +46,7 @@ export class SelfOrder extends Reactive {
         this.models = this.data.models;
         this.session = this.models["pos.session"].getFirst();
         this.config = this.models["pos.config"].getFirst();
-        this.company = this.models["res.company"].getFirst();
+        this.company = this.config.company_id;
         this.currency = this.config.currency_id;
 
         this.markupDescriptions();
@@ -75,7 +76,15 @@ export class SelfOrder extends Reactive {
 
         this.data.connectWebSocket("ORDER_STATE_CHANGED", () => this.getUserDataFromServer());
         this.data.connectWebSocket("PRODUCT_CHANGED", (payload) => {
+            const productTemplateIds = payload["product.template"].map((tmpl) => tmpl.id);
+            const existingProductIds = this.models["product.template"].filter((tmpl) =>
+                productTemplateIds.includes(tmpl.id)
+            );
+            const hasNewProducts = productTemplateIds.length !== existingProductIds.length;
             this.models.connectNewData(payload);
+            if (hasNewProducts) {
+                this.initProducts();
+            }
         });
         if (this.config.self_ordering_mode === "kiosk") {
             this.data.connectWebSocket("STATUS", ({ status }) => {
@@ -151,9 +160,8 @@ export class SelfOrder extends Reactive {
     getAvailableCategories() {
         let now = luxon.DateTime.now();
         now = now.hour + now.minute / 60;
-        const prodByCategIds = this.productByCategIds;
         const availableCategories = this.productCategories
-            .filter((c) => prodByCategIds[c.id])
+            .filter((c) => this.productByCategIds[c.id]?.length > 0)
             .sort((a, b) => a.sequence - b.sequence);
         return availableCategories.filter((c) => {
             const hourStart = c.hour_after;
@@ -172,7 +180,7 @@ export class SelfOrder extends Reactive {
     }
     computeAvailableCategories() {
         this.availableCategories = this.getAvailableCategories();
-        this.currentCategory = this.availableCategories[0] || null;
+        this.currentCategory = this.availableCategories[0];
     }
 
     isCategoryAvailable(categId) {
@@ -261,9 +269,10 @@ export class SelfOrder extends Reactive {
             orderAccessToken: access_token || this.currentOrder.access_token,
             screenMode: screen_mode,
         });
-        if (device === "kiosk") {
-            this.printKioskChanges(access_token);
-        }
+        this.printKioskChanges(access_token);
+    }
+    hasPaymentMethod() {
+        return this.filterPaymentMethods(this.models["pos.payment.method"].getAll()).length > 0;
     }
 
     filterPaymentMethods(pms) {
@@ -387,7 +396,7 @@ export class SelfOrder extends Reactive {
         }
     }
 
-    initData() {
+    initProducts() {
         this.productCategories = this.models["pos.category"].getAll();
         this.productByCategIds = this.models["product.template"].getAllBy("pos_categ_ids");
 
@@ -406,7 +415,7 @@ export class SelfOrder extends Reactive {
             (p) => p.pos_categ_ids.length === 0 && !excludedProductTemplateIds.has(p.id)
         );
 
-        if (productWoCat.length) {
+        if (productWoCat.length && !this.config.iface_available_categ_ids.length) {
             this.productCategories.push({
                 id: 0,
                 hour_after: 0,
@@ -415,6 +424,10 @@ export class SelfOrder extends Reactive {
             });
             this.productByCategIds["0"] = productWoCat;
         }
+    }
+
+    initData() {
+        this.initProducts();
         this._initLanguages();
 
         for (const printerConfig of this.models["pos.printer"].getAll()) {
@@ -445,14 +458,17 @@ export class SelfOrder extends Reactive {
     }
 
     _getKioskPrintingCategoriesChanges(order, categories) {
-        return order.lines.filter((orderline) =>
-            categories.some((category) =>
+        return order.lines.filter((orderline) => {
+            const baseProductId = orderline.combo_parent_id
+                ? orderline.combo_parent_id.product_id.id
+                : orderline.product_id.id;
+            return categories.some((category) =>
                 this.models["product.product"]
-                    .get(orderline.product_id.id)
+                    .get(baseProductId)
                     .pos_categ_ids.map((categ) => categ.id)
                     .includes(category.id)
-            )
-        );
+            );
+        });
     }
 
     async printKioskChanges(access_token = "") {
@@ -502,11 +518,12 @@ export class SelfOrder extends Reactive {
                 if (this.router.activeSlot !== "payment" && this.router.activeSlot !== "default") {
                     this.timeoutPopup = this.dialog.add(TimeoutPopup, {
                         onTimeout: () => {
+                            this.dialog.closeAll();
                             this.router.navigate("default");
                         },
                     });
                 }
-            }, 1 * 1000 * 90);
+            }, 1000 * 90);
         });
     }
 
@@ -539,7 +556,6 @@ export class SelfOrder extends Reactive {
         const lineToDelete = [];
         for (const line of this.currentOrder.lines) {
             const changes = line.changes;
-
             if (Object.values(changes).some((v) => v)) {
                 if (line.qty <= changes.qty) {
                     lineToDelete.push(line);
@@ -585,6 +601,7 @@ export class SelfOrder extends Reactive {
         }
 
         try {
+            const tableIdentifier = this.router.getTableIdentifier([]);
             let uuid = this.selectedOrderUuid;
             this.currentOrder.recomputeOrderData();
             const data = await rpc(
@@ -592,7 +609,7 @@ export class SelfOrder extends Reactive {
                 {
                     order: this.currentOrder.serializeForORM(),
                     access_token: this.access_token,
-                    table_identifier: this.currentOrder?.table_id?.identifier || false,
+                    table_identifier: this.currentOrder?.table_id?.identifier || tableIdentifier,
                 }
             );
             const result = this.models.connectNewData(data);
@@ -603,7 +620,7 @@ export class SelfOrder extends Reactive {
                 this.currentOrder.delete();
                 uuid = result["pos.order"][0].uuid;
             }
-            this.data.synchronizeLocalDataInIndexedDB();
+            this.data.debouncedSynchronizeLocalDataInIndexedDB();
 
             if (this.config.self_ordering_pay_after === "each") {
                 this.selectedOrderUuid = null;
@@ -666,6 +683,7 @@ export class SelfOrder extends Reactive {
                 });
                 openOrder.recomputeChanges();
             }
+            this.data.debouncedSynchronizeLocalDataInIndexedDB();
         } catch (error) {
             this.handleErrorNotification(
                 error,
@@ -750,6 +768,8 @@ export class SelfOrder extends Reactive {
 
     verifyCart() {
         let result = true;
+        const unavailableProducts = new Set();
+
         for (const line of this.currentOrder.unsentLines) {
             if (line.combo_parent_id?.uuid) {
                 continue;
@@ -767,19 +787,35 @@ export class SelfOrder extends Reactive {
                     line.customer_note = alreadySent.customer_note;
                     line.selected_attributes = alreadySent.selected_attributes;
                 } else {
+                    const productName = !line.product_id?.self_order_available
+                        ? line.product_id?.name
+                        : wrongChild?.product_id?.name;
+
+                    if (productName) {
+                        unavailableProducts.add(productName);
+                    }
+                    // Remove all children and parent if any product is unavailable
+                    line.combo_line_ids.forEach((childLine) => {
+                        childLine.delete();
+                    });
                     line.delete();
                 }
-                this.notification.add(
-                    _t(
-                        "%s is not available anymore, it has thus been removed from your order. Please review your order and validate it again.",
-                        line.full_product_name
-                    ),
-                    { type: "danger" }
-                );
                 result = false;
             }
         }
 
+        if (unavailableProducts.size) {
+            const productNames = Array.from(unavailableProducts);
+            const goBackIfCartEmpty = () => {
+                if (!this.currentOrder.unsentLines.length) {
+                    this.router.back();
+                }
+            };
+            this.dialog.add(UnavailableProductsDialog, {
+                productNames: productNames,
+                onClose: goBackIfCartEmpty,
+            });
+        }
         return result;
     }
 
@@ -801,15 +837,7 @@ export class SelfOrder extends Reactive {
         }
 
         // Taxes computation.
-        const taxesData = getTaxesValues(
-            taxes,
-            price,
-            1,
-            product,
-            this.config._product_default_values,
-            this.company,
-            this.currency
-        );
+        const taxesData = getTaxesValues(taxes, price, 1, product, {}, this.company, this.currency);
 
         return { pricelist_price: price, ...taxesData };
     }
@@ -867,18 +895,10 @@ export class SelfOrder extends Reactive {
         return this.config.use_presets && this.models["pos.preset"].length > 1;
     }
 
-    displayCategoryPage() {
-        if (!this.kioskMode) {
-            return;
-        }
-
-        return this.getAvailableCategories().length > 1;
-    }
-
-    get kioskBackgroundImage() {
-        const bgImage = this.config._self_ordering_image_background_ids[0];
-        if (bgImage) {
-            return `url(data:image/png;base64,${bgImage.data})`;
+    get kioskBackgroundImageUrl() {
+        const imageId = this.config._self_ordering_image_background_ids[0];
+        if (imageId) {
+            return `url('/web/image/ir.attachment/${imageId}/raw')`;
         }
         return "none";
     }

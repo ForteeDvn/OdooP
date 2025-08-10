@@ -22,16 +22,18 @@ export class BuilderCheckbox extends Component {
         if (this.props.id) {
             useDependencyDefinition(this.props.id, { isActive: isApplied }, { onReady });
         }
-        this.state = useDomState(
-            () => ({
+        this.state = useDomState(async () => {
+            await onReady;
+            return {
                 isActive: isApplied(),
-            }),
-            { onReady }
-        );
+            };
+        });
         this.onChange = operation.commit;
+        this.onMouseenter = operation.preview;
+        this.onMouseleave = operation.revert;
     }
 
     getClassName() {
-        return "o_field_boolean o_boolean_toggle form-switch";
+        return "o-hb-checkbox o_field_boolean o_boolean_toggle form-switch";
     }
 }

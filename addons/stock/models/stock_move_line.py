@@ -18,7 +18,7 @@ class StockMoveLine(models.Model):
     _order = "result_package_id desc, id"
 
     picking_id = fields.Many2one(
-        'stock.picking', 'Transfer', auto_join=True,
+        'stock.picking', 'Transfer', bypass_search_access=True,
         check_company=True,
         index=True,
         help='The stock operation where the packing has been made')
@@ -87,7 +87,7 @@ class StockMoveLine(models.Model):
     reference = fields.Char(related='move_id.reference', readonly=False)
     tracking = fields.Selection(related='product_id.tracking', readonly=True)
     origin = fields.Char(related='move_id.origin', string='Source')
-    description_picking = fields.Text(string="Description picking")
+    description_picking = fields.Text(related='move_id.description_picking')
     quant_id = fields.Many2one('stock.quant', "Pick From", store=False)  # Dummy field for the detailed operation view
     picking_location_id = fields.Many2one(related='picking_id.location_id')
     picking_location_dest_id = fields.Many2one(related='picking_id.location_dest_id')
@@ -131,12 +131,12 @@ class StockMoveLine(models.Model):
             if line.picking_id:
                 line.picking_type_id = line.picking_id.picking_type_id
 
-    @api.depends('move_id', 'move_id.location_id', 'move_id.location_dest_id')
+    @api.depends('move_id', 'move_id.location_id', 'move_id.location_dest_id', 'picking_id')
     def _compute_location_id(self):
         for line in self:
-            if not line.location_id:
+            if not line.location_id or line._origin.picking_id.location_id != line.picking_id.location_id:
                 line.location_id = line.move_id.location_id or line.picking_id.location_id
-            if not line.location_dest_id:
+            if not line.location_dest_id or line._origin.picking_id.location_dest_id != line.picking_id.location_dest_id:
                 line.location_dest_id = line.move_id.location_dest_id or line.picking_id.location_dest_id
 
     def _search_picking_type_id(self, operator, value):
@@ -185,9 +185,6 @@ class StockMoveLine(models.Model):
     @api.onchange('product_id', 'product_uom_id')
     def _onchange_product_id(self):
         if self.product_id:
-            if self.picking_id:
-                product = self.product_id.with_context(lang=self.picking_id.partner_id.lang or self.env.user.lang)
-                self.description_picking = product._get_description(self.picking_id.picking_type_id)
             self.lots_visible = self.product_id.tracking != 'none'
 
     @api.onchange('lot_name', 'lot_id')
@@ -256,7 +253,7 @@ class StockMoveLine(models.Model):
                 self.product_id, quantity=quantity, package=self.result_package_id)
 
     def _apply_putaway_strategy(self):
-        if self._context.get('avoid_putaway_rules'):
+        if self.env.context.get('avoid_putaway_rules'):
             return
         self = self.with_context(do_not_unreserve=True)
         for package, smls in groupby(self, lambda sml: sml.result_package_id):
@@ -621,7 +618,7 @@ class StockMoveLine(models.Model):
                 if ml.product_id.tracking == 'none':
                     continue
                 picking_type_id = ml.move_id.picking_type_id
-                if not picking_type_id and not ml.is_inventory and not ml.lot_id:
+                if not picking_type_id and not ml.is_inventory and not ml.lot_id and not ml.move_id.scrap_id:
                     ml_ids_tracked_without_lot.add(ml.id)
                     continue
                 if not picking_type_id or ml.lot_id or (not picking_type_id.use_create_lots and not picking_type_id.use_existing_lots):
@@ -686,7 +683,7 @@ class StockMoveLine(models.Model):
             available_qty, in_date = ml._synchronize_quant(-ml.quantity_product_uom, ml.location_id)
             ml._synchronize_quant(ml.quantity_product_uom, ml.location_dest_id, package=ml.result_package_id, in_date=in_date)
             if available_qty < 0:
-                ml._free_reservation(
+                ml.with_context(quants_cache=None)._free_reservation(
                     ml.product_id, ml.location_id,
                     abs(available_qty), lot_id=ml.lot_id, package_id=ml.package_id,
                     owner_id=ml.owner_id, ml_ids_to_ignore=ml_ids_to_ignore)
@@ -955,11 +952,9 @@ class StockMoveLine(models.Model):
     def _prepare_stock_move_vals(self):
         self.ensure_one()
         return {
-            'name': _('New Move: %(product)s', product=self.product_id.display_name),
             'product_id': self.product_id.id,
             'product_uom_qty': 0 if self.picking_id and self.picking_id.state != 'done' else self.quantity,
             'product_uom': self.product_uom_id.id,
-            'description_picking': self.description_picking or self.product_id.with_context(lang=self.env.context.get('lang'))._get_description(self.picking_type_id),
             'location_id': self.picking_id.location_id.id,
             'location_dest_id': self.picking_id.location_dest_id.id,
             'picked': self.picked,
@@ -1078,7 +1073,7 @@ class StockMoveLine(models.Model):
     def _get_revert_inventory_move_values(self):
         self.ensure_one()
         return {
-            'name':_('%s [reverted]', self.reference),
+            'inventory_name': _('%s [reverted]', self.reference),
             'product_id': self.product_id.id,
             'product_uom': self.product_uom_id.id,
             'product_uom_qty': self.quantity,

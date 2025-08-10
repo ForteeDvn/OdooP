@@ -5,7 +5,7 @@ import json
 from collections import defaultdict
 
 from odoo import api, fields, models
-from odoo.osv import expression
+from odoo.fields import Domain
 from odoo.tools import Query, SQL
 from odoo.tools.misc import unquote
 from odoo.tools.translate import _
@@ -15,7 +15,7 @@ class ProjectProject(models.Model):
     _inherit = 'project.project'
 
     def _domain_sale_line_id(self):
-        domain = expression.AND([
+        domain = Domain.AND([
             self.env['sale.order.line']._sellable_lines_domain(),
             self.env['sale.order.line']._domain_sale_line_service(),
             [
@@ -47,10 +47,10 @@ class ProjectProject(models.Model):
     )
 
     @api.model
-    def default_get(self, fields_list):
-        defaults = super().default_get(fields_list)
-        if self._context.get('order_state') == 'sale':
-            order_id = self._context.get('order_id')
+    def default_get(self, fields):
+        defaults = super().default_get(fields)
+        if self.env.context.get('order_state') == 'sale':
+            order_id = self.env.context.get('order_id')
             sale_line_id = self.env['sale.order.line'].search(
                 [('order_id', '=', order_id), ('is_service', '=', True)],
                 limit=1).id
@@ -193,6 +193,12 @@ class ProjectProject(models.Model):
             self._ensure_sale_order_linked([sol_id])
         return project
 
+    def _get_sale_orders_domain(self, all_sale_orders):
+        return [("id", "in", all_sale_orders.ids)]
+
+    def _get_view_action(self):
+        return self.env["ir.actions.act_window"]._for_xml_id("sale.action_orders")
+
     def action_view_sols(self):
         self.ensure_one()
         all_sale_order_lines = self._fetch_sale_order_items({'project.task': [('is_closed', '=', False)]})
@@ -227,33 +233,22 @@ class ProjectProject(models.Model):
         self.ensure_one()
         all_sale_orders = self._fetch_sale_order_items({'project.task': [('is_closed', '=', False)]}).sudo().order_id
         embedded_action_context = self.env.context.get('from_embedded_action', False)
-        action_window = {
-            "type": "ir.actions.act_window",
-            "res_model": "sale.order",
-            'name': _("%(name)s's Sales Orders", name=self.name),
-            "context": {
-                "create": self.env.context.get('create_for_project_id', embedded_action_context),
-                "show_sale": True,
-                'default_partner_id': self.partner_id.id,
-                'default_project_id': self.id,
-                "create_for_project_id": self.id if not embedded_action_context else False,
-                "from_embedded_action": embedded_action_context
-            },
-            'help': "<p class='o_view_nocontent_smiling_face'>%s</p><p>%s<br/>%s</p>" %
-            (_("Create a new quotation, the first step of a new sale!"),
-                _("Once the quotation is confirmed by the customer, it becomes a sales order."),
-                _("You will be able to create an invoice and collect the payment."))
+        action_window = self._get_view_action()
+        action_window["display_name"] = self.env._("%(name)s's %(action_name)s", name=self.name, action_name=action_window.get('name'))
+        action_window["domain"] = self._get_sale_orders_domain(all_sale_orders)
+        action_window['context'] = {
+            **ast.literal_eval(action_window['context']),
+            "create": self.env.context.get("create_for_project_id", embedded_action_context),
+            "show_sale": True,
+            "default_partner_id": self.partner_id.id,
+            "default_project_id": self.id,
+            "create_for_project_id": self.id if not embedded_action_context else False,
+            "from_embedded_action": embedded_action_context,
         }
         if len(all_sale_orders) <= 1 and not embedded_action_context:
             action_window.update({
                 "res_id": all_sale_orders.id,
                 "views": [[False, "form"]],
-            })
-        else:
-            action_window.update({
-                "domain": [('id', 'in', all_sale_orders.ids)],
-                "views": [[False, "list"], [False, "kanban"], [False, "calendar"], [False, "pivot"],
-                           [False, "graph"], [False, "activity"], [False, "form"]],
             })
         return action_window
 
@@ -299,7 +294,7 @@ class ProjectProject(models.Model):
                 'name': _('Cost of Goods Sold Items'),
                 'type': 'ir.actions.act_window',
                 'res_model': 'account.move.line',
-                'views': [[False, 'tree'], [False, 'form']],
+                'views': [[False, 'list'], [False, 'form']],
                 'domain': [('move_id', '=', res_id), ('display_type', '=', 'cogs')],
                 'context': {'create': False, 'edit': False},
             }
@@ -397,36 +392,33 @@ class ProjectProject(models.Model):
         billable_project_domain = [('allow_billable', '=', True)]
         project_domain = [('id', 'in', self.ids), ('sale_line_id', '!=', False)]
         if 'project.project' in domain_per_model:
-            project_domain = expression.AND([
+            project_domain = Domain.AND([
                 domain_per_model['project.project'],
                 project_domain,
                 billable_project_domain,
             ])
-        project_query = self.env['project.project']._where_calc(project_domain)
-        self._apply_ir_rules(project_query, 'read')
+        project_query = self.env['project.project']._search(project_domain)
         project_sql = project_query.select(f'{self._table}.id ', f'{self._table}.sale_line_id')
 
         Task = self.env['project.task']
         task_domain = [('project_id', 'in', self.ids), ('sale_line_id', '!=', False)]
         if Task._name in domain_per_model:
-            task_domain = expression.AND([
+            task_domain = Domain.AND([
                 domain_per_model[Task._name],
                 task_domain,
             ])
-        task_query = Task._where_calc(task_domain)
-        Task._apply_ir_rules(task_query, 'read')
+        task_query = Task._search(task_domain)
         task_sql = task_query.select(f'{Task._table}.project_id AS id', f'{Task._table}.sale_line_id')
 
         ProjectMilestone = self.env['project.milestone']
         milestone_domain = [('project_id', 'in', self.ids), ('allow_billable', '=', True), ('sale_line_id', '!=', False)]
         if ProjectMilestone._name in domain_per_model:
-            milestone_domain = expression.AND([
+            milestone_domain = Domain.AND([
                 domain_per_model[ProjectMilestone._name],
                 milestone_domain,
                 billable_project_domain,
             ])
-        milestone_query = ProjectMilestone._where_calc(milestone_domain)
-        ProjectMilestone._apply_ir_rules(milestone_query)
+        milestone_query = ProjectMilestone._search(milestone_domain)
         milestone_sql = milestone_query.select(
             f'{ProjectMilestone._table}.project_id AS id',
             f'{ProjectMilestone._table}.sale_line_id',
@@ -441,7 +433,7 @@ class ProjectProject(models.Model):
                     ('project_id', 'in', self.ids),
                 ]),
         ]
-        sale_order_line_query = SaleOrderLine._where_calc(sale_order_line_domain)
+        sale_order_line_query = SaleOrderLine._search(sale_order_line_domain, bypass_access=True)
         sale_order_line_sql = sale_order_line_query.select(
             f'{SaleOrderLine._table}.project_id AS id',
             f'{SaleOrderLine._table}.id AS sale_line_id',
@@ -508,7 +500,7 @@ class ProjectProject(models.Model):
                 ('id', 'in', sale_items.ids),
         ]
         if additional_domain:
-            domain = expression.AND([domain, additional_domain])
+            domain = Domain.AND([domain, additional_domain])
         return domain
 
     def _get_domain_from_section_id(self, section_id):
@@ -550,17 +542,13 @@ class ProjectProject(models.Model):
         }
 
     def _get_profitability_sale_order_items_domain(self, domain=None):
-        if domain is None:
-            domain = []
-        return expression.AND([
-            [
-                '|', ('product_id', '!=', False), ('is_downpayment', '=', True),
-                ('is_expense', '=', False),
-                ('state', '=', 'sale'),
-                '|', ('qty_to_invoice', '>', 0), ('qty_invoiced', '>', 0),
-            ],
-            domain,
-        ])
+        domain = Domain(domain or Domain.TRUE)
+        return Domain([
+            '|', ('product_id', '!=', False), ('is_downpayment', '=', True),
+            ('is_expense', '=', False),
+            ('state', '=', 'sale'),
+            '|', ('qty_to_invoice', '>', 0), ('qty_invoiced', '>', 0),
+        ]) & domain
 
     def _get_revenues_items_from_sol(self, domain=None, with_action=True):
         sale_line_read_group = self.env['sale.order.line'].sudo()._read_group(
@@ -666,16 +654,14 @@ class ProjectProject(models.Model):
         }
 
     def _get_items_from_invoices_domain(self, domain=None):
-        if domain is None:
-            domain = []
+        domain = Domain(domain or Domain.TRUE)
         included_invoice_line_ids = self._get_already_included_profitability_invoice_line_ids()
-        return expression.AND([
-            domain,
-            [('move_id.move_type', 'in', self.env['account.move'].get_sale_types()),
+        return domain & Domain([
+            ('move_id.move_type', 'in', self.env['account.move'].get_sale_types()),
             ('parent_state', 'in', ['draft', 'posted']),
             ('price_subtotal', '!=', 0),
             ('is_downpayment', '=', False),
-            ('id', 'not in', included_invoice_line_ids)],
+            ('id', 'not in', included_invoice_line_ids),
         ])
 
     def _get_items_from_invoices(self, excluded_move_line_ids=None, with_action=True):
@@ -696,7 +682,7 @@ class ProjectProject(models.Model):
             'move_id', 'display_type',
         ]
         invoices_move_lines = self.env['account.move.line'].sudo().search_fetch(
-            expression.AND([
+            Domain.AND([
                 self._get_items_from_invoices_domain([('id', 'not in', excluded_move_line_ids)]),
                 [('analytic_distribution', 'in', self.account_id.ids)]
             ]),
@@ -849,6 +835,11 @@ class ProjectProject(models.Model):
             })
         return buttons
 
+    def _get_profitability_values(self):
+        if not self.allow_billable:
+            return {}, False
+        return super()._get_profitability_values()
+
     # ---------------------------------------------------
     # Actions
     # ---------------------------------------------------
@@ -857,7 +848,7 @@ class ProjectProject(models.Model):
         return not self.allow_billable
 
     def _get_projects_to_make_billable_domain(self):
-        return expression.AND([
+        return Domain.AND([
             super()._get_projects_to_make_billable_domain(),
             [('allow_billable', '=', False)],
         ])
@@ -908,3 +899,31 @@ class ProjectProject(models.Model):
             action_window['views'] = [[False, 'form']]
             action_window['res_id'] = vendor_bill_ids[0]
         return action_window
+
+    def _fetch_products_linked_to_template(self, limit=None):
+        self.ensure_one()
+        return self.env['product.template'].search([('project_template_id', '=', self.id)], limit=limit)
+
+    def template_to_project_confirmation_callback(self, callbacks):
+        super().template_to_project_confirmation_callback(callbacks)
+        if callbacks.get('unlink_template_products'):
+            self._fetch_products_linked_to_template().project_template_id = False
+
+    def _get_template_to_project_confirmation_callbacks(self):
+        callbacks = super()._get_template_to_project_confirmation_callbacks()
+        if self._fetch_products_linked_to_template(limit=1):
+            callbacks['unlink_template_products'] = True
+        return callbacks
+
+    def _get_template_to_project_warnings(self):
+        self.ensure_one()
+        res = super()._get_template_to_project_warnings()
+        if self.is_template and self._fetch_products_linked_to_template(limit=1):
+            res.append(self.env._('Converting this template to a regular project will unlink it from its associated products.'))
+        return res
+
+    def _get_template_default_context_whitelist(self):
+        return [
+            *super()._get_template_default_context_whitelist(),
+            'allow_billable',
+        ]

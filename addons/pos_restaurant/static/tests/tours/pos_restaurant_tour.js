@@ -1,5 +1,3 @@
-/* global posmodel */
-
 import * as PaymentScreen from "@point_of_sale/../tests/pos/tours/utils/payment_screen_util";
 import * as Dialog from "@point_of_sale/../tests/generic_helpers/dialog_util";
 import * as ReceiptScreen from "@point_of_sale/../tests/pos/tours/utils/receipt_screen_util";
@@ -15,9 +13,10 @@ import * as combo from "@point_of_sale/../tests/pos/tours/utils/combo_popup_util
 import { inLeftSide } from "@point_of_sale/../tests/pos/tours/utils/common";
 import { registry } from "@web/core/registry";
 import * as Numpad from "@point_of_sale/../tests/generic_helpers/numpad_util";
-import { renderToElement } from "@web/core/utils/render";
-import { delay } from "@odoo/hoot-dom";
 import * as TextInputPopup from "@point_of_sale/../tests/generic_helpers/text_input_popup_util";
+import * as PreparationReceipt from "@point_of_sale/../tests/pos/tours/utils/preparation_receipt_util";
+import * as NumberPopup from "@point_of_sale/../tests/generic_helpers/number_popup_util";
+import { negate } from "@point_of_sale/../tests/generic_helpers/utils";
 
 const ProductScreen = { ...ProductScreenPos, ...ProductScreenResto };
 
@@ -185,17 +184,34 @@ registry.category("web_tour.tours").add("pos_restaurant_sync_second_login", {
             // There is one draft synced order from the previous tour
             Chrome.startPoS(),
             FloorScreen.clickTable("2"),
+            Chrome.waitRequest(),
+            ProductScreen.isShown(),
+            {
+                trigger: ".pos-leftheader .badge:contains(2)",
+            },
             ProductScreen.totalAmountIs("4.40"),
 
             // Test transfering an order
             ProductScreen.clickControlButton("Transfer"),
+            FloorScreen.orderCountSyncedInTableIs(2, 2),
+            FloorScreen.clickTable("4"),
+            Chrome.waitRequest(),
+            ProductScreen.isShown(),
             {
-                trigger: ".table:contains(4)",
-                async run(helpers) {
-                    await delay(500);
-                    await helpers.click();
-                },
+                trigger: ".pos-leftheader .badge:contains(4)",
             },
+            Order.hasLine({
+                productName: "Coca-Cola",
+                quantity: 1,
+                withClass: ":eq(0)",
+                price: 2.2,
+            }),
+            Order.hasLine({
+                productName: "Minute Maid",
+                quantity: 1,
+                withClass: ":eq(1)",
+                price: 2.2,
+            }),
 
             // Test if products still get merged after transfering the order
             ProductScreen.clickDisplayedProduct("Coca-Cola"),
@@ -209,26 +225,26 @@ registry.category("web_tour.tours").add("pos_restaurant_sync_second_login", {
             ReceiptScreen.clickNextOrder(),
             // At this point, there are no draft orders.
 
-            {
-                trigger: ".table:contains(2)",
-                async run(helpers) {
-                    await delay(500);
-                    await helpers.click();
-                },
-            },
+            FloorScreen.clickTable("2"),
             ProductScreen.isShown(),
+            {
+                trigger: ".pos-leftheader .badge:contains(2)",
+            },
             ProductScreen.orderIsEmpty(),
             ProductScreen.clickControlButton("Transfer"),
+            FloorScreen.orderCountSyncedInTableIs(2, 0),
+            FloorScreen.orderCountSyncedInTableIs(4, 0),
+            FloorScreen.clickTable("4"),
+            Chrome.waitRequest(),
+            ProductScreen.isShown(),
             {
-                trigger: ".table:contains(4)",
-                async run(helpers) {
-                    await delay(500);
-                    await helpers.click();
-                },
+                trigger: ".pos-leftheader .badge:contains(4)",
             },
+            ProductScreen.orderIsEmpty(),
             ProductScreen.clickDisplayedProduct("Coca-Cola"),
             ProductScreen.totalAmountIs("2.20"),
             Chrome.clickPlanButton(),
+            FloorScreen.isShown(),
             FloorScreen.orderCountSyncedInTableIs("4", "1"),
         ].flat(),
 });
@@ -254,6 +270,42 @@ registry.category("web_tour.tours").add("SaveLastPreparationChangesTour", {
             FloorScreen.hasTable("2"),
             FloorScreen.hasTable("4"),
             FloorScreen.hasTable("5"),
+        ].flat(),
+});
+
+registry.category("web_tour.tours").add("test_pos_restaurant_course", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            Dialog.confirm("Open Register"),
+            FloorScreen.clickTable("5"),
+            ProductScreen.clickCourseButton(),
+            ProductScreen.clickDisplayedProduct("Coca-Cola"),
+            ProductScreen.clickCourseButton(),
+            ProductScreen.clickDisplayedProduct("Minute Maid"),
+            ProductScreen.clickCourseButton(),
+            ProductScreen.clickOrderButton(),
+            FloorScreen.clickTable("5"),
+            // Check only 2 courses are there and empty course gets removed on clicking Order button
+            {
+                trigger: negate('.order-course-name:eq(2) > span:contains("Course 3")'),
+            },
+            ProductScreen.clickCourseButton(),
+            Chrome.clickPlanButton(),
+            FloorScreen.isShown(),
+            FloorScreen.clickTable("5"),
+            // Check only 2 courses are there and empty course gets removed on clicking Plan button
+            {
+                trigger: negate('.order-course-name:eq(2) > span:contains("Course 3")'),
+            },
+            // Check empty course gets remove after fire course.
+            ProductScreen.clickCourseButton(),
+            ProductScreen.selectCourseLine("Course 2"),
+            ProductScreen.fireCourseButton(),
+            FloorScreen.clickTable("5"),
+            {
+                trigger: negate('.order-course-name:eq(2) > span:contains("Course 3")'),
+            },
         ].flat(),
 });
 
@@ -395,47 +447,135 @@ registry.category("web_tour.tours").add("PreparationPrinterContent", {
             Chrome.startPoS(),
             Dialog.confirm("Open Register"),
             FloorScreen.clickTable("5"),
+            ProductScreen.clickControlButton("Guests"),
+            NumberPopup.enterValue("5"),
+            NumberPopup.isShown("5"),
+            Dialog.confirm(),
             ProductScreen.clickDisplayedProduct("Product Test"),
             Chrome.freezeDateTime(1739370000000),
             Dialog.confirm("Add"),
             ProductScreen.totalAmountIs("10"),
             {
-                content: "Check if order preparation contains always Variant",
+                content: "Check the content of the preparation receipt",
                 trigger: "body",
                 run: async () => {
-                    const order = posmodel.getOrder();
-                    const orderChange = posmodel.changesToOrder(
-                        order,
-                        posmodel.config.preparationCategories,
-                        false
-                    );
-                    const { orderData, changes } = posmodel.generateOrderChange(
-                        order,
-                        orderChange,
-                        Array.from(posmodel.config.preparationCategories),
-                        false
-                    );
+                    const receipts = await PreparationReceipt.generatePreparationReceipts();
 
-                    orderData.changes = {
-                        title: "new",
-                        data: changes.new,
-                    };
-
-                    const rendered = renderToElement("point_of_sale.OrderChangeReceipt", {
-                        data: orderData,
-                    });
-
-                    if (!rendered.innerHTML.includes("Value 1")) {
+                    if (!receipts[0].innerHTML.includes("Value 1")) {
                         throw new Error("Value 1 not found in printed receipt");
                     }
-                    if (!rendered.innerHTML.includes("14:20")) {
+                    if (!receipts[0].innerHTML.includes("14:20")) {
                         throw new Error("14:20 not found in printed receipt");
                     }
-                    if (rendered.innerHTML.includes("DUPLICATA!")) {
+                    if (receipts[0].innerHTML.includes("DUPLICATA!")) {
                         throw new Error("DUPLICATA! should not be present in printed receipt");
+                    }
+
+                    const guestInfo = receipts[0].querySelector(".pos-customer-info");
+                    if (!guestInfo || !guestInfo.innerHTML.includes("Guest: 5")) {
+                        throw new Error("Guest info not found in printed receipt");
                     }
                 },
             },
+            Chrome.clickPlanButton(),
+            FloorScreen.clickTable("2"),
+            ProductScreen.clickDisplayedProduct("Water"),
+            ...ProductScreen.clickSelectedLine("Water"),
+            ProductScreen.addInternalNote("To Serve"),
+            {
+                content: "Check if order preparation contains 'To Serve' order level internal note",
+                trigger: "body",
+                run: async () => {
+                    const receipts = await PreparationReceipt.generatePreparationReceipts();
+                    if (!receipts[0].innerHTML.includes("Water")) {
+                        throw new Error("'Water' not found in printed receipt");
+                    }
+                    if (!receipts[1].innerHTML.includes("INTERNAL NOTE")) {
+                        throw new Error("'INTERNAL NOTE' not found in printed receipt");
+                    }
+                    if (!receipts[1].innerHTML.includes("To Serve")) {
+                        throw new Error("To Serve not found in printed receipt");
+                    }
+                    if (receipts[1].innerHTML.includes("colorIndex")) {
+                        throw new Error("colorIndex should not be displayed in printed receipt");
+                    }
+                },
+            },
+        ].flat(),
+});
+
+registry.category("web_tour.tours").add("test_course_restaurant_preparation_tour", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            Dialog.confirm("Open Register"),
+            FloorScreen.clickTable("5"),
+            ProductScreen.clickCourseButton(),
+            ProductScreen.clickDisplayedProduct("Coca-Cola"),
+            ProductScreen.clickCourseButton(),
+            ProductScreen.clickDisplayedProduct("Water"),
+            ProductScreen.clickCourseButton(),
+            ProductScreen.clickDisplayedProduct("Minute Maid"),
+            {
+                content: "Check if order preparation contains courses with products",
+                trigger: "body",
+                run: async () => {
+                    const receipts = await PreparationReceipt.generatePreparationReceipts();
+                    const coursesAndProducts = [
+                        { course: "Course 1", product: "Coca-Cola" },
+                        { course: "Course 2", product: "Water" },
+                        { course: "Course 3", product: "Minute Maid" },
+                    ];
+                    const courseEls = receipts[0].querySelectorAll("div.fw-bold");
+                    const productEls = receipts[0].querySelectorAll(".product-name");
+
+                    coursesAndProducts.forEach(({ course, product }) => {
+                        const courseFound = Array.from(courseEls).some((el) =>
+                            el.textContent.includes(course)
+                        );
+                        const productFound = Array.from(productEls).some((el) =>
+                            el.textContent.includes(product)
+                        );
+
+                        if (!courseFound || !productFound) {
+                            throw new Error(
+                                `"${course}" or "${product}" not found in printed receipt`
+                            );
+                        }
+                    });
+                },
+            },
+            ProductScreen.clickOrderButton(),
+            Dialog.bodyIs("Preparation Printer: The printer is not reachable."),
+            Dialog.confirm(),
+            FloorScreen.clickTable("5"),
+            ProductScreen.selectCourseLine("Course 2"),
+            {
+                content: "Check if 'Course 2' is printed on the receipt",
+                trigger: "body",
+                run: async () => {
+                    const receipts = await PreparationReceipt.generateFireCourseReceipts();
+                    if (!receipts[0].innerHTML.includes("Course 2 fired")) {
+                        throw new Error("'Course 2 fired' not found on printed receipt");
+                    }
+                },
+            },
+            ProductScreen.fireCourseButton(),
+            Dialog.bodyIs("Printer: The printer is not reachable."),
+            Dialog.confirm(),
+            FloorScreen.clickTable("5"),
+            ProductScreen.selectCourseLine("Course 3"),
+            {
+                content: "Check if 'Course 3' is printed on the receipt",
+                trigger: "body",
+                run: async () => {
+                    const receipts = await PreparationReceipt.generateFireCourseReceipts();
+                    if (!receipts[0].innerHTML.includes("Course 3 fired")) {
+                        throw new Error("'Course 3 fired' not found on printed receipt");
+                    }
+                },
+            },
+            ProductScreen.fireCourseButton(),
         ].flat(),
 });
 
@@ -459,28 +599,8 @@ registry.category("web_tour.tours").add("test_combo_preparation_receipt", {
                 content: "Check if order preparation has product correctly ordered",
                 trigger: "body",
                 run: async () => {
-                    const order = posmodel.getOrder();
-                    const orderChange = posmodel.changesToOrder(
-                        order,
-                        posmodel.config.preparationCategories,
-                        false
-                    );
-                    const { orderData, changes } = posmodel.generateOrderChange(
-                        order,
-                        orderChange,
-                        Array.from(posmodel.config.preparationCategories),
-                        false
-                    );
-
-                    orderData.changes = {
-                        title: "new",
-                        data: changes.new,
-                    };
-
-                    const rendered = renderToElement("point_of_sale.OrderChangeReceipt", {
-                        data: orderData,
-                    });
-                    const orderLines = [...rendered.querySelectorAll(".orderline")];
+                    const receipts = await PreparationReceipt.generatePreparationReceipts();
+                    const orderLines = [...receipts[0].querySelectorAll(".orderline")];
                     const orderLinesInnerText = orderLines.map((orderLine) => orderLine.innerText);
                     const expectedOrderLines = [
                         "Office Combo",
@@ -512,7 +632,7 @@ registry.category("web_tour.tours").add("MultiPreparationPrinter", {
             FloorScreen.clickTable("5"),
             ProductScreen.clickDisplayedProduct("Product 1"),
             ProductScreen.clickOrderButton(),
-            Dialog.bodyIs("Failed in printing Printer 2 changes of the order"),
+            Dialog.bodyIs("Printer 2: The printer is not reachable."),
             Dialog.confirm(),
         ].flat(),
 });
@@ -568,7 +688,8 @@ registry.category("web_tour.tours").add("test_multiple_preparation_printer_diffe
             ProductScreen.clickDisplayedProduct("Product 1"),
             ProductScreen.clickDisplayedProduct("Product 2"),
             ProductScreen.clickOrderButton(),
-            Dialog.bodyIs("Failed in printing Printer 1, Printer 2 changes of the order"),
+            Dialog.bodyIs("Printer 1: The printer is not reachable."),
+            Dialog.bodyIs("Printer 2: The printer is not reachable."),
             Dialog.confirm(),
         ].flat(),
 });
@@ -576,6 +697,7 @@ registry.category("web_tour.tours").add("test_multiple_preparation_printer_diffe
 registry.category("web_tour.tours").add("test_preset_timing_restaurant", {
     steps: () =>
         [
+            Chrome.freezeDateTime(1749965940000), // June 15, 2025
             Chrome.startPoS(),
             Dialog.confirm("Open Register"),
             FloorScreen.clickNewOrder(),
@@ -585,17 +707,23 @@ registry.category("web_tour.tours").add("test_preset_timing_restaurant", {
             Dialog.confirm(),
             Chrome.selectPresetTimingSlotHour("12:00"),
             Chrome.presetTimingSlotIs("12:00"),
-            Chrome.clickPresetTimingSlot(),
-            Chrome.selectPresetTimingSlotHour("15:00"),
-            Chrome.presetTimingSlotIs("15:00"),
             Chrome.clickPlanButton(),
             FloorScreen.clickTable("4"),
             ProductScreen.clickDisplayedProduct("Coca-Cola"),
             Chrome.clickOrders(),
             TicketScreen.nthRowContains(1, "John"),
             TicketScreen.nthRowContains(1, "Takeaway", false),
+            TicketScreen.nthRowNotContains(1, "06/15/2025", false),
             TicketScreen.nthRowContains(2, "002"),
             TicketScreen.nthRowContains(2, "Eat in", false),
+            Chrome.clickPlanButton(),
+            FloorScreen.clickTable("5"),
+            ProductScreen.clickDisplayedProduct("Coca-Cola"),
+            ProductScreen.selectPreset("Eat in", "Takeaway"),
+            Chrome.selectPresetDateButton("06/16/2025"),
+            Chrome.selectPresetTimingSlotHour("11:00"),
+            Chrome.clickOrders(),
+            TicketScreen.nthRowContains(3, "06/16/2025", false),
         ].flat(),
 });
 
@@ -613,28 +741,9 @@ registry.category("web_tour.tours").add("test_combo_preparation_receipt_layout",
             {
                 trigger: "body",
                 run: async () => {
-                    const order = posmodel.getOrder();
-                    const orderChange = posmodel.changesToOrder(
-                        order,
-                        posmodel.config.preparationCategories,
-                        false
-                    );
-                    const { orderData, changes } = posmodel.generateOrderChange(
-                        order,
-                        orderChange,
-                        Array.from(posmodel.config.preparationCategories),
-                        false
-                    );
+                    const receipts = await PreparationReceipt.generatePreparationReceipts();
 
-                    orderData.changes = {
-                        title: "new",
-                        data: changes.new,
-                    };
-
-                    const printed = renderToElement("point_of_sale.OrderChangeReceipt", {
-                        data: orderData,
-                    });
-                    const comboItemLines = [...printed.querySelectorAll(".orderline.ms-5")].map(
+                    const comboItemLines = [...receipts[0].querySelectorAll(".orderline.ms-5")].map(
                         (el) => el.innerText
                     );
                     const expectedComboItemLines = [
@@ -669,5 +778,157 @@ registry.category("web_tour.tours").add("test_customer_alone_saved", {
             Chrome.clickOrders(),
             Chrome.clickRegister(),
             ProductScreen.customerIsSelected("Deco Addict"),
+        ].flat(),
+});
+
+registry.category("web_tour.tours").add("test_open_default_register_screen_config", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            Dialog.confirm("Open Register"),
+            ProductScreen.clickDisplayedProduct("Coca-Cola"),
+            Chrome.endTour(),
+        ].flat(),
+});
+registry.category("web_tour.tours").add("test_transfering_orders", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            Dialog.confirm("Open Register"),
+
+            // Create a floating order with 3 cola
+            FloorScreen.clickNewOrder(),
+            ProductScreen.clickDisplayedProduct("Coca-Cola"),
+            ProductScreen.clickDisplayedProduct("Coca-Cola"),
+            ProductScreen.clickDisplayedProduct("Coca-Cola"),
+            ProductScreen.setTab("Cola"),
+            Chrome.clickPlanButton(),
+
+            // Create a floating order with 3 water
+            FloorScreen.clickNewOrder(),
+            ProductScreen.clickDisplayedProduct("Water"),
+            ProductScreen.clickDisplayedProduct("Water"),
+            ProductScreen.clickDisplayedProduct("Water"),
+            ProductScreen.setTab("Water"),
+            Chrome.clickPlanButton(),
+
+            // Create an order on table 5 with 3 minute maid
+            FloorScreen.clickTable("5"),
+            ProductScreen.clickDisplayedProduct("Minute Maid"),
+            ProductScreen.clickDisplayedProduct("Minute Maid"),
+            ProductScreen.clickDisplayedProduct("Minute Maid"),
+            Chrome.clickPlanButton(),
+
+            // Create an order on table 4 with 3 coca-cola
+            FloorScreen.clickTable("4"),
+            ProductScreen.clickDisplayedProduct("Coca-Cola"),
+            ProductScreen.clickDisplayedProduct("Coca-Cola"),
+            ProductScreen.clickDisplayedProduct("Coca-Cola"),
+            Chrome.clickPlanButton(),
+
+            // Should have 4 orders
+            Chrome.clickOrders(),
+            TicketScreen.nbOrdersIs(4),
+
+            // Transfer floating order to another floating order
+            TicketScreen.selectOrder("Cola"),
+            TicketScreen.loadSelectedOrder(),
+            ProductScreen.clickControlButton("Transfer"),
+            Chrome.clickOrders(),
+            TicketScreen.selectOrder("Water"),
+            ProductScreen.isShown(),
+            ProductScreen.clickLine("Coca-Cola", "3"),
+            ProductScreen.clickLine("Water", "3"),
+            Chrome.clickOrders(),
+            TicketScreen.nbOrdersIs(3),
+
+            // Transfering order from table 5 to table 4
+            Chrome.clickPlanButton(),
+            FloorScreen.clickTable("5"),
+            ProductScreen.clickControlButton("Transfer"),
+            FloorScreen.clickTable("4"),
+            ProductScreen.clickLine("Minute Maid", "3"),
+            ProductScreen.clickLine("Coca-Cola", "3"),
+            Chrome.clickOrders(),
+            TicketScreen.nbOrdersIs(2),
+
+            // Transfering order from table to floating order
+            Chrome.clickPlanButton(),
+            FloorScreen.clickTable("4"),
+            ProductScreen.clickControlButton("Transfer"),
+            Chrome.clickOrders(),
+            TicketScreen.selectOrder("Water"),
+            ProductScreen.isShown(),
+            ProductScreen.clickLine("Coca-Cola", "6"),
+            ProductScreen.clickLine("Water", "3"),
+            ProductScreen.clickLine("Minute Maid", "3"),
+            Chrome.clickOrders(),
+            TicketScreen.nbOrdersIs(1),
+
+            // Transfering floating order to empty table
+            TicketScreen.selectOrder("Water"),
+            TicketScreen.loadSelectedOrder(),
+            ProductScreen.clickControlButton("Transfer"),
+            FloorScreen.clickTable("5"),
+            ProductScreen.clickLine("Coca-Cola", "6"),
+            ProductScreen.clickLine("Water", "3"),
+            ProductScreen.clickLine("Minute Maid", "3"),
+            Chrome.clickPlanButton(),
+            FloorScreen.orderCountSyncedInTableIs("5", "1"),
+
+            // Create a new floating order and transfer it to filled table
+            FloorScreen.clickNewOrder(),
+            ProductScreen.clickDisplayedProduct("Water"),
+            ProductScreen.setTab("Water2"),
+            Chrome.clickPlanButton(),
+            Chrome.clickOrders(),
+            TicketScreen.selectOrder("Water2"),
+            TicketScreen.loadSelectedOrder(),
+            ProductScreen.clickControlButton("Transfer"),
+            FloorScreen.clickTable("5"),
+            ProductScreen.clickLine("Water", "4"),
+            ProductScreen.clickLine("Coca-Cola", "6"),
+            ProductScreen.clickLine("Minute Maid", "3"),
+            Chrome.clickOrders(),
+            TicketScreen.nbOrdersIs(1),
+        ].flat(),
+});
+registry.category("web_tour.tours").add("test_direct_sales", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            Dialog.confirm("Open Register"),
+            FloorScreen.clickNewOrder(),
+            ProductScreen.clickDisplayedProduct("Coca-Cola"),
+            ProductScreen.clickDisplayedProduct("Water"),
+            ProductScreen.totalAmountIs("4.40"),
+            ProductScreen.clickPayButton(),
+            PaymentScreen.clickPaymentMethod("Cash"),
+            PaymentScreen.syncCurrentOrder(),
+            PaymentScreen.clickValidate(),
+            ReceiptScreen.discardOrderWarningDialog(),
+
+            Chrome.clickPlanButton(),
+            FloorScreen.clickNewOrder(),
+            ProductScreen.setTab("Test"),
+            ProductScreen.clickDisplayedProduct("Coca-Cola"),
+            ProductScreen.clickDisplayedProduct("Water"),
+            ProductScreen.totalAmountIs("4.40"),
+            ProductScreen.clickPayButton(),
+            PaymentScreen.clickPaymentMethod("Cash"),
+            PaymentScreen.syncCurrentOrder(),
+            PaymentScreen.clickValidate(),
+            ReceiptScreen.discardOrderWarningDialog(),
+
+            Chrome.clickPlanButton(),
+            FloorScreen.clickTable("5"),
+            ProductScreen.clickDisplayedProduct("Coca-Cola"),
+            ProductScreen.clickDisplayedProduct("Water"),
+            ProductScreen.totalAmountIs("4.40"),
+            ProductScreen.clickPayButton(),
+            PaymentScreen.clickPaymentMethod("Cash"),
+            PaymentScreen.syncCurrentOrder(),
+            PaymentScreen.clickValidate(),
+            ReceiptScreen.discardOrderWarningDialog(),
         ].flat(),
 });

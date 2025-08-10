@@ -1,9 +1,10 @@
 import { MAIN_PLUGINS } from "./plugin_sets";
-import { createBaseContainer } from "./utils/base_container";
+import { createBaseContainer, SUPPORTED_BASE_CONTAINER_NAMES } from "./utils/base_container";
 import { fillShrunkPhrasingParent, removeClass } from "./utils/dom";
 import { isEmpty } from "./utils/dom_info";
 import { resourceSequenceSymbol, withSequence } from "./utils/resource";
 import { fixInvalidHTML, initElementForEdition } from "./utils/sanitize";
+import { setElementContent } from "@web/core/utils/html";
 
 /**
  * @typedef { import("./plugin_sets").SharedMethods } SharedMethods
@@ -23,9 +24,8 @@ import { fixInvalidHTML, initElementForEdition } from "./utils/sanitize";
  * @typedef { Object } EditorConfig
  * @property { string } [content]
  * @property { boolean } [allowInlineAtRoot]
- * @property { string } [baseContainer]
+ * @property { string[] } [baseContainers]
  * @property { PluginConstructor[] } [Plugins]
- * @property { boolean } [disableFloatingToolbar]
  * @property { string[] } [classList]
  * @property { Object } [localOverlayContainers]
  * @property { Object } [embeddedComponentInfo]
@@ -96,15 +96,18 @@ export class Editor {
         }
         this.editable = editable;
         this.document = editable.ownerDocument;
-        if (this.config.content) {
-            editable.innerHTML = fixInvalidHTML(this.config.content);
+        this.preparePlugins();
+        if ("content" in this.config) {
+            setElementContent(editable, fixInvalidHTML(this.config.content));
             if (isEmpty(editable)) {
-                const baseContainer = createBaseContainer(this.config.baseContainer, this.document);
+                const baseContainer = createBaseContainer(
+                    this.config.baseContainers[0],
+                    this.document
+                );
                 fillShrunkPhrasingParent(baseContainer);
                 editable.replaceChildren(baseContainer);
             }
         }
-        this.preparePlugins();
         editable.setAttribute("contenteditable", true);
         initElementForEdition(editable, { allowInlineAtRoot: !!this.config.allowInlineAtRoot });
         editable.classList.add("odoo-editor-editable");
@@ -113,6 +116,17 @@ export class Editor {
         }
         if (this.config.height) {
             editable.style.height = this.config.height;
+        }
+        if (
+            !this.config.baseContainers.every((name) =>
+                SUPPORTED_BASE_CONTAINER_NAMES.includes(name)
+            )
+        ) {
+            throw new Error(
+                `Invalid baseContainers: ${this.config.baseContainers.join(
+                    ", "
+                )}. Supported: ${SUPPORTED_BASE_CONTAINER_NAMES.join(", ")}`
+            );
         }
         this.startPlugins();
         this.isReady = true;

@@ -6,6 +6,7 @@ import { Powerbox } from "./powerbox";
 import { withSequence } from "@html_editor/utils/resource";
 import { omit, pick } from "@web/core/utils/objects";
 import { baseContainerGlobalSelector } from "@html_editor/utils/base_container";
+import { closestElement } from "@html_editor/utils/dom_traversal";
 
 /** @typedef { import("@html_editor/core/selection_plugin").EditorSelection } EditorSelection */
 /** @typedef { import("@html_editor/core/user_command_plugin").UserCommand } UserCommand */
@@ -73,7 +74,7 @@ import { baseContainerGlobalSelector } from "@html_editor/utils/base_container";
  * @property {string} icon
  * @property {Function} run
  * @property {TranslatedString[]} [keywords]
- * @property { (selection: EditorSelection) => boolean  } [isAvailable]
+ * @property { (selection: EditorSelection) => boolean } isAvailable
  */
 
 /**
@@ -140,9 +141,11 @@ export class PowerboxPlugin extends Plugin {
      */
     getAvailablePowerboxCommands() {
         const selection = this.dependencies.selection.getEditableSelection();
-        return this.powerboxCommands.filter(
-            (cmd) => cmd.isAvailable === undefined || cmd.isAvailable(selection)
-        );
+        const blacklistSelector = this.getResource("powerbox_blacklist_selectors").join(", ");
+        if (blacklistSelector && closestElement(selection.anchorNode).matches(blacklistSelector)) {
+            return [];
+        }
+        return this.powerboxCommands.filter((cmd) => cmd.isAvailable(selection));
     }
 
     /**
@@ -159,10 +162,14 @@ export class PowerboxPlugin extends Plugin {
         return powerboxItems.map((/** @type {PowerboxItem} */ item) => {
             const command = this.dependencies.userCommand.getCommand(item.commandId);
             return {
-                ...pick(command, "title", "description", "icon", "isAvailable"),
+                ...pick(command, "title", "description", "icon"),
                 ...omit(item, "commandId", "commandParams"),
                 categoryName: categoryDict[item.categoryId].name,
                 run: () => command.run(item.commandParams),
+                isAvailable: (selection) =>
+                    [command.isAvailable, item.isAvailable]
+                        .filter(Boolean)
+                        .every((predicate) => predicate(selection)),
             };
         });
     }
@@ -176,6 +183,9 @@ export class PowerboxPlugin extends Plugin {
      */
     openPowerbox({ commands, categories, onApplyCommand = () => {}, onClose = () => {} } = {}) {
         this.closePowerbox();
+        if (!commands.length) {
+            return;
+        }
         this.onApplyCommand = onApplyCommand;
         this.onClose = onClose;
         this.updatePowerbox(commands, categories);

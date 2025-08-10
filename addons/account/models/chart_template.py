@@ -35,6 +35,13 @@ SYSCOHADA_LIST = ['BJ', 'BF', 'CM', 'CF', 'KM', 'CG', 'CI', 'GA', 'GN', 'GW', 'G
                   'CD', 'SN', 'TD', 'TG']
 
 
+def get_python_translation(module, lang, value):
+    value_translated = code_translations.get_python_translations(module, lang).get(value)
+    if not value_translated:  # manage generic locale (i.e. `fr` instead of `fr_BE`)
+        value_translated = code_translations.get_python_translations(module, lang.split('_')[0]).get(value)
+    return value_translated
+
+
 def preserve_existing_tags_on_taxes(env, module):
     ''' This is a utility function used to preserve existing previous tags during upgrade of the module.'''
     xml_records = env['ir.model.data'].search([('model', '=', 'account.account.tag'), ('module', 'like', module)])
@@ -171,7 +178,7 @@ class AccountChartTemplate(models.AbstractModel):
         # Ensure that the context is the correct one, even if not called by try_loading
         if not self.env.is_system():
             raise AccessError(_("Only administrators can install chart templates"))
-
+        self = self.sudo()  # noqa: PLW0642
         chart_template_mapping = self._get_chart_template_mapping()[template_code]
         if not company.country_id:
             company.country_id = chart_template_mapping.get('country_id')
@@ -248,7 +255,7 @@ class AccountChartTemplate(models.AbstractModel):
         if not isinstance(companies, models.BaseModel):
             companies = self.env['res.company'].browse(companies)
         for company in companies:
-            self.sudo()._load_data(self._get_demo_data(company))
+            self.sudo().with_context(skip_pdf_attachment_generation=True)._load_data(self._get_demo_data(company))
             self._post_load_demo_data(company)
 
     def _pre_reload_data(self, company, template_data, data, force_create=True):
@@ -305,6 +312,11 @@ class AccountChartTemplate(models.AbstractModel):
         current_fiscal_positions =  self.env['account.fiscal.position'].with_context(active_test=False).search([
             *self.env['account.fiscal.position']._check_company_domain(company),
         ])
+
+        current_tax_groups = self.env['account.tax.group'].with_context(active_test=False).search([
+            *self.env['account.tax.group']._check_company_domain(company)
+        ])
+
         unique_tax_name_key = lambda t: (t.name, t.type_tax_use, t.tax_scope, t.company_id)
         unique_tax_name_keys = set(current_taxes.mapped(unique_tax_name_key))
         xmlid2tax = {
@@ -314,6 +326,10 @@ class AccountChartTemplate(models.AbstractModel):
         xmlid2fiscal_position= {
             xml_id.split('.')[1].split('_', maxsplit=1)[1]: self.env['account.fiscal.position'].browse(record)
             for record, xml_id in current_fiscal_positions.get_external_id().items() if xml_id.startswith('account.')
+        }
+        xmlid2tax_group = {
+            xml_id.split('.')[1].split('_', maxsplit=1)[1]: self.env['account.tax.group'].browse(res_id)
+            for res_id, xml_id in current_tax_groups.get_external_id().items() if xml_id.startswith('account.')
         }
         def tax_template_changed(tax, template):
             template_line_ids = [x for x in template.get('repartition_line_ids', []) if x[0] != Command.CLEAR]
@@ -349,12 +365,17 @@ class AccountChartTemplate(models.AbstractModel):
                         if new_ids:
                             values['account_ids'] = new_ids
 
+                elif model_name == 'account.tax.group':
+                    if xmlid not in xmlid2tax_group and not force_create:
+                        skip_update.add((model_name, xmlid))
+                        continue
+
                 elif model_name == 'account.tax':
                     if xmlid not in xmlid2tax or tax_template_changed(xmlid2tax[xmlid], values):
                         if not force_create:
                             skip_update.add((model_name, xmlid))
                             continue
-                        if self._context.get('force_new_tax_active'):
+                        if self.env.context.get('force_new_tax_active'):
                             values['active'] = True
                         if xmlid in xmlid2tax:
                             obsolete_xmlid.add(xmlid)
@@ -794,18 +815,10 @@ class AccountChartTemplate(models.AbstractModel):
                                 template_data[model][xmlid].update(record)
         return template_data
 
-    def _setup_utility_bank_accounts(self, template_code, company, template_data):
-        """Define basic bank accounts for the company.
-
-        - Suspense Account
-        - Outstanding Receipts/Payments Accounts
-        - Cash Difference Gain/Loss Accounts
-        - Liquidity Transfer Account
-        """
-        # Create utility bank_accounts
-        bank_prefix = company.bank_account_code_prefix
-        code_digits = int(template_data.get('code_digits', 6))
-        accounts_data = {
+    def _get_accounts_data_values(self, company, template_data, bank_prefix='', code_digits=0):
+        bank_prefix = bank_prefix or company.bank_account_code_prefix
+        code_digits = code_digits or int(template_data.get('code_digits', 6))
+        return {
             'account_journal_suspense_account_id': {
                 'name': _("Bank Suspense Account"),
                 'prefix': bank_prefix,
@@ -845,6 +858,18 @@ class AccountChartTemplate(models.AbstractModel):
             },
         }
 
+    def _setup_utility_bank_accounts(self, template_code, company, template_data):
+        """Define basic bank accounts for the company.
+
+        - Suspense Account
+        - Outstanding Receipts/Payments Accounts
+        - Cash Difference Gain/Loss Accounts
+        - Liquidity Transfer Account
+        """
+        # Create utility bank_accounts
+        bank_prefix = company.bank_account_code_prefix
+        code_digits = int(template_data.get('code_digits', 6))
+        accounts_data = self._get_accounts_data_values(company, template_data, bank_prefix=bank_prefix, code_digits=code_digits)
         for fname in list(accounts_data):
             if company[fname]:
                 del accounts_data[fname]
@@ -864,32 +889,34 @@ class AccountChartTemplate(models.AbstractModel):
                 company[company_attr_name] = account
 
         # No fields on company
-        is_accounting_installed_next = self.env["ir.module.module"].search([('name', '=', 'accountant')]).state in ('to install', 'installed')
-        if not company.parent_id and not is_accounting_installed_next:
-            accounts_data_no_fields = {
-                'account_journal_payment_debit_account_id': {
-                    'name': _("Outstanding Receipts"),
-                    'prefix': bank_prefix,
-                    'code_digits': code_digits,
-                    'account_type': 'asset_current',
-                    'reconcile': True,
-                },
-                'account_journal_payment_credit_account_id': {
-                    'name': _("Outstanding Payments"),
-                    'prefix': bank_prefix,
-                    'code_digits': code_digits,
-                    'account_type': 'asset_current',
-                    'reconcile': True,
-                },
+        if not company.parent_id:
+            self._create_outstanding_accounts(company, bank_prefix, code_digits)
+
+    def _create_outstanding_accounts(self, company, bank_prefix, code_digits):
+        accounts_data_no_fields = {
+            'account_journal_payment_debit_account_id': {
+                'name': _("Outstanding Receipts"),
+                'prefix': bank_prefix,
+                'code_digits': code_digits,
+                'account_type': 'asset_current',
+                'reconcile': True,
+            },
+            'account_journal_payment_credit_account_id': {
+                'name': _("Outstanding Payments"),
+                'prefix': bank_prefix,
+                'code_digits': code_digits,
+                'account_type': 'asset_current',
+                'reconcile': True,
+            },
+        }
+        self.env['account.account']._load_records([
+            {
+                'xml_id': f"account.{company.id}_{xml_id}",
+                'values': values,
+                'noupdate': True,
             }
-            self.env['account.account']._load_records([
-                {
-                    'xml_id': f"account.{company.id}_{xml_id}",
-                    'values': values,
-                    'noupdate': True,
-                }
-                for xml_id, values in accounts_data_no_fields.items()
-            ])
+            for xml_id, values in accounts_data_no_fields.items()
+        ])
 
     @api.model
     def _instantiate_foreign_taxes(self, country, company):
@@ -1197,13 +1224,18 @@ class AccountChartTemplate(models.AbstractModel):
                     mapped_tag = tags.get(format_tag)
                     if not mapped_tag:
                         country = self.env['res.country'].browse(country_id)
-                        message = self.env._(
-                            'Error while loading the localization: missing tax tag %(tag_name)s for country %(country_name)s. You should probably update your localization app first.',
-                            tag_name=format_tag, country_name=country.name)
-                        if not self._context.get('ignore_missing_tags'):
-                            raise UserError(message)
+                        if not self.env.context.get('ignore_missing_tags'):
+                            raise UserError(self.env._(
+                                'Error while loading the localization: missing tax tag %(tag_name)s for country %(country_name)s.'
+                                ' You should probably update your localization app first.',
+                                tag_name=format_tag, country_name=country.name
+                            ))
                         else:
-                            _logger.error(message)
+                            _logger.error(
+                                'Error while loading the localization: missing tax tag %s for country %s.'
+                                ' You should probably update your localization app first.',
+                                format_tag, country.name
+                            )
                             continue
                     res.append(mapped_tag)
             return res
@@ -1240,18 +1272,18 @@ class AccountChartTemplate(models.AbstractModel):
                     return value.strip()
             return value
 
-        res = {}
+        res = defaultdict(dict)
         for template in self._get_parent_template(template_code)[::-1] or ['']:
             try:
                 with file_open(f"{module}/data/template/{model}{f'-{template}' if template else ''}.csv", 'r') as csv_file:
                     for row in csv.DictReader(csv_file):
                         if row['id']:
                             last_id = row['id']
-                            res[row['id']] = {
+                            res[row['id']].update({
                                 key.split('/')[0]: evaluate(key, value, model_fields)
                                 for key, value in row.items()
                                 if key != 'id' and value and ('@' in key or key in model_fields)
-                            }
+                            })
                         create_added = set()
                         for key, value in row.items():
                             if '/' in key and value:
@@ -1330,7 +1362,7 @@ class AccountChartTemplate(models.AbstractModel):
 
             self.env[model].flush_model(['id', company_id_field] + translatable_model_fields[model])
 
-            query = self.env[model]._where_calc([(company_id_field, 'in', company_ids)])
+            query = self.env[model]._search([(company_id_field, 'in', company_ids)], bypass_access=True)
 
             # We only want records that have at least 1 missing translation in any of its translatable fields
             missing_translation_clauses = [
@@ -1367,8 +1399,8 @@ class AccountChartTemplate(models.AbstractModel):
         # the queried models have been flushed already as part of the loop building the queries per model
         self.env['ir.model.data'].flush_model(['res_id', 'model', 'name'])
 
-        self._cr.execute(query)
-        return self._cr.fetchall()
+        self.env.cr.execute(query)
+        return self.env.cr.fetchall()
 
     def _get_field_translation(self, record, fname, lang):
         """Return the value for language lang for field with fname from record (or None if none exists).
@@ -1441,9 +1473,12 @@ class AccountChartTemplate(models.AbstractModel):
                         continue
                     value_translated = None
                     for code_module in ([module, 'account'] if module != 'account' else ['account']):
-                        value_translated = code_translations.get_python_translations(code_module, lang).get(value_en_US)
-                        if not value_translated:  # manage generic locale (i.e. `fr` instead of `fr_BE`)
-                            value_translated = code_translations.get_python_translations(code_module, lang.split('_')[0]).get(value_en_US)
+                        value_translated = get_python_translation(code_module, lang, value_en_US)
+                        if not value_translated and (re.match(r"<div>.*</div>", value_en_US)):
+                            # Manage HTML fields sanitized when no html tag was provided
+                            value_translated = get_python_translation(code_module, lang, value_en_US[5:-6])
+                            if value_translated:
+                                value_translated = f"<div>{value_translated}</div>"
                         if value_translated:
                             translation_importer.model_translations[mname][field][xml_id][lang] = value_translated
                             break

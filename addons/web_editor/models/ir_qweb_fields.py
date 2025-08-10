@@ -73,17 +73,20 @@ class IrQweb(models.AbstractModel):
             snippet_base_node.attrib['data-name'] = snippet_name
         return super()._compile_node(el, compile_context, level)
 
+    def _get_preload_attribute_xmlids(self):
+        return super()._get_preload_attribute_xmlids() + ['t-snippet', 't-snippet-call']
+
     # compile directives
 
     def _compile_directive_snippet(self, el, compile_context, indent):
         key = el.attrib.pop('t-snippet')
         el.set('t-call', key)
-        snippet_lang = self._context.get('snippet_lang')
+        snippet_lang = self.env.context.get('snippet_lang')
         if snippet_lang:
             el.set('t-lang', f"'{snippet_lang}'")
 
         el.set('t-options', f"{{'snippet-key': {key!r}}}")
-        view = self.env['ir.ui.view']._get(key).sudo()
+        view = self.env['ir.ui.view']._get_template_view(key)
         name = el.attrib.pop('string', view.name)
         thumbnail = el.attrib.pop('t-thumbnail', "oe-thumbnail")
         image_preview = el.attrib.pop('t-image-preview', None)
@@ -279,10 +282,10 @@ class IrQwebFieldContact(models.AbstractModel):
             attrs['data-oe-contact-options'] = json.dumps(options)
         return attrs
 
-    # helper to call the rendering of contact field
     @api.model
-    def get_record_to_html(self, ids, options=None):
-        return self.value_to_html(self.env['res.partner'].search([('id', '=', ids[0])]), options=options)
+    def get_record_to_html(self, contact_ids, options=None):
+        """ Helper to call the rendering of contact field. """
+        return self.value_to_html(self.env['res.partner'].search([('id', '=', contact_ids[0])]), options=options)
 
 
 class IrQwebFieldDate(models.AbstractModel):

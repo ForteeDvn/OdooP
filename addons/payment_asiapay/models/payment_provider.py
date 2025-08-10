@@ -44,9 +44,30 @@ class PaymentProvider(models.Model):
 
     @api.constrains('available_currency_ids', 'state')
     def _limit_available_currency_ids(self):
+        allowed_codes = set(const.CURRENCY_MAPPING.keys())
         for provider in self.filtered(lambda p: p.code == 'asiapay'):
             if len(provider.available_currency_ids) > 1 and provider.state != 'disabled':
                 raise ValidationError(_("Only one currency can be selected by AsiaPay account."))
+
+            unsupported_currency_codes = [
+                currency.name
+                for currency in provider.available_currency_ids
+                if currency.name not in allowed_codes
+            ]
+            if provider.available_currency_ids.filtered(lambda c: c.name not in allowed_codes):
+                raise ValidationError(_(
+                    "AsiaPay does not support the following currencies: %(currencies)s.",
+                    currencies=", ".join(unsupported_currency_codes),
+                ))
+
+    # === CRUD METHODS === #
+
+    def _get_default_payment_method_codes(self):
+        """ Override of `payment` to return the default payment method codes. """
+        self.ensure_one()
+        if self.code != 'asiapay':
+            return super()._get_default_payment_method_codes()
+        return const.DEFAULT_PAYMENT_METHOD_CODES
 
     # === BUSINESS METHODS ===#
 
@@ -77,10 +98,3 @@ class PaymentProvider(models.Model):
         shasign = hashnew(self.asiapay_secure_hash_function)
         shasign.update(signing_string.encode())
         return shasign.hexdigest()
-
-    def _get_default_payment_method_codes(self):
-        """ Override of `payment` to return the default payment method codes. """
-        default_codes = super()._get_default_payment_method_codes()
-        if self.code != 'asiapay':
-            return default_codes
-        return const.DEFAULT_PAYMENT_METHOD_CODES

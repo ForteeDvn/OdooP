@@ -18,6 +18,7 @@ import { ResGroupsPrivilege } from "./_framework/mock_server/mock_models/res_gro
 import { ResGroups } from "./_framework/mock_server/mock_models/res_groups";
 import { ResPartner } from "./_framework/mock_server/mock_models/res_partner";
 import { ResUsers } from "./_framework/mock_server/mock_models/res_users";
+import { ResUsersSettings } from "./_framework/mock_server/mock_models/res_users_settings";
 import { defineModels } from "./_framework/mock_server/mock_server";
 import { globalCachedFetch } from "./_framework/module_set.hoot";
 
@@ -148,6 +149,7 @@ export {
     mountViewInDialog,
     parseViewProps,
     selectFieldDropdownItem,
+    editSelectMenu,
 } from "./_framework/view_test_helpers";
 export { mountWebClient, useTestClientAction } from "./_framework/webclient_test_helpers";
 
@@ -195,4 +197,5 @@ export const webModels = {
     ResGroups,
     ResPartner,
     ResUsers,
+    ResUsersSettings,
 };

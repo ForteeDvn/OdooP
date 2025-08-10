@@ -1,5 +1,4 @@
 import { _t } from "@web/core/l10n/translation";
-import { sprintf } from "@web/core/utils/strings";
 import { parseFloat } from "@web/views/fields/parsers";
 import { SelectionPopup } from "@point_of_sale/app/components/popups/selection_popup/selection_popup";
 import { AlertDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
@@ -9,6 +8,7 @@ import { enhancedButtons } from "@point_of_sale/app/components/numpad/numpad";
 import { patch } from "@web/core/utils/patch";
 import { PosStore } from "@point_of_sale/app/services/pos_store";
 import { accountTaxHelpers } from "@account/helpers/account_tax";
+import { getTaxesAfterFiscalPosition } from "@point_of_sale/app/models/utils/tax_utils";
 
 patch(PosStore.prototype, {
     async onClickSaleOrder(clickedOrderId) {
@@ -49,25 +49,29 @@ patch(PosStore.prototype, {
                 this.notification.add(_t("A new order has been created."));
             }
         }
-        const orderFiscalPos =
-            sale_order.fiscal_position_id &&
-            this.models["account.fiscal.position"].find(
-                (position) => position.id === sale_order.fiscal_position_id
-            );
-        if (orderFiscalPos) {
-            this.getOrder().fiscal_position_id = orderFiscalPos;
-        }
         if (sale_order.partner_id) {
             this.getOrder().setPartner(sale_order.partner_id);
         }
+
+        // Fiscal position should be set after the partner is set
+        // to ensure that the fiscal position is correctly computed
+        // based on sale order.
+        const orderFiscalPos = sale_order.fiscal_position_id;
+        this.getOrder().update({
+            fiscal_position_id: orderFiscalPos,
+        });
+
         selectedOption == "settle"
             ? await this.settleSO(sale_order, orderFiscalPos)
             : await this.downPaymentSO(sale_order, selectedOption == "dpPercentage");
         this.selectOrderLine(this.getOrder(), this.getOrder().lines.at(-1));
     },
     async _getSaleOrder(id) {
-        const sale_order = (await this.data.read("sale.order", [id]))[0];
-        return sale_order;
+        const result = await this.data.callRelated("sale.order", "load_sale_order_from_pos", [
+            id,
+            this.config.id,
+        ]);
+        return result["sale.order"][0];
     },
     async settleSO(sale_order, orderFiscalPos) {
         if (sale_order.pricelist_id) {
@@ -96,16 +100,14 @@ patch(PosStore.prototype, {
                 line.product_id = this.config.down_payment_product_id;
             }
 
+            const taxes = getTaxesAfterFiscalPosition(line.tax_ids, orderFiscalPos, this.models);
             const newLineValues = {
                 product_tmpl_id: line.product_id?.product_tmpl_id,
                 product_id: line.product_id,
                 qty: line.product_uom_qty,
                 price_unit: line.price_unit,
                 price_type: "automatic",
-                tax_ids:
-                    orderFiscalPos || !line.tax_ids
-                        ? undefined
-                        : line.tax_ids.map((t) => ["link", t]),
+                tax_ids: taxes.map((tax) => ["link", tax]),
                 sale_order_origin_id: sale_order,
                 sale_order_line_id: line,
                 customer_note: line.customer_note,
@@ -157,8 +159,8 @@ patch(PosStore.prototype, {
                     });
                 }
             }
-            newLine.setQuantityFromSOL(line);
-            newLine.setUnitPrice(line.price_unit);
+            newLine.setQuantityFromSOL(converted_line);
+            newLine.setUnitPrice(converted_line.price_unit);
             newLine.setDiscount(line.discount);
 
             const product_unit = line.product_id.uom_id;
@@ -175,6 +177,22 @@ patch(PosStore.prototype, {
                     remaining_quantity -= splitted_line.qty;
                 }
             }
+
+            // Order line can only hold one lot, so we need to split the line if there are multiple lots
+            if (line.product_id.tracking == "lot") {
+                newLine.delete();
+                for (const lot of converted_line.lot_names) {
+                    const splitted_line = this.models["pos.order.line"].create({
+                        ...newLineValues,
+                    });
+                    splitted_line.setQuantity(converted_line.lot_qty_by_name[lot] || 0, true);
+                    splitted_line.setPackLotLines({
+                        modifiedPackLotLines: [],
+                        newPackLotLines: [{ lot_name: lot }],
+                        setQuantity: false,
+                    });
+                }
+            }
         }
     },
 
@@ -185,10 +203,7 @@ patch(PosStore.prototype, {
             quantity: soLine.product_uom_qty,
             tax_ids: soLine.tax_ids,
             partner_id: so.partner_id,
-            product_id: accountTaxHelpers.eval_taxes_computation_prepare_product_values(
-                this.config._product_default_values,
-                soLine.product_id
-            ),
+            product_id: soLine.product_id,
             extra_tax_data: soLine.extra_tax_data,
         };
     },
@@ -208,10 +223,7 @@ patch(PosStore.prototype, {
         }
         const payload = await makeAwaitable(this.dialog, NumberPopup, {
             title: _t("Down Payment"),
-            subtitle: sprintf(
-                _t("Due balance: %s"),
-                this.env.utils.formatCurrency(saleOrder.amount_unpaid)
-            ),
+            subtitle: _t("Due balance: %s", this.env.utils.formatCurrency(saleOrder.amount_unpaid)),
             buttons: enhancedButtons(),
             formatDisplayedValue: (x) => (isPercentage ? `% ${x}` : x),
             feedback: (buffer) =>

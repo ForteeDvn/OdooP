@@ -2,10 +2,10 @@ import { registry } from "@web/core/registry";
 import { Plugin } from "@html_editor/plugin";
 import { selectElements } from "@html_editor/utils/dom_traversal";
 import { pyToJsLocale } from "@web/core/l10n/utils";
-import { getElementsWithOption } from "@html_builder/utils/utils";
 import { VisibilityOption } from "./visibility_option";
 import { withSequence } from "@html_editor/utils/resource";
 import { CONDITIONAL_VISIBILITY, DEVICE_VISIBILITY } from "@website/builder/option_sequence";
+import { BuilderAction } from "@html_builder/core/builder_action";
 
 export const VISIBILITY_OPTION_SELECTOR = "section, .s_hr";
 export const DEVICE_VISIBILITY_OPTION_SELECTOR = "section .row > div";
@@ -21,17 +21,17 @@ class VisibilityOptionPlugin extends Plugin {
                     websiteSession: this.dependencies.websiteSession.getSession(),
                 },
                 selector: VISIBILITY_OPTION_SELECTOR,
-                cleanForSave: this.dependencies.visibility.cleanForSaveVisibility,
             }),
             withSequence(DEVICE_VISIBILITY, {
                 template: "website.DeviceVisibilityOption",
                 selector: DEVICE_VISIBILITY_OPTION_SELECTOR,
                 exclude: ".s_col_no_resize.row > div, .s_masonry_block .s_col_no_resize",
-                cleanForSave: this.dependencies.visibility.cleanForSaveVisibility,
             }),
         ],
-        builder_actions: this.getActions(),
-        on_snippet_dropped_handlers: this.onSnippetDropped.bind(this),
+        builder_actions: {
+            ForceVisibleAction,
+            ToggleDeviceVisibilityAction,
+        },
         normalize_handlers: this.normalizeCSSSelectors.bind(this),
         visibility_selector_parameters: [
             {
@@ -69,83 +69,6 @@ class VisibilityOptionPlugin extends Plugin {
 
     setup() {
         this.optionsAttributes = this.getResource("visibility_selector_parameters");
-    }
-
-    getActions() {
-        return {
-            forceVisible: {
-                apply: ({ editingElement }) => {
-                    this.dependencies.visibility.onOptionVisibilityUpdate(editingElement, true);
-                },
-                isApplied: () => true,
-            },
-            toggleDeviceVisibility: {
-                apply: ({ editingElement, params: { mainParam: visibility } }) => {
-                    // Clean first as the widget is not part of a group
-                    this.clean(editingElement);
-                    const style = getComputedStyle(editingElement);
-                    if (visibility === "no_desktop") {
-                        editingElement.classList.add("d-lg-none", "o_snippet_desktop_invisible");
-                    } else if (visibility === "no_mobile") {
-                        editingElement.classList.add(
-                            `d-lg-${style["display"]}`,
-                            "d-none",
-                            "o_snippet_mobile_invisible"
-                        );
-                    }
-
-                    // Update invisible elements
-                    const isMobile = this.services.website.context.isMobile;
-                    const show = visibility !== (isMobile ? "no_mobile" : "no_desktop");
-                    this.dependencies.visibility.onOptionVisibilityUpdate(editingElement, show);
-                },
-                clean: ({ editingElement }) => {
-                    this.clean(editingElement);
-                },
-                isApplied: ({ editingElement, params: { mainParam: visibility } }) =>
-                    this.isApplied(editingElement, visibility),
-            },
-        };
-    }
-
-    clean(editingElement) {
-        editingElement.classList.remove(
-            "d-none",
-            "d-md-none",
-            "d-lg-none",
-            "o_snippet_mobile_invisible",
-            "o_snippet_desktop_invisible",
-            "o_snippet_override_invisible"
-        );
-        const style = getComputedStyle(editingElement);
-        const display = style["display"];
-        editingElement.classList.remove(`d-md-${display}`, `d-lg-${display}`);
-    }
-
-    isApplied(editingElement, visibilityParam) {
-        const classList = [...editingElement.classList];
-        if (
-            visibilityParam === "no_mobile" &&
-            classList.includes("d-none") &&
-            classList.some((className) => className.match(/^d-(md|lg)-/))
-        ) {
-            return true;
-        }
-        if (
-            visibilityParam === "no_desktop" &&
-            classList.some((className) => className.match(/d-(md|lg)-none/))
-        ) {
-            return true;
-        }
-        return false;
-    }
-
-    onSnippetDropped({ snippetEl }) {
-        const selector = [VISIBILITY_OPTION_SELECTOR, DEVICE_VISIBILITY_OPTION_SELECTOR].join(", ");
-        const droppedEls = getElementsWithOption(snippetEl, selector);
-        droppedEls.forEach((droppedEl) =>
-            this.dependencies.visibility.toggleTargetVisibility(droppedEl, true, true)
-        );
     }
 
     normalizeCSSSelectors(rootEl) {
@@ -241,6 +164,82 @@ class VisibilityOptionPlugin extends Plugin {
         } else {
             delete target.dataset.visibilityId;
         }
+    }
+}
+
+export class ForceVisibleAction extends BuilderAction {
+    static id = "forceVisible";
+    static dependencies = ["visibility"];
+    apply({ editingElement }) {
+        this.dependencies.visibility.onOptionVisibilityUpdate(editingElement, true);
+    }
+    isApplied() {
+        return true;
+    }
+}
+export class ToggleDeviceVisibilityAction extends BuilderAction {
+    static id = "toggleDeviceVisibility";
+    static dependencies = ["visibility", "history"];
+
+    apply({ editingElement, params: { mainParam: visibility } }) {
+        // Clean first as the widget is not part of a group
+        this.clean({ editingElement });
+        const style = getComputedStyle(editingElement);
+        if (visibility === "no_desktop") {
+            editingElement.classList.add("d-lg-none", "o_snippet_desktop_invisible");
+        } else if (visibility === "no_mobile") {
+            editingElement.classList.add(
+                `d-lg-${style["display"]}`,
+                "d-none",
+                "o_snippet_mobile_invisible"
+            );
+        }
+
+        // Update invisible elements
+        const isMobile = this.services.website.context.isMobile;
+        const show = visibility !== (isMobile ? "no_mobile" : "no_desktop");
+        this.dependencies.visibility.onOptionVisibilityUpdate(editingElement, show);
+        this.dependencies.history.applyCustomMutation({
+            apply: () => {},
+            revert: () => {
+                editingElement.classList.remove("o_snippet_override_invisible");
+            },
+        });
+    }
+    clean({ editingElement }) {
+        editingElement.classList.remove(
+            "d-none",
+            "d-md-none",
+            "d-lg-none",
+            "o_snippet_mobile_invisible",
+            "o_snippet_desktop_invisible"
+        );
+        const style = getComputedStyle(editingElement);
+        const display = style["display"];
+        editingElement.classList.remove(`d-md-${display}`, `d-lg-${display}`);
+        this.dependencies.history.applyCustomMutation({
+            apply: () => {
+                editingElement.classList.remove("o_snippet_override_invisible");
+            },
+            revert: () => {},
+        });
+    }
+    isApplied({ editingElement, params: { mainParam: visibilityParam } }) {
+        const classList = [...editingElement.classList];
+        if (
+            visibilityParam === "no_mobile" &&
+            classList.includes("d-none") &&
+            classList.some((className) => className.match(/^d-(md|lg)-/))
+        ) {
+            return true;
+        }
+        if (
+            visibilityParam === "no_desktop" &&
+            classList.some((className) => className.match(/d-(md|lg)-none/))
+        ) {
+            return true;
+        }
+        return false;
     }
 }
 

@@ -2,7 +2,7 @@ import {
     insertSnippet,
     goToTheme,
     registerWebsitePreviewTour,
-    selectFullText,
+    clickToolbarButton,
 } from '@website/js/tours/tour_utils';
 import {FONT_SIZE_CLASSES} from '@web_editor/js/editor/odoo-editor/src/utils/utils';
 
@@ -40,12 +40,12 @@ function checkComputedFontSize(fontSizeClass, stage) {
 function getFontSizeTestSteps(fontSizeClass) {
     return [
         ...insertSnippet({id: "s_text_block", name: "Text", groupName: "Text"}),
-        selectFullText(`text block first paragraph [${fontSizeClass}]`, ".s_text_block p"),
+        ...clickToolbarButton(
+            `text block first paragraph [${fontSizeClass}]`,
+            ".s_text_block p",
+            "Select font size"
+        ),
         {
-            content: `Open the font size dropdown to select ${fontSizeClass}`,
-            trigger: ".o-we-toolbar :iframe [name='font-size-input']",
-            run: "click",
-        }, {
             content: `Select ${fontSizeClass} in the dropdown`,
             trigger: `.o_font_size_selector_menu span:contains(${classNameInfo.get(fontSizeClass).start})`,
             run: "click",
@@ -54,7 +54,7 @@ function getFontSizeTestSteps(fontSizeClass) {
         ...goToTheme(),
         {
             content: `Open the collapse to see the font size of ${fontSizeClass}`,
-            trigger: `.we-bg-options-container:has([data-action-param="${classNameInfo.get(fontSizeClass).scssVariableName}"]) [data-label="Font Size"] .o_we_collapse_toggler`,
+            trigger: `.we-bg-options-container:has([data-action-param="${classNameInfo.get(fontSizeClass).scssVariableName}"]) [data-label="Font Size"] .o_hb_collapse_toggler`,
             run: "click",
         }, {
             content: `Check that the setting for ${fontSizeClass} is correct`,
@@ -76,7 +76,7 @@ function getFontSizeTestSteps(fontSizeClass) {
         ...goToTheme(),
         {
             content: `Open the collapse to see the font size of ${fontSizeClass}`,
-            trigger: `.we-bg-options-container:has([data-action-param="${classNameInfo.get(fontSizeClass).scssVariableName}"]) [data-label="Font Size"] .o_we_collapse_toggler`,
+            trigger: `.we-bg-options-container:has([data-action-param="${classNameInfo.get(fontSizeClass).scssVariableName}"]) [data-label="Font Size"] .o_hb_collapse_toggler`,
             run: "click",
         },
         {
@@ -89,7 +89,7 @@ function getFontSizeTestSteps(fontSizeClass) {
         },
         {
             content: `Close the collapse to hide the font size of ${fontSizeClass}`,
-            trigger: `.we-bg-options-container:has([data-action-param="${classNameInfo.get(fontSizeClass).scssVariableName}"]) [data-label="Font Size"] .o_we_collapse_toggler`,
+            trigger: `.we-bg-options-container:has([data-action-param="${classNameInfo.get(fontSizeClass).scssVariableName}"]) [data-label="Font Size"] .o_hb_collapse_toggler`,
             run: "click",
         },
         checkComputedFontSize(fontSizeClass, "end"),

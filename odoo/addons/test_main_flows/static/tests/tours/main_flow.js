@@ -1,6 +1,6 @@
 import { _t } from "@web/core/l10n/translation";
 import { registry } from "@web/core/registry";
-import { stepUtils } from "@web_tour/tour_service/tour_utils";
+import { stepUtils } from "@web_tour/tour_utils";
 
 import { markup } from "@odoo/owl";
 import { queryFirst } from "@odoo/hoot-dom";
@@ -555,16 +555,24 @@ stepUtils.autoExpandMoreButtons(),
         }
     },
 }, {
-    trigger: '.o_field_widget[name=service_policy] select',
+    trigger: ".o_field_widget[name=service_policy] input",
     content: _t('Change service policy'),
     tooltipPosition: 'left',
-    run: `select "delivered_timesheet"`,
+    run: "click",
 }, {
-    trigger: '.o_field_widget[name=service_tracking] select',
-    content: _t('Change track service'),
+    content: "Select",
+    trigger: ".o_select_menu_item:contains(Based on Timesheets)",
+    run: "click",
+},  {
+    trigger: ".o_field_widget[name=service_tracking] input",
+    content: _t('Change service policy'),
     tooltipPosition: 'left',
-    run: `select "task_global_project"`,
+    run: "click",
 }, {
+    content: "Select",
+    trigger: ".o_select_menu_item:contains(Task)",
+    run: "click",
+},{
     isActive: ["desktop"],
     trigger: '.o_field_widget[name=project_id] input',
     content: _t('Choose project'),
@@ -618,7 +626,7 @@ stepUtils.autoExpandMoreButtons(),
 ...stepUtils.toggleHomeMenu(),
 ...stepUtils.goToAppSteps('crm.crm_menu_root', markup(_t('Organize your sales activities with the <b>CRM app</b>.'))),
 {
-    trigger: '.o_opportunity_kanban',
+    trigger: '.o_opportunity_kanban .o_kanban_renderer',
 },
 {
     trigger: ".o-kanban-button-new",
@@ -906,14 +914,12 @@ stepUtils.autoExpandMoreButtons(),
     run: "click",
 },
 {
-    // FIXME WOWL: remove first part of selector when legacy view is dropped
-    trigger: "input.o_field_widget[name=product_min_qty], .o_field_widget[name=product_min_qty] input",
+    trigger: ".o_field_widget[name=product_min_qty] input",
     content: _t("Set the minimum product quantity"),
     tooltipPosition: "right",
     run: "edit 1",
 }, {
-    // FIXME WOWL: remove first part of selector when legacy view is dropped
-    trigger: "input.o_field_widget[name=product_max_qty], .o_field_widget[name=product_max_qty] input",
+    trigger: ".o_field_widget[name=product_max_qty] input",
     content: _t("Set the maximum product quantity"),
     tooltipPosition: "right",
     run: "edit 10",

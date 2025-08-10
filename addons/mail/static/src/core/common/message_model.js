@@ -6,7 +6,6 @@ import {
     htmlToTextContentInline,
     prettifyMessageContent,
 } from "@mail/utils/common/format";
-import { createDocumentFragmentFromContent } from "@mail/utils/common/html";
 
 import { browser } from "@web/core/browser/browser";
 import { stateToUrl } from "@web/core/browser/router";
@@ -14,7 +13,7 @@ import { loadEmoji } from "@web/core/emoji_picker/emoji_picker";
 import { _t } from "@web/core/l10n/translation";
 import { rpc } from "@web/core/network/rpc";
 import { user } from "@web/core/user";
-import { createElementWithContent } from "@web/core/utils/html";
+import { createDocumentFragmentFromContent, createElementWithContent } from "@web/core/utils/html";
 import { url } from "@web/core/utils/urls";
 
 const { DateTime } = luxon;
@@ -32,8 +31,8 @@ export class Message extends Record {
     }
 
     attachment_ids = fields.Many("ir.attachment", { inverse: "message" });
-    author_id = fields.One("Persona");
-    author_guest_id = fields.One("Persona");
+    author_id = fields.One("res.partner");
+    author_guest_id = fields.One("mail.guest");
     get author() {
         return this.author_id || this.author_guest_id;
     }
@@ -111,7 +110,7 @@ export class Message extends Record {
         sort: (r1, r2) => r1.sequence - r2.sequence,
     });
     notification_ids = fields.Many("mail.notification", { inverse: "mail_message_id" });
-    partner_ids = fields.Many("Persona");
+    partner_ids = fields.Many("res.partner");
     subtype_id = fields.One("mail.message.subtype");
     thread = fields.One("Thread");
     threadAsNeedaction = fields.One("Thread", {
@@ -166,7 +165,7 @@ export class Message extends Record {
      * @returns {boolean}
      */
     get allowsEdition() {
-        return this.store.self.isAdmin || this.isSelfAuthored;
+        return this.store.self.main_user_id?.is_admin || this.isSelfAuthored;
     }
 
     get bubbleColor() {
@@ -231,12 +230,22 @@ export class Message extends Record {
         return this.date || DateTime.now();
     }
 
+    /**
+     * Get the effective persona performing actions on this message.
+     * Priority order: logged-in user, portal partner (token-authenticated), guest.
+     *
+     * @returns {import("models").Persona}
+     */
+    get effectiveSelf() {
+        return this.thread?.effectiveSelf ?? this.store.self;
+    }
+
     get datetimeShort() {
         return this.datetime.toLocaleString(DateTime.DATETIME_SHORT_WITH_SECONDS);
     }
 
     get isSelfMentioned() {
-        return this.store.self.in(this.partner_ids);
+        return this.effectiveSelf.in(this.partner_ids);
     }
 
     get isHighlightedFromMention() {
@@ -245,10 +254,7 @@ export class Message extends Record {
 
     isSelfAuthored = fields.Attr(false, {
         compute() {
-            if (!this.author) {
-                return false;
-            }
-            return this.author.eq(this.store.self);
+            return Boolean(this.author?.eq(this.effectiveSelf));
         },
     });
 
@@ -278,6 +284,10 @@ export class Message extends Record {
         const defaultSubject = this.default_subject ? this.default_subject.toLowerCase() : "";
         const candidates = new Set([defaultSubject, threadName]);
         return candidates.has(this.subject?.toLowerCase());
+    }
+
+    get persistent() {
+        return Number.isInteger(this.id);
     }
 
     get resUrl() {
@@ -399,8 +409,8 @@ export class Message extends Record {
             !this.is_transient &&
                 !this.isPending &&
                 this.thread &&
-                this.store.self.type === "partner" &&
-                this.store.self.isInternalUser
+                this.store.self_partner?.main_user_id?.share === false &&
+                this.persistent
         );
     }
 
@@ -489,6 +499,19 @@ export class Message extends Record {
         this.store.env.services.notification.add(notification, { type });
     }
 
+    async copyMessageText() {
+        const messageBody = convertBrToLineBreak(this.body);
+        try {
+            await browser.navigator.clipboard.writeText(messageBody);
+        } catch {
+            this.store.env.services.notification.add(
+                _t("Message Copy Failed (Permission denied?)!"),
+                { type: "danger" }
+            );
+        }
+        this.store.env.services.notification.add(_t("Message Copied!"), { type: "info" });
+    }
+
     async edit(
         body,
         attachments = [],
@@ -509,7 +532,7 @@ export class Message extends Record {
                 .map((attachment) => attachment.id),
             attachment_tokens: attachments
                 .concat(this.attachment_ids)
-                .map((attachment) => attachment.access_token),
+                .map((attachment) => attachment.ownership_token),
             body: await prettifyMessageContent(body, { validMentions }),
             message_id: this.id,
             partner_ids: validMentions?.partners?.map((partner) => partner.id),
@@ -581,6 +604,7 @@ export class Message extends Record {
         });
         this.body = "";
         this.attachment_ids = [];
+        this.composer = undefined;
     }
 
     async setDone() {

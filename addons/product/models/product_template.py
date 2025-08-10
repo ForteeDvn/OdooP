@@ -7,7 +7,7 @@ from collections import defaultdict
 
 from odoo import _, api, fields, models, tools
 from odoo.exceptions import UserError, ValidationError
-from odoo.osv import expression
+from odoo.fields import Domain
 from odoo.tools.image import is_image_size_above
 
 _logger = logging.getLogger(__name__)
@@ -22,9 +22,10 @@ class ProductTemplate(models.Model):
     _check_company_auto = True
     _check_company_domain = models.check_company_domain_parent_of
 
-    def default_get(self, fields_list):
-        res = super().default_get(fields_list)
-        if 'uom_id' in fields_list and not res.get('uom_id') or self.env.context.get('default_uom_id') is False:
+    @api.model
+    def default_get(self, fields):
+        res = super().default_get(fields)
+        if ('uom_id' in fields and not res.get('uom_id')) or self.env.context.get('default_uom_id') is False:
             res['uom_id'] = self._get_default_uom_id().id
         return res
 
@@ -144,7 +145,12 @@ class ProductTemplate(models.Model):
         'Internal Reference', compute='_compute_default_code',
         inverse='_set_default_code', store=True)
 
-    pricelist_item_count = fields.Integer("Number of price rules", compute="_compute_item_count")
+    pricelist_rule_ids = fields.One2many(
+        string="Pricelist Rules",
+        comodel_name='product.pricelist.item',
+        inverse_name='product_tmpl_id',
+        domain=lambda self: self._domain_pricelist_rule_ids(),
+    )
 
     product_document_ids = fields.One2many(
         string="Documents",
@@ -170,22 +176,22 @@ class ProductTemplate(models.Model):
     # Properties
     product_properties = fields.Properties('Properties', definition='categ_id.product_properties_definition', copy=True)
 
+    def _base_domain_item_ids(self):
+        return [
+            '|',
+            ('pricelist_id', '=', False),
+            ('pricelist_id.active', '=', True),
+        ]
+
+    def _domain_pricelist_rule_ids(self):
+        return self._base_domain_item_ids()
+
     @api.depends('type')
     def _compute_service_tracking(self):
         self.filtered(lambda product: product.type != 'service').service_tracking = 'no'
 
     def _compute_purchase_ok(self):
         pass
-
-    def _compute_item_count(self):
-        for template in self:
-            # Pricelist item count counts the rules applicable on current template or on its variants.
-            template.pricelist_item_count = template.env['product.pricelist.item'].search_count([
-                '&',
-                '|', ('product_tmpl_id', 'in', template.ids), ('product_id', 'in', template.product_variant_ids.ids),
-                ('pricelist_id.active', '=', True),
-                ('compute_price', '=', 'fixed'),
-            ])
 
     def _compute_product_document_count(self):
         for template in self:
@@ -499,7 +505,7 @@ class ProductTemplate(models.Model):
     def create(self, vals_list):
         ''' Store the initial standard price in order to be able to retrieve the cost of a product template for a given date'''
         templates = super(ProductTemplate, self).create(vals_list)
-        if self._context.get("create_product_product", True):
+        if self.env.context.get("create_product_product", True):
             templates._create_variant_ids()
 
         # This is needed to set given values to first variant after creation
@@ -518,7 +524,7 @@ class ProductTemplate(models.Model):
             products = self.filtered(lambda template: template.uom_id.id != vals['uom_id']).product_variant_ids
             products.with_context(skip_uom_conversion=True)._update_uom(vals['uom_id'])
         res = super(ProductTemplate, self).write(vals)
-        if self._context.get("create_product_product", True) and 'attribute_line_ids' in vals or (vals.get('active') and len(self.product_variant_ids) == 0):
+        if self.env.context.get("create_product_product", True) and 'attribute_line_ids' in vals or (vals.get('active') and len(self.product_variant_ids) == 0):
             self._create_variant_ids()
         if 'active' in vals and not vals.get('active'):
             self.with_context(active_test=False).mapped('product_variant_ids').write({'active': vals.get('active')})
@@ -557,19 +563,27 @@ class ProductTemplate(models.Model):
         return res
 
     @api.depends('name', 'default_code')
+    @api.depends_context('formatted_display_name')
     def _compute_display_name(self):
         for template in self:
-            template.display_name = False if not template.name else (
-                '{}{}'.format(
-                    template.default_code and '[%s] ' % template.default_code or '', template.name
-                ))
+            if not template.name:
+                template.display_name = False
+            elif self.env.context.get('formatted_display_name'):
+                code_prefix = f'\t--{template.default_code}--' if template.default_code else ''
+                template.display_name = f'{template.name}{code_prefix}'
+            else:
+                code_prefix = f'[{template.default_code}] ' if template.default_code else ''
+                template.display_name = f'{code_prefix}{template.name}'
 
     @api.model
     def _search_display_name(self, operator, value):
         domain = super()._search_display_name(operator, value)
         if self.env.context.get('search_product_product', bool(value)):
-            combine = expression.OR if operator not in expression.NEGATIVE_TERM_OPERATORS else expression.AND
-            domain = combine([domain, [('product_variant_ids', operator, value)]])
+            variant_domain = Domain('product_variant_ids', operator, value)
+            if Domain.is_negative_operator(operator):
+                domain &= variant_domain
+            else:
+                domain |= variant_domain
         return domain
 
     @api.model
@@ -589,29 +603,6 @@ class ProductTemplate(models.Model):
         action = self.env['ir.actions.act_window']._for_xml_id('product.action_open_label_layout')
         action['context'] = {'default_product_tmpl_ids': self.ids}
         return action
-
-    def open_pricelist_rules(self):
-        self.ensure_one()
-        domain = ['|',
-            ('product_tmpl_id', '=', self.id),
-            ('product_id', 'in', self.product_variant_ids.ids),
-            ('compute_price', '=', 'fixed'),
-        ]
-        return {
-            'name': _('Price Rules'),
-            'view_mode': 'list,form',
-            'views': [(self.env.ref('product.product_pricelist_item_tree_view_from_product').id, 'list')],
-            'res_model': 'product.pricelist.item',
-            'type': 'ir.actions.act_window',
-            'target': 'current',
-            'domain': domain,
-            'context': {
-                'default_product_tmpl_id': self.id,
-                'default_applied_on': '1_product',
-                'product_without_variants': self.product_variant_count == 1,
-                'search_default_visible': True,
-            },
-        }
 
     @api.readonly
     def action_open_documents(self):
@@ -1177,13 +1168,13 @@ class ProductTemplate(models.Model):
         Use sudo because the same result should be cached for all users.
         """
         self.ensure_one()
-        domain = [('product_tmpl_id', '=', self.id)]
+        domain = Domain('product_tmpl_id', '=', self.id)
         combination_indices_ids = filtered_combination._ids2str()
 
         if combination_indices_ids:
-            domain = expression.AND([domain, [('combination_indices', '=', combination_indices_ids)]])
+            domain &= Domain('combination_indices', '=', combination_indices_ids)
         else:
-            domain = expression.AND([domain, [('combination_indices', 'in', ['', False])]])
+            domain &= Domain('combination_indices', 'in', ['', False])
 
         return self.env['product.product'].sudo().with_context(active_test=False).search(domain, order='active DESC', limit=1).id
 
@@ -1461,13 +1452,33 @@ class ProductTemplate(models.Model):
 
     def _get_product_document_domain(self):
         self.ensure_one()
-        return expression.OR([
-            expression.AND([[('res_model', '=', 'product.template')], [('res_id', 'in', self.ids)]]),
-            expression.AND([
-                [('res_model', '=', 'product.product')],
-                [('res_id', 'in', self.product_variant_ids.ids)],
-            ])
-        ])
+        return (Domain('res_model', '=', 'product.template') & Domain('res_id', 'in', self.ids)) \
+            | (Domain('res_model', '=', 'product.product') & Domain('res_id', 'in', self.product_variant_ids.ids))
+
+    def _get_list_price(self, price):
+        """ Get the product sales price from a public price based on taxes defined on the product.
+        To be overridden in accounting module."""
+        self.ensure_one()
+        return price
+
+    @api.model
+    def _service_tracking_blacklist(self) -> list:
+        """ Service tracking field is used to distinguish some specific categories of products.
+        Those products shouldn't be displayed or used in unrelated applications.
+        This method returns a domain targeting all those specific products (events, courses, ...).
+        """
+        return []
+
+    def _has_multiple_uoms(self) -> bool:
+        if self.type == 'combo':
+            return False
+        return self.env['res.groups']._is_feature_enabled('uom.group_uom') and len(
+            self._get_available_uoms()
+        ) > 1
+
+    def _get_available_uoms(self):
+        self.ensure_one()
+        return self.uom_id | self.uom_ids
 
     ###################
     # DEMO DATA SETUP #
@@ -1486,17 +1497,3 @@ class ProductTemplate(models.Model):
                 'record': acoustic_bloc_screens.product_variant_ids[1],
                 'noupdate': True,
             }])
-
-    def _get_list_price(self, price):
-        """ Get the product sales price from a public price based on taxes defined on the product.
-        To be overridden in accounting module."""
-        self.ensure_one()
-        return price
-
-    @api.model
-    def _service_tracking_blacklist(self):
-        """ Service tracking field is used to distinguish some specific categories of products.
-        Those products shouldn't be displayed or used in unrelated applications.
-        This method returns a domain targeting all those specific products (events, courses, ...).
-        """
-        return []

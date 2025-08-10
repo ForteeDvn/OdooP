@@ -266,9 +266,10 @@ export function makeHighlightSvgs(highlightEl, highlightID) {
             numberOfCharPerWidth,
         });
         svgs.push(svg);
-        const spanOffset = firstRect.x - containerRect.x;
-        svg.style.left = `${(rects.x - containerRect.x - spanOffset) * scale}px`;
-        svg.style.top = `${(rects.y - containerRect.y) * scale}px`;
+        const spanOffsetX = firstRect.x - containerRect.x;
+        const spanOffsetY = firstRect.y - containerRect.y;
+        svg.style.left = `${(rects.x - containerRect.x - spanOffsetX) * scale}px`;
+        svg.style.top = `${(rects.y - containerRect.y - spanOffsetY) * scale}px`;
         svg.style.bottom = `0px`;
         svg.style.right = `0px`;
     }
@@ -278,17 +279,6 @@ export function applyTextHighlight(highlightEl, highlightID) {
     const svgs = makeHighlightSvgs(highlightEl, highlightID);
     for (const svg of svgs) {
         highlightEl.appendChild(svg);
-    }
-}
-export function switchTextHighlight(el) {
-    const highlightID = getCurrentTextHighlight(el);
-    const svgs = makeHighlightSvgs(el, highlightID);
-    const currentSVGs = el.querySelectorAll(".o_text_highlight_svg");
-    for (const svg of currentSVGs) {
-        svg.remove();
-    }
-    for (const svg of svgs) {
-        el.appendChild(svg);
     }
 }
 

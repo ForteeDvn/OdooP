@@ -58,7 +58,7 @@ class LinkTracker(models.Model):
             if url.scheme:
                 tracker.absolute_url = tracker.url
             else:
-                tracker.absolute_url = urls.url_join(tracker.get_base_url(), url)
+                tracker.absolute_url = tools.urls.urljoin(tracker.get_base_url(), url.to_url())
 
     @api.depends('link_click_ids.link_id')
     def _compute_count(self):
@@ -74,7 +74,7 @@ class LinkTracker(models.Model):
     @api.depends('code')
     def _compute_short_url(self):
         for tracker in self:
-            tracker.short_url = urls.url_join(tracker.short_url_host or '', tracker.code or '')
+            tracker.short_url = tools.urls.urljoin(tracker.short_url_host or '', tracker.code or '')
 
     def _compute_short_url_host(self):
         for tracker in self:
@@ -258,7 +258,7 @@ class LinkTracker(models.Model):
     def action_view_statistics(self):
         action = self.env['ir.actions.act_window']._for_xml_id('link_tracker.link_tracker_click_action_statistics')
         action['domain'] = [('link_id', '=', self.id)]
-        action['context'] = dict(self._context, create=False)
+        action['context'] = dict(self.env.context, create=False)
         return action
 
     def action_visit_page(self):

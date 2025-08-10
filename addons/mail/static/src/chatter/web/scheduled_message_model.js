@@ -14,7 +14,7 @@ export class ScheduledMessage extends Record {
     /** @type {number} */
     id;
     attachment_ids = fields.Many("ir.attachment");
-    author_id = fields.One("Persona");
+    author_id = fields.One("res.partner");
     body = fields.Html("");
     /** @type {boolean} */
     composition_batch;
@@ -32,11 +32,11 @@ export class ScheduledMessage extends Record {
     thread = fields.One("Thread");
     // Editors of the records can delete scheduled messages
     get deletable() {
-        return this.store.self.isAdmin || this.thread.hasWriteAccess;
+        return this.store.self.main_user_id?.is_admin || this.thread.hasWriteAccess;
     }
 
     get editable() {
-        return this.store.self.isAdmin || this.isSelfAuthored;
+        return this.store.self.main_user_id?.is_admin || this.isSelfAuthored;
     }
 
     get isSelfAuthored() {

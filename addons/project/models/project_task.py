@@ -5,11 +5,11 @@ from pytz import UTC
 from collections import defaultdict
 from datetime import timedelta, datetime, time
 
-from odoo import api, Command, fields, models, tools, SUPERUSER_ID, _
+from odoo import api, fields, models, tools, SUPERUSER_ID, _
+from odoo.fields import Command, Date, Domain
 from odoo.addons.rating.models import rating_data
 from odoo.addons.web_editor.tools import handle_history_divergence
-from odoo.exceptions import UserError, ValidationError, AccessError
-from odoo.osv import expression
+from odoo.exceptions import UserError, ValidationError
 from odoo.tools import format_list, SQL, LazyTranslate
 from odoo.addons.resource.models.utils import filter_domain_leaf
 from odoo.addons.project.controllers.project_sharing_chatter import ProjectSharingChatter
@@ -56,6 +56,9 @@ PROJECT_TASK_READABLE_FIELDS = {
     'display_follow_button',
     'is_template',
     'has_template_ancestor',
+    'stage_id_color',
+    'access_token',
+    'access_url',
 }
 
 PROJECT_TASK_WRITABLE_FIELDS = {
@@ -94,6 +97,7 @@ class ProjectTask(models.Model):
         'html.field.history.mixin',
     ]
     _mail_post_access = 'read'
+    _mail_thread_customer = True
     _order = "priority desc, sequence, date_deadline asc, id desc"
     _primary_email = 'email_from'
     _systray_view = 'list'
@@ -123,14 +127,14 @@ class ProjectTask(models.Model):
 
     @api.model
     def _default_company_id(self):
-        if self._context.get('default_project_id'):
-            return self.env['project.project'].browse(self._context['default_project_id']).company_id
+        if self.env.context.get('default_project_id'):
+            return self.env['project.project'].browse(self.env.context['default_project_id']).company_id
         return False
 
     @api.model
     def _read_group_stage_ids(self, stages, domain):
         search_domain = [('id', 'in', stages.ids)]
-        if 'default_project_id' in self.env.context and not self._context.get('subtask_action') and 'project_kanban' in self.env.context:
+        if 'default_project_id' in self.env.context and not self.env.context.get('subtask_action') and 'project_kanban' in self.env.context:
             search_domain = ['|', ('project_ids', '=', self.env.context['default_project_id'])] + search_domain
 
         stage_ids = stages._search(search_domain, order=stages._order)
@@ -154,6 +158,7 @@ class ProjectTask(models.Model):
         store=True, readonly=False, ondelete='restrict', tracking=True, index=True,
         default=_get_default_stage_id, group_expand='_read_group_stage_ids',
         domain="[('project_ids', '=', project_id)]")
+    stage_id_color = fields.Integer(string='Stage Color', related="stage_id.color", export_string_translation=False)
     tag_ids = fields.Many2many('project.tags', string='Tags')
 
     state = fields.Selection([
@@ -179,13 +184,18 @@ class ProjectTask(models.Model):
         help="Date on which the state of your task has last been modified.\n"
             "Based on this information you can identify tasks that are stalling and get statistics on the time it usually takes to move tasks from one stage/state to another.")
 
-    project_id = fields.Many2one('project.project', string='Project', domain="['|', ('company_id', '=', False), ('company_id', '=?',  company_id)]",
+    project_id = fields.Many2one('project.project', string='Project', domain="['|', ('company_id', '=', False), ('company_id', '=?',  company_id), ('is_template', 'in', [is_template, False])]",
                                  compute="_compute_project_id", store=True, precompute=True, recursive=True, readonly=False, index=True, tracking=True, change_default=True, falsy_value_label=_lt("🔒 Private"))
     display_in_project = fields.Boolean(compute='_compute_display_in_project', store=True, export_string_translation=False)
     task_properties = fields.Properties('Properties', definition='project_id.task_properties_definition', copy=True)
     allocated_hours = fields.Float("Allocated Time", tracking=True)
     subtask_allocated_hours = fields.Float("Sub-tasks Allocated Time", compute='_compute_subtask_allocated_hours', export_string_translation=False,
         help="Sum of the hours allocated for all the sub-tasks (and their own sub-tasks) linked to this task. Usually less than or equal to the allocated hours of this task.")
+    role_ids = fields.Many2many(
+        'project.role',
+        string='Project Roles',
+        help="When you create a project from a template, you can choose which employee takes each role. These employees will be added to the tasks, along with anyone already assigned.",
+    )
     # Tracking of this field is done in the write function
     user_ids = fields.Many2many('res.users', relation='project_task_user_rel', column1='task_id', column2='user_id',
         string='Assignees', context={'active_test': False}, tracking=True, default=_default_user_ids, domain="[('share', '=', False), ('active', '=', True)]", falsy_value_label=_lt("👤 Unassigned"))
@@ -301,11 +311,14 @@ class ProjectTask(models.Model):
         help="""Use these keywords in the title to set new tasks:\n
             #tags Set tags on the task
             @user Assign the task to a user
-            ! Set the task a high priority\n
+            ! Set the task a medium priority
+            !! Set the task a high priority
+            !!! Set the task a urgent priority\n
             Make sure to use the right format and order e.g. Improve the configuration screen #feature #v16 @Mitchell !""",
     )
     link_preview_name = fields.Char(compute='_compute_link_preview_name', export_string_translation=False)
     is_template = fields.Boolean(copy=False, export_string_translation=False)
+    has_project_template = fields.Boolean(related='project_id.is_template', string="Has Project Template", export_string_translation=False)
     has_template_ancestor = fields.Boolean(compute='_compute_has_template_ancestor', search='_search_has_template_ancestor',
                                            recursive=True, export_string_translation=False)
 
@@ -352,7 +365,7 @@ class ProjectTask(models.Model):
     @api.depends('project_id', 'parent_id')
     def _compute_display_in_project(self):
         for record in self:
-            record.display_in_project = record.project_id and (
+            record.display_in_project = not record.project_id or (
                 not record.parent_id or record.project_id != record.parent_id.project_id
             )
 
@@ -360,7 +373,7 @@ class ProjectTask(models.Model):
         for task in self.sudo():
             if not task.parent_id:
                 task.display_in_project = True
-            elif task.display_in_project and task.project_id == task.parent_id.project_id:
+            elif task.display_in_project and task.project_id == task.parent_id.sudo().project_id:
                 task.display_in_project = False
 
     @api.depends('stage_id', 'depend_on_ids.state')
@@ -421,12 +434,12 @@ class ProjectTask(models.Model):
 
     @api.model
     def _search_personal_stage_id(self, operator, value):
-        if operator in expression.NEGATIVE_TERM_OPERATORS:
+        if Domain.is_negative_operator(operator):
             return NotImplemented
         field_name = 'display_name' if any(isinstance(v, str) for v in value) or value == '' else 'id'  # noqa: PLC1901
-        domain = [(field_name, operator, value), ('user_id', '=', self.env.uid)]
+        domain = Domain(field_name, operator, value) & Domain('user_id', '=', self.env.uid)
         personal_stages = self.env['project.task.stage.personal']._search(domain)
-        return [('id', 'in', personal_stages.subselect('task_id'))]
+        return Domain('id', 'in', personal_stages.subselect('task_id'))
 
     @api.model
     def _get_default_personal_stage_create_vals(self, user_id):
@@ -721,7 +734,7 @@ class ProjectTask(models.Model):
     def _get_group_pattern(self):
         return {
             'tags_and_users': r'\s([#@]%s[^\s]+)',
-            'priority': r'\s(!)',
+            'priority': r'(?:^|\s)(!{1,3})(?=\s|$)',
         }
 
     def _prepare_pattern_groups(self):
@@ -755,7 +768,7 @@ class ProjectTask(models.Model):
                 users_to_keep.append(r'%s\b' % user)
         self.user_ids = user_ids
         if tags:
-            domain = expression.OR([[('name', '=ilike', tag)] for tag in tags])
+            domain = Domain.OR(Domain('name', '=ilike', tag) for tag in tags)
             existing_tags = self.env['project.tags'].search(domain)
             existing_tags_names = {tag.name.lower() for tag in existing_tags}
             new_tags_names = {tag for tag in tags if tag.lower() not in existing_tags_names}
@@ -764,9 +777,11 @@ class ProjectTask(models.Model):
         self.display_name, dummy = re.subn(pattern, '', self.display_name)
 
     def _extract_priority(self):
-        self.priority = "1"
         priority_group = self._get_group_pattern()['priority']
-        self.display_name, dummy = re.subn(priority_group, '', self.display_name)
+        match = re.search(priority_group, self.display_name)
+        if match:
+            self.priority = str(min(len(match.group(1)), 3))
+            self.display_name, _dummy = re.subn(priority_group, '', self.display_name)
 
     def _get_groups(self):
         return [
@@ -797,7 +812,7 @@ class ProjectTask(models.Model):
     @api.depends('is_template', 'parent_id.has_template_ancestor')
     def _compute_has_template_ancestor(self):
         for task in self:
-            task.has_template_ancestor = task.is_template or (task.parent_id and task.parent_id.has_template_ancestor)
+            task.has_template_ancestor = task.is_template or (task.parent_id and task.parent_id.sudo().has_template_ancestor)
 
     def _search_has_template_ancestor(self, operator, value):
         if operator not in ['=', '!='] or not isinstance(value, bool):
@@ -851,8 +866,8 @@ class ProjectTask(models.Model):
                 child_ids = current_task.child_ids
                 vals['child_ids'] = [Command.create(child_id.copy_data(default)[0]) for child_id in child_ids]
             if not has_default_users and vals['user_ids']:
-                active_users = task.user_ids & active_users
-                vals['user_ids'] = [Command.set(active_users.ids)]
+                task_active_users = task.user_ids & active_users
+                vals['user_ids'] = [Command.set(task_active_users.ids)]
             if task.is_template and not self.env.context.get('copy_from_template'):
                 vals['is_template'] = True
             if self.env.context.get('copy_from_template'):
@@ -965,18 +980,18 @@ class ProjectTask(models.Model):
         return key + (self.env.user._is_portal(),)
 
     @api.model
-    def default_get(self, default_fields):
-        vals = super().default_get(default_fields)
+    def default_get(self, fields):
+        vals = super().default_get(fields)
 
         if project_id := self.env.context.get('default_create_in_project_id'):
             vals['project_id'] = project_id
 
         # prevent creating new task in the waiting state
-        if 'state' in default_fields and vals.get('state') == '04_waiting_normal':
+        if 'state' in fields and vals.get('state') == '04_waiting_normal':
             vals['state'] = '01_in_progress'
 
-        if 'repeat_until' in default_fields:
-            vals['repeat_until'] = fields.Date.today() + timedelta(days=7)
+        if 'repeat_until' in fields:
+            vals['repeat_until'] = Date.today() + timedelta(days=7)
 
         if 'partner_id' in vals and not vals['partner_id']:
             # if the default_partner_id=False or no default_partner_id then we search the partner based on the project and parent
@@ -992,12 +1007,18 @@ class ProjectTask(models.Model):
         project_id = vals.get('project_id', self.env.context.get('default_project_id'))
         if project_id:
             project = self.env['project.project'].browse(project_id)
-            if 'company_id' in default_fields and 'default_project_id' not in self.env.context:
+            if 'company_id' in fields and 'default_project_id' not in self.env.context:
                 vals['company_id'] = project.sudo().company_id.id
-        elif 'default_user_ids' not in self.env.context and 'user_ids' in default_fields:
+        elif 'default_user_ids' not in self.env.context and 'user_ids' in fields:
             user_ids = vals.get('user_ids', [])
             user_ids.append(Command.link(self.env.user.id))
             vals['user_ids'] = user_ids
+
+        parent_id = vals.get('parent_id', self.env.context.get('default_parent_id'))
+        if parent_id:
+            parent = self.env['project.task'].browse(parent_id)
+            if not vals.get('tag_ids'):
+                vals['tag_ids'] = parent.tag_ids
 
         return vals
 
@@ -1020,6 +1041,18 @@ class ProjectTask(models.Model):
             if operation == 'write':
                 return field.name in writeable
         return True
+
+    def _ensure_fields_write(self, vals, defaults=False):
+        if defaults:
+            vals = {
+                **{key[8:]: value for key, value in self.env.context.items() if key.startswith("default_")},
+                **vals
+            }
+
+        for fname, value in vals.items():
+            field = self._fields.get(fname)
+            if field and field.type == 'many2one':
+                self.env[field.comodel_name].browse(value).check_access('read')
 
     def _set_stage_on_project_from_task(self):
         stage_ids_per_project = defaultdict(list)
@@ -1080,6 +1113,9 @@ class ProjectTask(models.Model):
                 additional_vals['personal_stage_type_id'] = default_personal_stage[0]
             if not vals.get('name') and vals.get('display_name'):
                 vals['name'] = vals['display_name']
+
+            if self.env.user._is_portal() and not self.env.su:
+                self._ensure_fields_write(vals, defaults=True)
 
             if project_id and not "company_id" in vals:
                 additional_vals["company_id"] = self.env["project.project"].browse(
@@ -1165,6 +1201,8 @@ class ProjectTask(models.Model):
         # sudo for portal users, because they do not have access to these
         # fields. Other values must not be written as sudo.
         additional_vals = {}
+        if self.env.user._is_portal() and not self.env.su:
+            self._ensure_fields_write(vals, defaults=False)
 
         if 'milestone_id' in vals:
             # WARNING: has to be done after 'project_id' vals is written on subtasks
@@ -1319,7 +1357,6 @@ class ProjectTask(models.Model):
                     partner_ids=partner_ids,
                     email_layout_xmlid='mail.mail_notification_layout',
                     notify_author_mention=False,
-                    record_name=task.display_name,
                )
         return result
 
@@ -1366,7 +1403,7 @@ class ProjectTask(models.Model):
                         new_domain.append(("id", op, [value]))
                 else:
                     new_domain.append(dom)
-            return new_domain
+            return Domain(new_domain)
 
         filtered_domain = filter_domain_leaf(domain, lambda field_to_check: field_to_check in [
             field,
@@ -1377,13 +1414,11 @@ class ProjectTask(models.Model):
             f"{field}.id": "id",
             f"{field}.name": "name",
         })
-        if not filtered_domain.is_true():
-            # If domain is not equal to Domain.TRUE then
-            filtered_domain = _change_operator(filtered_domain)
-        if not filtered_domain:
+        if filtered_domain.is_true():
             return self.env[comodel]
+        filtered_domain = _change_operator(filtered_domain)
         if additional_domain:
-            filtered_domain = expression.AND([filtered_domain, additional_domain])
+            filtered_domain &= Domain(additional_domain)
         return self.env[comodel].search(filtered_domain)
 
     # ---------------------------------------------------
@@ -1439,10 +1474,12 @@ class ProjectTask(models.Model):
     # ---------------------------------------------------
 
     def _notify_by_email_prepare_rendering_context(self, message, msg_vals=False, model_description=False,
-                                                   force_email_company=False, force_email_lang=False):
+                                                   force_email_company=False, force_email_lang=False,
+                                                   force_record_name=False):
         render_context = super()._notify_by_email_prepare_rendering_context(
             message, msg_vals=msg_vals, model_description=model_description,
-            force_email_company=force_email_company, force_email_lang=force_email_lang
+            force_email_company=force_email_company, force_email_lang=force_email_lang,
+            force_record_name=force_record_name,
         )
         project_name = self.project_id.sudo().name
         stage_name = self.stage_id.name
@@ -1474,7 +1511,6 @@ class ProjectTask(models.Model):
                 subject=_('You have been invited to follow %s', self.display_name),
                 body=assignation_msg,
                 partner_ids=partner.ids,
-                record_name=self.display_name,
                 email_layout_xmlid='mail.mail_notification_layout',
                 model_description=task_model_description,
                 mail_auto_delete=True,
@@ -1505,7 +1541,6 @@ class ProjectTask(models.Model):
                     subject=_('You have been assigned to %s', task.display_name),
                     body=assignation_msg,
                     partner_ids=user.partner_id.ids,
-                    record_name=task.display_name,
                     email_layout_xmlid='mail.mail_notification_layout',
                     model_description=task_model_description,
                     mail_auto_delete=False,
@@ -1532,7 +1567,7 @@ class ProjectTask(models.Model):
     def _track_template(self, changes):
         res = super()._track_template(changes)
         test_task = self[0]
-        if 'stage_id' in changes and test_task.stage_id.mail_template_id:
+        if 'stage_id' in changes and test_task.stage_id.mail_template_id and not test_task.is_template:
             res['stage_id'] = (test_task.stage_id.mail_template_id, {
                 'auto_delete_keep_log': False,
                 'subtype_id': self.env['ir.model.data']._xmlid_to_res_id('mail.mt_note'),
@@ -1692,10 +1727,7 @@ class ProjectTask(models.Model):
         return super()._message_post_after_hook(message, msg_vals)
 
     def _get_projects_to_make_billable_domain(self, additional_domain=None):
-        return expression.AND([
-            [('partner_id', '!=', False)],
-            additional_domain or [],
-        ])
+        return Domain('partner_id', '!=', False) & Domain(additional_domain or Domain.TRUE)
 
     def _get_all_subtasks(self):
         return self.browse(set.union(set(), *self._get_subtask_ids_per_task_id().values()))
@@ -1727,7 +1759,7 @@ class ProjectTask(models.Model):
                 """,
                 {
                     "ancestor_ids": tuple(self.ids),
-                    "active": self._context.get('active_test', True),
+                    "active": self.env.context.get('active_test', True),
                 }
             )
             res.update(dict(self.env.cr.fetchall()))
@@ -1751,7 +1783,7 @@ class ProjectTask(models.Model):
             'res_model': 'project.task',
             'res_id': self.parent_id.id,
             'type': 'ir.actions.act_window',
-            'context': self._context
+            'context': self.env.context
         }
 
     def action_project_sharing_view_parent_task(self):
@@ -1787,7 +1819,7 @@ class ProjectTask(models.Model):
             'res_model': 'project.task',
             'res_id': self.id,
             'type': 'ir.actions.act_window',
-            'context': self._context
+            'context': self.env.context
         }
 
     def action_project_sharing_open_task(self):
@@ -1826,7 +1858,7 @@ class ProjectTask(models.Model):
         return {
             'res_model': 'project.task',
             'type': 'ir.actions.act_window',
-            'context': {**self._context, 'default_depend_on_ids': [Command.link(self.id)], 'show_project_update': False, 'search_default_open_tasks': True},
+            'context': {**self.env.context, 'default_depend_on_ids': [Command.link(self.id)], 'show_project_update': False, 'search_default_open_tasks': True},
             'domain': [('depend_on_ids', '=', self.id)],
             'name': _('Dependent Tasks'),
             'view_mode': 'list,form,kanban,calendar,pivot,graph,activity',
@@ -1910,6 +1942,9 @@ class ProjectTask(models.Model):
                 },
             }
         if self.is_template:
+            if self.project_id.is_template:
+                raise UserError(self.env._("Tasks in a project template cannot be converted into regular tasks."))
+
             return {
                 'type': 'ir.actions.client',
                 'tag': 'project_show_template_undo_confirmation_dialog',
@@ -1934,6 +1969,7 @@ class ProjectTask(models.Model):
     def action_undo_convert_to_template(self):
         self.ensure_one()
         self.is_template = False
+        self.role_ids = False
         self.message_post(body=_("Template converted back to regular task"))
         return {
             'type': 'ir.actions.client',
@@ -1947,6 +1983,10 @@ class ProjectTask(models.Model):
                 },
             },
         }
+
+    def plan_task_in_calendar(self, vals):
+        self.ensure_one()
+        return self.write(vals)
 
     @api.model
     def _get_template_default_context_whitelist(self):
@@ -1993,7 +2033,7 @@ class ProjectTask(models.Model):
         for task in self:
             rating_template = task.stage_id.rating_template_id
             partner = task.partner_id
-            if rating_template and partner and partner != self.env.user.partner_id:
+            if rating_template and partner and partner != self.env.user.partner_id and not task.is_template:
                 task.rating_send_request(rating_template, lang=task.partner_id.lang, force_send=force_send)
 
     def _rating_get_partner(self):
@@ -2056,7 +2096,6 @@ class ProjectTask(models.Model):
             groupby = ['personal_stage_type_ids' if fname == 'personal_stage_type_id' else fname for fname in groupby]
             if order:
                 order = order.replace('personal_stage_type_id', 'personal_stage_type_ids')
-            return super()._read_group(domain, groupby, aggregates, having, offset, limit, order)
         return super()._read_group(domain, groupby, aggregates, having, offset, limit, order)
 
     # ---------------------------------------------------
@@ -2106,10 +2145,10 @@ class ProjectTask(models.Model):
             return {}
         # sudo: mail.followers - reading message_follower_ids on accessible task/project is allowed
         followers = project.sudo().message_follower_ids | self.sudo().message_follower_ids
-        domain = expression.AND([
-            self.env["res.partner"]._get_mention_suggestions_domain(search),
-            [("id", "in", followers.partner_id.ids)],
-        ])
+        domain = (
+            Domain(self.env["res.partner"]._get_mention_suggestions_domain(search))
+            & Domain("id", "in", followers.partner_id.ids)
+        )
         partners = self.env["res.partner"].sudo()._search_mention_suggestions(domain, limit)
         return (
             Store()
@@ -2120,3 +2159,10 @@ class ProjectTask(models.Model):
             )
             .get_result()
         )
+
+    @api.model
+    def get_import_templates(self):
+        return [{
+            'label': _('Import Template for Tasks'),
+            'template': '/project/static/xls/tasks_import_template.xlsx',
+        }]

@@ -1,3 +1,5 @@
+from datetime import date
+
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 from odoo import Command
 
@@ -9,6 +11,7 @@ class L10nInTestInvoicingCommon(AccountTestInvoicingCommon):
         super().setUpClass()
 
         cls.maxDiff = None
+        cls.test_date = date(2023, 5, 20)
 
         # === Countries === #
         cls.country_in = cls.env.ref('base.in')
@@ -72,6 +75,12 @@ class L10nInTestInvoicingCommon(AccountTestInvoicingCommon):
             'street': "351 Horner Chapel Rd",
             'city': "Peebles",
             'zip': "45660",
+        })
+
+        cls.partner_foreign_no_state = cls.env['res.partner'].create({
+            'name': "Foreign Partner Without State",
+            'country_id': cls.country_us.id,
+            # No state_id defined
         })
 
         # === Taxes === #
@@ -138,3 +147,67 @@ class L10nInTestInvoicingCommon(AccountTestInvoicingCommon):
             amounts=[300, 740],
             taxes=cls.igst_sale_18,
         )
+
+        cls.invoice_d = cls.init_invoice(
+            move_type='out_invoice',
+            partner=cls.partner_foreign_no_state,
+            amounts=[100, 200],
+            taxes=cls.igst_sale_18,
+        )
+
+    @classmethod
+    def _set_vals_and_post(cls, move, ref=None, line_vals=None, post=True, irn=None):
+        if ref:
+            move.ref = ref
+        if irn:
+            move.l10n_in_irn_number = irn
+
+        if line_vals:
+            move.write({'invoice_line_ids': [Command.update(line.id, line_vals) for line in move.line_ids]})
+
+        if post:
+            move.action_post()
+        return move
+
+    @classmethod
+    def _init_inv(cls, move_type='out_invoice', company=None, ref=None, partner=None, taxes=None, invoice_date=None, products=None, line_vals=None, post=True, irn=None):
+        return cls._set_vals_and_post(
+            move=cls.init_invoice(
+                move_type,
+                products=products or cls.product_a,
+                invoice_date=invoice_date or cls.test_date,
+                taxes=taxes,
+                company=company or cls.default_company,
+                partner=partner,
+            ),
+            ref=ref,
+            irn=irn,
+            line_vals=line_vals,
+            post=post
+        )
+
+    @classmethod
+    def _create_credit_note(cls, inv, ref=None, credit_note_date=None, line_vals=None, post=True):
+        move = inv._reverse_moves()
+        move.invoice_date = credit_note_date or cls.test_date
+
+        return cls._set_vals_and_post(
+            move=move,
+            ref=ref,
+            line_vals=line_vals,
+            post=post
+        )
+
+    @classmethod
+    def _create_debit_note(cls, inv, ref=None, debit_note_date=None, line_vals=None):
+        move_debit_note_wiz = cls.env['account.debit.note'].with_context(
+            active_model="account.move",
+            active_ids=inv.ids
+        ).create({
+            'date': debit_note_date or cls.test_date,
+            'reason': 'no reason',
+            'copy_lines': True,
+        })
+        move_debit_note_wiz.create_debit()
+
+        return cls._set_vals_and_post(move=inv.debit_note_ids[0], ref=ref, line_vals=line_vals)

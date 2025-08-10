@@ -1,5 +1,5 @@
 import { registry } from "@web/core/registry";
-import { stepUtils } from "@web_tour/tour_service/tour_utils";
+import { stepUtils } from "@web_tour/tour_utils";
 
 registry.category("web_tour.tours").add('create_expense_no_employee_access_tour', {
     url: "/odoo",
@@ -73,7 +73,7 @@ registry.category("web_tour.tours").add("do_not_create_zero_amount_expense", {
         {
             content: "Choose category to Expense",
             trigger:
-                ".o_field_widget[name=product_id] .o-autocomplete--dropdown-menu li:contains([EXP_GEN])",
+                ".o_field_widget[name=product_id] .o-autocomplete--dropdown-menu li:contains(EXP_GEN)",
             run: "click",
         },
         {

@@ -34,12 +34,12 @@ export function backgroundImagePartsToCss(parts) {
  * @param {HTMLImageElement} image
  * @returns {string|null} The mimetype of the image.
  */
-export function getMimetype(image) {
+export function getMimetype(image, data = image.dataset) {
     const src = getImageSrc(image);
 
     return (
-        image.dataset.mimetype ||
-        image.dataset.mimetypeBeforeConversion ||
+        data.mimetype ||
+        data.mimetypeBeforeConversion ||
         (src &&
             ((src.endsWith(".png") && "image/png") ||
                 (src.endsWith(".webp") && "image/webp") ||
@@ -95,6 +95,13 @@ export async function isSrcCorsProtected(src) {
 export function getImageSrc(el) {
     if (el.tagName === "IMG") {
         return el.getAttribute("src");
+    }
+    // TODO: Parallax handling is incorrectly coupled with background image source.
+    // The plugin transfer the `src` on a `span`, but parallax can be achieved via other means.
+    // example: CSS variables without this DOM manipulation.
+    // Decouple.
+    if (el.querySelector(".s_parallax_bg")) {
+        el = el.querySelector(".s_parallax_bg");
     }
     const url = backgroundImageCssToParts(el.style.backgroundImage).url;
     return url && getBgImageURLFromURL(url);

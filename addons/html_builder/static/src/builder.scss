@@ -1,63 +1,107 @@
 .o-snippets-menu {
     background-color: $o-we-bg-darker;
-    color: #d9d9d9;
-    width: 288px;
+    font-family: $o-we-font-family;
+    font-size: $o-we-font-size;
+    color: $o-we-fg-light;
+    width: $o-we-sidebar-width;
 }
 
 .o-snippets-top-actions {
-    border-bottom: 1px solid $o-we-bg-lighter;
+    border-bottom: $o-we-border-width solid $o-we-bg-lighter;
     height: 46px;
 
-    .btn {
-        border: none;
-        border-radius: 0;
-        padding: 0.375rem 0.75rem;
-        font-size: $o-we-font-size;
-        font-weight: 400;
-        line-height: 1;
-
-        &:not(.fa) {
-            font-family: $o-we-font-family;
-        }
-        &.btn-primary {
-            @include button-variant($o-brand-primary, $o-brand-primary);
-        }
-        &.btn-secondary {
-            @include button-variant($o-we-sidebar-tabs-bg, $o-we-sidebar-tabs-bg);
-        }
-        &:focus, &:active, &:focus:active {
-            outline: none;
-            box-shadow: none !important;
+    .o_rtl & {
+        .fa-undo, .fa-repeat {
+            transform: scaleX(-1);
         }
     }
+}
 
-    button[data-action="mobile"] span.fa {
-        font-size: 20px;
-      }
+.o-snippets-top-actions, .o-snippets-tabs {
+    .o-hb-btn {
+        --btn-font-size: #{$o-we-font-size};
+        --btn-padding-x: #{map-get($spacers, 2)};
+
+        flex: 1 auto;
+    }
 }
 
 .o-snippets-tabs {
-    font-size: 12px;
-    line-height: 24px;
+    .o-snippets-tabs-highlighter {
+        --x: -50%;
+        --border-color: #{$o-we-color-accent};
+        --bg-color: #{rgba($o-we-color-accent, .15)};
 
-    > button {
-        color: $o-we-color;
+        width: CALC(#{percentage(1/3)} - var(--gap));
+        transition: all .5s, transform .25s;
+        border: $o-we-border-width solid var(--border-color);
+        background-color: var(--bg-color);
+        transform: translateX(var(--x));
+
+        &.o-highlight-blocks {
+            --x: -150%;
+            --border-color: #{$o-we-color-success};
+            --bg-color: #{rgba($o-we-color-success, .15)};
+        }
+
+        &.o-highlight-theme {
+            --x: 50%;
+            --border-color: #{$o-we-color-global};
+            --bg-color: #{rgba($o-we-color-global, .15)};
+        }
+
+        .o_rtl & {
+            --x: 50%;
+
+            &.o-highlight-blocks {
+                --x: 150%;
+            }
+
+            &.o-highlight-theme {
+                --x: -50%;
+            }
+        }
     }
-    .active {
-        box-shadow: inset 0 -2px 0 #01bad2;
+
+    .o-hb-btn {
+        --btn-bg: transparent;
+        --btn-color: #{$o-we-fg-light};
+        --btn-hover-bg: transparent;
+        --btn-hover-color: #{$o-we-fg-lighter};
+        --btn-active-bg: transparent;
+        --btn-active-color: #{$o-we-fg-lighter};
+
+        &[data-name="blocks"] {
+            --o-snippets-tabs-accent-color: #{$o-we-color-success};
+        }
+        &[data-name="customize"] {
+            --o-snippets-tabs-accent-color: #{$o-we-color-accent};
+        }
+        &[data-name="theme"] {
+            --o-snippets-tabs-accent-color: #{$o-we-color-global};
+        }
+
+        & i {
+            color: var(--o-snippets-tabs-accent-color);
+        }
+
+        &:focus-visible, &:active {
+            box-shadow: 0 0 0 #{$o-we-border-width} var(--o-snippets-tabs-accent-color);
+        }
     }
 }
 
 .o-tab-content {
-    background-color: $o-we-bg-dark;
-    font-size: 12px;
+    border-top: $o-we-border-width solid $o-we-bg-lighter;
+    scrollbar-color: $o-we-bg-lightest $o-we-bg-darker;
+    scrollbar-width: thin;
 }
 
-.we-bg-darker {
-    background-color: #2b2b33;
-}
-.we-bg-options-container {
-    background-color: #3e3e46;
+.o_theme_tab {
+    --o-hb-btn-active-color: #{$o-we-color-global};
+    --o-hb-btn-secondary-active-bg: RGBA(#{to-rgb($o-we-color-global)}, 0.4);
+    --o-hb-input-active-border: #{$o-we-color-global};
+    --o-hb-form-switch-color-active: #{$o-we-color-global};
 }
 
 .o_we_color_preview {
@@ -74,6 +118,10 @@
         content: "" !important;
         box-shadow: $o-we-sidebar-content-field-colorpicker-shadow;
     }
+
+    &:active, &:focus-visible {
+        outline: #{$o-we-border-width} solid  var(--o-hb-btn-active-color, #{$o-we-color-accent});
+    }
 }
 
 .o_we_invisible_el_panel {
@@ -81,7 +129,7 @@
     overflow-y: auto;
     padding: $o-we-sidebar-blocks-content-spacing;
     background-color: $o-we-sidebar-blocks-content-bg;
-    box-shadow: $o-we-item-standup-top rgba($o-we-item-standup-color-light, .2);
+    box-shadow: $o-we-item-standup-top $o-we-bg-lighter;
 
     .o_panel_header {
         padding: $o-we-sidebar-content-field-spacing 0;
@@ -103,7 +151,7 @@
     }
 }
 
-%o_we_sublevel > .hb-row-label::before {
+%o_we_sublevel > div.o_title::before {
     content: "└"; // TODO The size and look of this depends on the
                   // browser default font, we should use a SVG instead.
     display: inline-block;
@@ -115,98 +163,23 @@
 }
 @for $level from 1 through 3 {
     .o_we_sublevel_#{$level} {
+        --o-we-checkbox-color: #{$o-we-fg-light};
+
         @extend %o_we_sublevel;
+        color: $o-we-fg-light;
 
         @if $level > 1 {
-            > div:first-of-type::before {
+            > div.o_title {
                 padding-left: ($level - 1) * 0.6em;
             }
         }
     }
 }
 
-.o-snippets-tabs > button[disabled] {
-    opacity: .5;
-}
-
 // TODO: adjust the style of those elements
-.o_we_border_preview {
-    display: inline-block;
-    width: 40px;
-    max-width: 100%;
-    margin-bottom: 2px;
-    border-width: 4px;
-    border-bottom: none !important;
-}
-
 .o_pager_container {
     overflow-y: scroll;
     scroll-behavior: smooth;
-}
-
-.builder_select_page {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: $o-we-item-spacing / 2;
-    padding: $o-we-item-spacing;
-    background-color: $o-we-bg-lighter;
-
-    button {
-        --PreviewAlphaBg-background-size: 16px;
-
-        @extend %o-preview-alpha-background;
-        padding: $o-we-item-spacing;
-        background-color: transparent;
-    }
-    // For background shapes
-    .button_shape {
-        grid-column: span 2;
-        padding: 0;
-
-        button, div {
-            width: 100% !important;
-            height: 50px;
-        }
-    }
-    img {
-        width: 100%;
-        aspect-ratio: 1;
-        object-fit: contain;
-    }
-}
-
-.o_we_shape_animated_label {
-    @include o-position-absolute(0, 0);
-    padding: 0 4px;
-    background: $o-we-toolbar-color-accent;
-    color: white;
-
-    > span {
-        @include o-text-overflow(inline-block);
-        max-width: 0;
-    }
-}
-div:hover>.o_we_shape_animated_label {
-    i {
-        padding-right: $o-we-item-spacing / 2;
-    }
-
-    > span {
-        max-width: $o-we-sidebar-width / 2;
-        transition: max-width 0.5s ease 0s;
-    }
-}
-
-.o_pager_nav_angle {
-    @include button-variant($o-we-bg-light, $o-we-bg-light);
-    padding: $o-we-item-spacing / 2;
-    font-size: $o-we-sidebar-font-size * 1.4;
-}
-
-@include media-breakpoint-down(md) {
-    .o_we_shape:not(.o_shape_show_mobile) {
-        display: none;
-    }
 }
 
 // TODO Gray scale HUE slider

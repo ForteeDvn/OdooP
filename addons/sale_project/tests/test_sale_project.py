@@ -96,6 +96,10 @@ class TestSaleProject(TestSaleProjectCommon):
         # Create partner
         cls.partner = cls.env['res.partner'].create({'name': "Mur en béton"})
 
+        # Create additional analytic plans at setup to avoid adding fields in project.project between tests
+        cls.analytic_plan_1 = cls.env['account.analytic.plan'].create({'name': 'Sale Project Plan 1'})
+        cls.analytic_plan_2 = cls.env['account.analytic.plan'].create({'name': 'Sale Project Plan 2'})
+
     def test_sale_order_with_project_task(self):
         SaleOrder = self.env['sale.order'].with_context(tracking_disable=True)
         SaleOrderLine = self.env['sale.order.line'].with_context(tracking_disable=True)
@@ -378,7 +382,6 @@ class TestSaleProject(TestSaleProjectCommon):
             'product_id': self.product_consumable.id,
             'order_id': sale_order_1.id,
         }])
-        self.assertFalse(sale_order_1.show_create_project_button, "There is no service product with one of the correct service_policy on the sale order, the button should be hidden")
         self.assertFalse(sale_order_1.show_project_button, "There is no project on the sale order, the button should be hidden")
         self.assertFalse(sale_order_1.show_task_button, "There is no project on the sale order, the button should be hidden")
         # add a milestone product
@@ -414,7 +417,7 @@ class TestSaleProject(TestSaleProjectCommon):
         self.assertFalse(sale_order_2.show_project_button, "There is no project on the sale order, the button should be hidden")
         self.assertFalse(sale_order_2.show_task_button, "There is no project on the sale order, the button should be hidden")
         # create a new task, whose sale order item is a sol of the SO
-        self.env['project.task'].create({
+        task = self.env['project.task'].create({
             'name': 'Test Task',
             'project_id': self.project_global.id,
             'sale_line_id': line_prepaid.id,
@@ -424,6 +427,12 @@ class TestSaleProject(TestSaleProjectCommon):
         self.assertTrue(sale_order_2.show_create_project_button, "There is a product service with the service_policy set on 'ordered_prepaid' on the sale order, the button should be displayed")
         self.assertFalse(sale_order_2.show_project_button, "There is no project on the sale order, the button should be hidden")
         self.assertTrue(sale_order_2.show_task_button, "There is no project on the sale order and there is a task whose sale item is one of the sale_line of the SO, the button should be displayed")
+        self.assertEqual(sale_order_2.tasks_ids, task)
+        task.action_convert_to_template()
+        sale_order_2._compute_tasks_ids()
+        sale_order_2._compute_show_project_and_task_button()
+        self.assertFalse(sale_order_2.show_task_button, 'The button should no longer be visible since no tasks are linked to the SO.')
+        self.assertFalse(sale_order_2.tasks_ids, 'No tasks should be linked to the SO since the task has been converted into a template.')
 
         # add a manual service product
         self.env['sale.order.line'].create({
@@ -503,6 +512,86 @@ class TestSaleProject(TestSaleProjectCommon):
         self.assertEqual(self.env.company, sale_order.project_id[analytic_plan_name].company_id, "The company of the account should be the company of the SO.")
         self.assertEqual(sale_order.project_id[analytic_plan_name], sale_order.project_ids[analytic_plan_name], "The project created for the SO and the project of the SO should have the same account.")
         self.assertEqual(self.env.company, sale_order.project_ids.company_id, "The project created for the SO should have the same company as its account.")
+
+    def test_project_creation_on_so_with_manual_analytic(self):
+        """ Tests that the manually added analytic account (of a plan other than projects) and the project account
+            created when SO is confirmed are both still in the line after confirmation.
+        """
+        analytic_distribution_manual = {str(self.analytic_account_sale.id): 100}
+        sale_order = self.env['sale.order'].create({
+            'partner_id': self.partner.id,
+            'partner_invoice_id': self.partner.id,
+            'partner_shipping_id': self.partner.id,
+            'order_line': [
+                Command.create({
+                    'product_id': self.product_order_service3.id,
+                    'analytic_distribution': analytic_distribution_manual,
+                }),
+            ],
+        })
+        self.assertEqual(sale_order.order_line.analytic_distribution, analytic_distribution_manual)
+        sale_order.action_confirm()
+        expected_analytic_distribution = {f"{self.analytic_account_sale.id},{sale_order.order_line.project_id.account_id.id}": 100}
+        self.assertEqual(sale_order.order_line.analytic_distribution, expected_analytic_distribution)
+
+    def test_project_on_sol_with_analytic_distribution_model(self):
+        """ If a line has a distribution coming from an analytic distribution model, and the sale order has a project,
+            both the project account and the accounts from the ADM should still be in the line after confirmation.
+            The Project account should appear on all lines if there are several Analytic Distribution Models applying.
+        """
+        # We create one distribution model with two accounts in one line, based on product
+        # and a second model with a different plan, based on partner
+        analytic_account_1 = self.env['account.analytic.account'].create({
+            'name': 'Analytic Account - Plan 1',
+            'plan_id': self.analytic_plan_1.id,
+        })
+        analytic_account_2 = self.env['account.analytic.account'].create({
+            'name': 'Analytic Account - Plan 2',
+            'plan_id': self.analytic_plan_2.id,
+        })
+        distribution_model_product = self.env['account.analytic.distribution.model'].create({
+            'product_id': self.product_a.id,
+            'analytic_distribution': {','.join([str(analytic_account_1.id), str(analytic_account_2.id)]): 100},
+            'company_id': self.company.id,
+        })
+        distribution_model_partner = self.env['account.analytic.distribution.model'].create({
+            'partner_id': self.partner.id,
+            'analytic_distribution': {self.analytic_account_sale.id: 100},
+            'company_id': self.company.id,
+        })
+
+        project = self.env['project.project'].create({
+            'name': 'Project Test',
+            'account_id': self.analytic_account.id,
+            'allow_billable': True,
+        })
+        sale_order = self.env['sale.order'].create({
+            'partner_id': self.partner.id,
+            'partner_invoice_id': self.partner.id,
+            'partner_shipping_id': self.partner.id,
+            'project_id': project.id,
+            'order_line': [
+                Command.create({'product_id': self.product_a.id}),
+            ],
+        })
+
+        expected_analytic_distribution = {
+            f"{analytic_account_1.id},{analytic_account_2.id},{project.account_id.id}": 100,
+            f"{self.analytic_account_sale.id},{project.account_id.id}": 100,
+        }
+        self.assertEqual(sale_order.order_line.analytic_distribution, expected_analytic_distribution)
+
+        # If the project is removed from the SO, only the product's analytic distribution is still in the line
+        sale_order.project_id = None
+        self.assertEqual(
+            sale_order.order_line.analytic_distribution,
+            distribution_model_product.analytic_distribution | distribution_model_partner.analytic_distribution
+        )
+
+        # If project is added and the SO is confirmed, both analytic distributions are in the line
+        sale_order.project_id = project
+        sale_order.action_confirm()
+        self.assertEqual(sale_order.order_line.analytic_distribution, expected_analytic_distribution)
 
     def test_include_archived_projects_in_stat_btn_related_view(self):
         """Checks if the project stat-button action includes both archived and active projects."""
@@ -1121,7 +1210,13 @@ class TestSaleProject(TestSaleProjectCommon):
             {'order_id': so.id, 'product_id': self.product_order_service3.id, 'sequence': 3}, # service_tracking': 'task_in_project'
             {'order_id': so.id, 'product_id': self.product_order_service4.id, 'sequence': 4}, # service_tracking: 'project_only'
         ])
+        n_analytic_accounts = self.env['account.analytic.account'].search_count([])
         so.action_confirm()
+        self.assertEqual(
+            n_analytic_accounts + 1,
+            self.env['account.analytic.account'].search_count([]),
+            "Only one analytic account should have been created due to the generation of both `sol_task_in_template_project` and `sol_new_project` projects."
+        )
         self.assertEqual(len(so.order_line.project_id | so.order_line.task_id.project_id), 3, "Three projects should be linked to the SO.")
         self.assertFalse(sol_no_project.project_id, "`sol_no_project` should not generate any project.")
         self.assertEqual(
@@ -1325,3 +1420,105 @@ class TestSaleProject(TestSaleProjectCommon):
         self.assertEqual(self.project_global.sale_line_id, sale_order.order_line)
 
         sale_order.action_confirm()  # no error should be raised even if the SO is already confirmed
+
+    def test_project_creation_from_sol_with_goods_type_product_should(self):
+        """ Test that a project can be created from a confirmed sale order containing a 'goods' type product.
+        Steps:
+            - Create a sale order with a consumable (goods-type) product.
+            - Confirm the sale order.
+            - Trigger 'Create Project' action from the sale order.
+            - Fill out and save the project form.
+            - Ensure the created project is correctly linked to the sale order,
+                but not to a specific sale order line.
+        """
+        sale_order = self.env['sale.order'].create({
+            'partner_id': self.partner.id,
+            'order_line': [
+                Command.create({
+                    'product_id': self.product_consumable.id,
+                }),
+            ],
+        })
+
+        sale_order.action_confirm()
+        action = sale_order.action_create_project()
+
+        with Form(self.env['project.project'].with_context(action['context'])) as project_form:
+            project_form.name = "test project"
+            project = project_form.save()
+
+        self.assertEqual(project.reinvoiced_sale_order_id.id, sale_order.id, "The project should be linked to the SO.")
+        self.assertFalse(project.sale_line_id, "The project should not be linked to sale order line.")
+
+    def test_analytics_on_so_confirmation_with_project_templates(self):
+        project_template_1, project_template_2 = self.env['project.project'].create([
+            {'name': 'Project Template 1', 'is_template': True},
+            {'name': 'Project Template 2', 'is_template': True},
+        ])
+        product_with_project_template_1, product_with_project_template_2 = self.env['product.product'].create([
+            {
+                'name': 'Product with Project Template 1',
+                'type': 'service',
+                'service_tracking': 'project_only',
+                'project_template_id': project_template_1.id,
+            },
+            {
+                'name': 'Product with Project Template 2',
+                'type': 'service',
+                'service_tracking': 'project_only',
+                'project_template_id': project_template_2.id,
+            },
+        ])
+        so = self.env['sale.order'].create({'partner_id': self.partner.id})
+        sol_1, sol_2 = self.env['sale.order.line'].create([
+            {'order_id': so.id, 'product_id': product_with_project_template_1.id, 'sequence': 1},
+            {'order_id': so.id, 'product_id': product_with_project_template_2.id, 'sequence': 2},
+        ])
+        n_analytic_accounts = self.env['account.analytic.account'].search_count([])
+        so.action_confirm()
+        self.assertEqual(
+            n_analytic_accounts + 1,
+            self.env['account.analytic.account'].search_count([]),
+            "Only one analytic account should have been created due to the generation of both `sol_1` and `sol_2` projects.",
+        )
+        self.assertEqual(len(so.order_line.project_id), 2, "Two projects should be linked to the SO.")
+        self.assertEqual(
+            so.project_id,
+            sol_1.project_id,
+            "The project of the SO should be set to the project with the lowest (sequence, id).",
+        )
+        self.assertEqual(
+            sol_1.project_id.account_id,
+            sol_2.project_id.account_id,
+            "As the projects of `sol_1` and `sol_2` were generated, they share the same AA which was created after SO confirmation.",
+        )
+        self.assertEqual(
+            sol_1.analytic_distribution,
+            {str(so.project_id.account_id.id): 100},
+            "The analytic distribution of `sol_1` should be set to the reference AA of the SO.",
+        )
+        self.assertEqual(
+            sol_2.analytic_distribution,
+            {str(so.project_id.account_id.id): 100},
+            "The analytic distribution of `sol_2` should be set to the reference AA of the SO.",
+        )
+
+    def test_so_with_project_template(self):
+        """ Test that a SO with a product using a project template creates the project
+            and the task on SO confirmation, and set project's company to the product's template company.
+        """
+        product_with_project_template = self.env['product.product'].create({
+            'name': 'product with template',
+            'list_price': 1,
+            'type': 'service',
+            'service_tracking': 'project_only',
+            'project_template_id': self.project_template.id,
+        })
+        partner = self.env['res.partner'].create({'name': 'Test Partner', 'company_id': self.env.company.id})
+        sale_order = self.env['sale.order'].create({
+            'partner_id': partner.id,
+            'order_line': [Command.create({'product_id': product_with_project_template.id})],
+        })
+        sale_order.action_confirm()
+        self.assertEqual(sale_order.project_ids[0].company_id, self.project_template.company_id)
+        self.assertEqual(sale_order.project_ids[0].account_id.company_id, partner.company_id)

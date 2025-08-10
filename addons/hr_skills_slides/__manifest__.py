@@ -15,6 +15,7 @@ This module add completed courses to resume for employees.
     'depends': ['hr_skills', 'website_slides'],
     'data': [
         'views/hr_employee_views.xml',
+        'views/hr_employee_public_views.xml',
         'views/hr_templates.xml',
         'data/hr_resume_data.xml',
     ],
@@ -23,7 +24,6 @@ This module add completed courses to resume for employees.
         'web.assets_backend': [
             'hr_skills_slides/static/src/scss/**/*',
             'hr_skills_slides/static/src/fields/**/*',
-            'hr_skills_slides/static/src/xml/**/*',
         ],
     },
     'author': 'Odoo S.A.',

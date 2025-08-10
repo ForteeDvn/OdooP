@@ -8,6 +8,8 @@ import { discussComponentRegistry } from "./discuss_component_registry";
 import { Deferred } from "@web/core/utils/concurrency";
 import { useEmojiPicker } from "@web/core/emoji_picker/emoji_picker";
 import { QuickReactionMenu } from "@mail/core/common/quick_reaction_menu";
+import { isMobileOS } from "@web/core/browser/feature_detection";
+import { Action } from "./action";
 
 const { DateTime } = luxon;
 
@@ -16,15 +18,15 @@ export const messageActionsRegistry = registry.category("mail.message/actions");
 messageActionsRegistry
     .add("reaction", {
         component: QuickReactionMenu,
-        props: (component) => ({
+        componentProps: (component) => ({
             message: component.props.message,
             action: messageActionsRegistry.get("reaction"),
             messageActive: component.isActive,
         }),
         condition: (component) => component.props.message.canAddReaction(component.props.thread),
         icon: "oi oi-smile-add",
-        title: _t("Add a Reaction"),
-        onClick: async (component, action) =>
+        name: _t("Add a Reaction"),
+        onSelected: async (component, action) =>
             component.reactionPicker.open({
                 el: component.root?.el?.querySelector(`[name="${action.id}"]`),
             }),
@@ -34,8 +36,7 @@ messageActionsRegistry
                 onSelect: (emoji) => {
                     const reaction = component.props.message.reactions.find(
                         ({ content, personas }) =>
-                            content === emoji &&
-                            personas.find((persona) => persona.eq(component.store.self))
+                            content === emoji && component.props.thread.effectiveSelf.in(personas)
                     );
                     if (!reaction) {
                         component.props.message.react(emoji);
@@ -48,8 +49,8 @@ messageActionsRegistry
     .add("reply-to", {
         condition: (component) => component.props.message.canReplyTo(component.props.thread),
         icon: "fa fa-reply",
-        title: _t("Reply"),
-        onClick: (component) => {
+        name: _t("Reply"),
+        onSelected: (component) => {
             const message = toRaw(component.props.message);
             const thread = toRaw(component.props.thread);
             if (message.eq(thread.composer.replyToMessage)) {
@@ -68,38 +69,38 @@ messageActionsRegistry
         condition: (component) => component.props.message.canToggleStar,
         icon: (component) =>
             component.props.message.starred ? "fa fa-star o-mail-Message-starred" : "fa fa-star-o",
-        title: _t("Mark as Todo"),
-        onClick: (component) => component.props.message.toggleStar(),
+        name: _t("Mark as Todo"),
+        onSelected: (component) => component.props.message.toggleStar(),
         sequence: 30,
         mobileCloseAfterClick: false,
     })
     .add("mark-as-read", {
         condition: (component) => component.props.thread?.eq(component.store.inbox),
         icon: "fa fa-check",
-        title: _t("Mark as Read"),
-        onClick: (component) => component.props.message.setDone(),
+        name: _t("Mark as Read"),
+        onSelected: (component) => component.props.message.setDone(),
         sequence: 40,
     })
     .add("reactions", {
         condition: (component) => component.message.reactions.length,
         icon: "fa fa-smile-o",
-        title: _t("View Reactions"),
-        onClick: (component) => component.openReactionMenu(),
+        name: _t("View Reactions"),
+        onSelected: (component) => component.openReactionMenu(),
         sequence: 50,
-        dropdown: true,
+        mobileCloseAfterClick: false,
     })
     .add("unfollow", {
         condition: (component) => component.props.message.canUnfollow(component.props.thread),
         icon: "fa fa-user-times",
-        title: _t("Unfollow"),
-        onClick: (component) => component.props.message.unfollow(),
+        name: _t("Unfollow"),
+        onSelected: (component) => component.props.message.unfollow(),
         sequence: 60,
     })
     .add("edit", {
         condition: (component) => component.props.message.editable,
         icon: "fa fa-pencil",
-        title: _t("Edit"),
-        onClick: (component) => {
+        name: _t("Edit"),
+        onSelected: (component) => {
             component.props.message.enterEditMode(component.props.thread);
             component.optionsDropdown?.close();
         },
@@ -107,10 +108,10 @@ messageActionsRegistry
     })
     .add("delete", {
         condition: (component) => component.props.message.editable,
-        btnClass: "text-danger",
         icon: "fa fa-trash",
-        title: _t("Delete"),
-        onClick: async (component) => {
+        name: _t("Delete"),
+        danger: true,
+        onSelected: async (component) => {
             const message = toRaw(component.message);
             const def = new Deferred();
             component.dialog.add(
@@ -135,10 +136,11 @@ messageActionsRegistry
     })
     .add("download_files", {
         condition: (component) =>
-            component.message.attachment_ids.length > 1 && component.store.self.isInternalUser,
+            component.message.attachment_ids.length > 1 &&
+            component.store.self.main_user_id?.share === false,
         icon: "fa fa-download",
-        title: _t("Download Files"),
-        onClick: (component) =>
+        name: _t("Download Files"),
+        onSelected: (component) =>
             download({
                 data: {
                     file_ids: component.message.attachment_ids.map((rec) => rec.id),
@@ -152,62 +154,45 @@ messageActionsRegistry
         condition: (component) => component.props.message.isTranslatable(component.props.thread),
         icon: (component) =>
             `fa fa-language ${component.state.showTranslation ? "o-mail-Message-translated" : ""}`,
-        title: (component) => (component.state.showTranslation ? _t("Revert") : _t("Translate")),
-        onClick: (component) => component.onClickToggleTranslation(),
+        name: (component) => (component.state.showTranslation ? _t("Revert") : _t("Translate")),
+        onSelected: (component) => component.onClickToggleTranslation(),
         sequence: 100,
+    })
+    .add("copy-message", {
+        condition: (component) => isMobileOS() && !component.message.isBodyEmpty,
+        onSelected: (component) => component.message.copyMessageText(),
+        name: _t("Copy to Clipboard"),
+        icon: "fa fa-copy",
+        sequence: 25,
     })
     .add("copy-link", {
         condition: (component) =>
             component.message.message_type &&
-            component.message.message_type !== "user_notification",
+            component.message.message_type !== "user_notification" &&
+            (!component.props.thread.access_token || component.props.thread.hasReadAccess),
         icon: "fa fa-link",
-        title: _t("Copy Link"),
-        onClick: (component) => component.message.copyLink(),
+        name: _t("Copy Link"),
+        onSelected: (component) => component.message.copyLink(),
         sequence: 110,
     });
 
-function transformAction(component, id, action) {
-    return {
-        get btnClass() {
-            return typeof action.btnClass === "function"
-                ? action.btnClass(component)
-                : action.btnClass;
-        },
-        component: action.component,
-        id,
-        mobileCloseAfterClick: action.mobileCloseAfterClick ?? true,
-        /** Condition to display this action. */
-        get condition() {
-            return messageActionsInternal.condition(component, id, action);
-        },
-        /** Icon for the button this action. */
-        get icon() {
-            return typeof action.icon === "function" ? action.icon(component) : action.icon;
-        },
-        /** title of this action, displayed to the user. */
-        get title() {
-            return typeof action.title === "function" ? action.title(component) : action.title;
-        },
-        get props() {
-            return action.props(component);
-        },
-        onClick(ev) {
-            return action.onClick?.(component, this, ev);
-        },
-        /** Determines the order of this action (smaller first). */
-        get sequence() {
-            return typeof action.sequence === "function"
-                ? action.sequence(component)
-                : action.sequence;
-        },
-        /** Component setup to execute when this action is registered. */
-        setup: action.setup,
-    };
+class MessageAction extends Action {
+    get mobileCloseAfterClick() {
+        return this.explicitDefinition.mobileCloseAfterClick ?? true;
+    }
+
+    /** Condition to display this action. */
+    get condition() {
+        return messageActionsInternal.condition(this._component, this.id, this.explicitDefinition);
+    }
 }
 
 export const messageActionsInternal = {
     condition(component, id, action) {
         return action.condition(component);
+    },
+    sequence(component, id, action) {
+        return typeof action.sequence === "function" ? action.sequence(component) : action.sequence;
     },
 };
 
@@ -215,7 +200,7 @@ export function useMessageActions() {
     const component = useComponent();
     const transformedActions = messageActionsRegistry
         .getEntries()
-        .map(([id, action]) => transformAction(component, id, action));
+        .map(([id, action]) => new MessageAction(component, id, action));
     for (const action of transformedActions) {
         if (action.setup) {
             action.setup(action);

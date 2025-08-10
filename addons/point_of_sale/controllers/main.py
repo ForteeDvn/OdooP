@@ -4,8 +4,8 @@ import logging
 import json
 
 from odoo import http, _
+from odoo.fields import Domain
 from odoo.http import request
-from odoo.osv.expression import AND
 from odoo.tools import format_amount, file_open
 from odoo.addons.account.controllers.portal import PortalAccount
 from datetime import timedelta, datetime
@@ -61,7 +61,7 @@ class PosController(PortalAccount):
                 ('rescue', '=', False)
                 ]
         if config_id and request.env['pos.config'].sudo().browse(int(config_id)).exists():
-            domain = AND([domain,[('config_id', '=', int(config_id))]])
+            domain = Domain.AND([domain, [('config_id', '=', int(config_id))]])
             pos_config = request.env['pos.config'].sudo().browse(int(config_id))
         pos_session = request.env['pos.session'].sudo().search(domain, limit=1)
 
@@ -80,6 +80,12 @@ class PosController(PortalAccount):
             return request.redirect('/odoo/action-point_of_sale.action_client_pos_menu')
 
         if not pos_config.has_active_session:
+            # Acquire an row-level lock on the pos_config record to prevent race conditions
+            # This prevents multiple concurrent processes from creating duplicate POS sessions
+            request.env.cr.execute(
+                "SELECT id FROM pos_config WHERE id = %s FOR UPDATE NOWAIT",
+                (pos_config.id,)
+            )
             pos_config.open_ui()
             pos_session = request.env['pos.session'].sudo().search(domain, limit=1)
 
@@ -104,6 +110,10 @@ class PosController(PortalAccount):
         response = request.render('point_of_sale.index', context)
         response.headers['Cache-Control'] = 'no-store'
         return response
+
+    @http.route(['/pos/ping'], type='jsonrpc', auth='user')
+    def pos_ping(self):
+        return {'response': 'pong'}
 
     @http.route('/pos/sale_details_report', type='http', auth='user')
     def print_sale_details(self, date_start=False, date_stop=False, **kw):
@@ -254,7 +264,7 @@ class PosController(PortalAccount):
 
     def _validate_extra_form_details(self, addtional_form_values, additional_required_fields):
         """ Ensure that all additional required fields have a value in the data. """
-        missing_fields = {}
+        missing_fields = set()
         error_messages = []
         for field in additional_required_fields:
             if field.name not in addtional_form_values or not addtional_form_values[field.name]:

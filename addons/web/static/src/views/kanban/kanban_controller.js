@@ -24,6 +24,7 @@ import { SelectionBox } from "@web/views/view_components/selection_box";
 
 import {
     Component,
+    onMounted,
     onWillStart,
     reactive,
     useEffect,
@@ -191,6 +192,10 @@ export class KanbanController extends Component {
             }
         });
         this.searchBarToggler = useSearchBarToggler();
+        this.firstLoad = true;
+        onMounted(() => {
+            this.firstLoad = false;
+        });
         useEffect(
             () => {
                 this.onSelectionChanged();
@@ -253,7 +258,11 @@ export class KanbanController extends Component {
             items: this.actionMenuItems,
             isDomainSelected: this.model.root.isDomainSelected,
             resModel: this.model.root.resModel,
-            onActionExecuted: () => this.model.load(),
+            onActionExecuted: ({ noReload } = {}) => {
+                if (!noReload) {
+                    return this.model.load();
+                }
+            },
         };
     }
 
@@ -274,19 +283,12 @@ export class KanbanController extends Component {
             addFieldDependencies(activeFields, fields, [{ name: cardColorField, type: "integer" }]);
         }
 
-        // Remove fields aggregator unused to avoid asking them for no reason
-        const aggregateFieldNames = this.progressBarAggregateFields.map((field) => field.name);
-        for (const [key, value] of Object.entries(activeFields)) {
-            if (!aggregateFieldNames.includes(key)) {
-                value.aggregator = null;
-            }
-        }
-
         addFieldDependencies(activeFields, fields, this.progressBarAggregateFields);
         const modelConfig = this.props.state?.modelState?.config || {
             resModel,
             activeFields,
             fields,
+            fieldsToAggregate: this.progressBarAggregateFields.map((field) => field.name),
             openGroupsByDefault: true,
         };
 
@@ -306,7 +308,12 @@ export class KanbanController extends Component {
     }
 
     get modelOptions() {
-        return { lazy: !this.env.inDialog && !!this.props.display.controlPanel };
+        return {
+            lazy:
+                !this.env.config.isReloadingController &&
+                !this.env.inDialog &&
+                !!this.props.display.controlPanel,
+        };
     }
 
     get progressBarAggregateFields() {
@@ -416,10 +423,12 @@ export class KanbanController extends Component {
         } else if (onCreate && onCreate !== "quick_create") {
             const options = {
                 additionalContext: root.context,
-                onClose: async () => {
-                    await root.load();
-                    this.model.useSampleModel = false;
-                    this.render(true); // FIXME WOWL reactivity
+                onClose: async ({ noReload } = {}) => {
+                    if (!noReload) {
+                        await root.load();
+                        this.model.useSampleModel = false;
+                        this.render(true); // FIXME WOWL reactivity
+                    }
                 },
             };
             await this.actionService.doAction(onCreate, options);

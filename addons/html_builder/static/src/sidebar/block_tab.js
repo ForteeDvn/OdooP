@@ -5,7 +5,8 @@ import { getScrollingElement } from "@web/core/utils/scrolling";
 import { _t } from "@web/core/l10n/translation";
 import { closest } from "@web/core/utils/ui";
 import { useDragAndDrop } from "@html_editor/utils/drag_and_drop";
-import { getCSSVariableValue } from "@html_builder/utils/utils_css";
+import { getCSSVariableValue } from "@html_editor/utils/formatting";
+import { useSnippets } from "@html_builder/snippets/snippet_service";
 import { scrollTo } from "@html_builder/utils/scrolling";
 import { Snippet } from "./snippet";
 import { CustomInnerSnippet } from "./custom_inner_snippet";
@@ -13,13 +14,15 @@ import { CustomInnerSnippet } from "./custom_inner_snippet";
 export class BlockTab extends Component {
     static template = "html_builder.BlockTab";
     static components = { Snippet, CustomInnerSnippet };
-    static props = {};
+    static props = {
+        snippetsName: String,
+    };
 
     setup() {
         this.dialog = useService("dialog");
         this.orm = useService("orm");
         this.popover = useService("popover");
-        this.snippetModel = useState(useService("html_builder.snippets"));
+        this.snippetModel = useSnippets(this.props.snippetsName);
         this.blockTabRef = useRef("block-tab");
         // Needed to avoid race condition in tours.
         this.state = useState({ ongoingInsertion: false });
@@ -59,42 +62,48 @@ export class BlockTab extends Component {
                 const baseSectionEl = snippet.content.cloneNode(true);
                 this.state.ongoingInsertion = true;
                 await new Promise((resolve) => {
-                    this.snippetModel.openSnippetDialog(snippet, {
-                        onSelect: (snippet) => {
-                            snippetEl = snippet.content.cloneNode(true);
+                    this.snippetModel.openSnippetDialog(
+                        snippet,
+                        {
+                            onSelect: (snippet) => {
+                                snippetEl = snippet.content.cloneNode(true);
 
-                            // Add the dropzones corresponding to a section and
-                            // make them invisible.
-                            const selectors = this.shared.dropzone.getSelectors(baseSectionEl);
-                            const dropzoneEls = this.shared.dropzone.activateDropzones(selectors);
-                            this.editable
-                                .querySelectorAll(".oe_drop_zone")
-                                .forEach((dropzoneEl) => dropzoneEl.classList.add("invisible"));
+                                // Add the dropzones corresponding to a section and
+                                // make them invisible.
+                                const selectors = this.shared.dropzone.getSelectors(baseSectionEl);
+                                const dropzoneEls =
+                                    this.shared.dropzone.activateDropzones(selectors);
+                                this.editable
+                                    .querySelectorAll(".oe_drop_zone")
+                                    .forEach((dropzoneEl) => dropzoneEl.classList.add("invisible"));
 
-                            // Find the dropzone closest to the center of the
-                            // viewport and not located in the top quarter of
-                            // the viewport.
-                            const iframeWindow = this.document.defaultView;
-                            const viewPortCenterPoint = {
-                                x: iframeWindow.innerWidth / 2,
-                                y: iframeWindow.innerHeight / 2,
-                            };
-                            const validDropzoneEls = dropzoneEls.filter(
-                                (el) => el.getBoundingClientRect().top >= viewPortCenterPoint.y / 2
-                            );
-                            const closestDropzoneEl =
-                                closest(validDropzoneEls, viewPortCenterPoint) ||
-                                dropzoneEls.at(-1);
+                                // Find the dropzone closest to the center of the
+                                // viewport and not located in the top quarter of
+                                // the viewport.
+                                const iframeWindow = this.document.defaultView;
+                                const viewPortCenterPoint = {
+                                    x: iframeWindow.innerWidth / 2,
+                                    y: iframeWindow.innerHeight / 2,
+                                };
+                                const validDropzoneEls = dropzoneEls.filter(
+                                    (el) =>
+                                        el.getBoundingClientRect().top >= viewPortCenterPoint.y / 2
+                                );
+                                const closestDropzoneEl =
+                                    closest(validDropzoneEls, viewPortCenterPoint) ||
+                                    dropzoneEls.at(-1);
 
-                            // Insert the selected snippet.
-                            closestDropzoneEl.after(snippetEl);
-                            this.shared.dropzone.removeDropzones();
-                            return snippetEl;
+                                // Insert the selected snippet.
+                                closestDropzoneEl.after(snippetEl);
+                                this.shared.dropzone.removeDropzones();
+                                return snippetEl;
+                            },
+                            onClose: () => {
+                                resolve();
+                            },
                         },
-                        onClose: () => {
-                            resolve();
-                        },
-                    });
+                        this.env.editor
+                    );
                 });
 
                 if (snippetEl) {
@@ -104,7 +113,10 @@ export class BlockTab extends Component {
                 this.state.ongoingInsertion = false;
                 delete this.cancelDragAndDrop;
             },
-            { withLoadingEffect: false }
+            {
+                withLoadingEffect: false,
+                shouldInterceptClick: true,
+            }
         );
     }
 
@@ -129,22 +141,26 @@ export class BlockTab extends Component {
         // Open the snippet dialog.
         let selectedSnippetEl;
         await new Promise((resolve) => {
-            this.snippetModel.openSnippetDialog(snippet, {
-                onSelect: (snippet) => {
-                    selectedSnippetEl = snippet.content.cloneNode(true);
-                    hookEl.replaceWith(selectedSnippetEl);
-                    return selectedSnippetEl;
+            this.snippetModel.openSnippetDialog(
+                snippet,
+                {
+                    onSelect: (snippet) => {
+                        selectedSnippetEl = snippet.content.cloneNode(true);
+                        hookEl.replaceWith(selectedSnippetEl);
+                        return selectedSnippetEl;
+                    },
+                    onClose: () => {
+                        if (!selectedSnippetEl) {
+                            hookEl.remove();
+                        }
+                        this.snippetModel.snippetStructures.forEach(
+                            (snippet) => delete snippet.isExcluded
+                        );
+                        resolve();
+                    },
                 },
-                onClose: () => {
-                    if (!selectedSnippetEl) {
-                        hookEl.remove();
-                    }
-                    this.snippetModel.snippetStructures.forEach(
-                        (snippet) => delete snippet.isExcluded
-                    );
-                    resolve();
-                },
-            });
+                this.env.editor
+            );
         });
 
         if (selectedSnippetEl) {
@@ -227,8 +243,10 @@ export class BlockTab extends Component {
                 });
                 const restoreDragSavePoint = this.shared.history.makeSavePoint();
                 this.cancelDragAndDrop = () => {
+                    this.shared.dropzone.removeDropzones();
                     // Undo the changes needed to ease the drag and drop.
                     this.dragState.restoreCallbacks?.forEach((restore) => restore());
+                    this.dragState.restoreDirty();
                     restoreDragSavePoint();
                 };
                 this.hideSnippetToolTip?.();
@@ -239,11 +257,14 @@ export class BlockTab extends Component {
                 this.dragState = {};
                 dropzoneEls = [];
 
+                // Stop marking the elements with mutations as dirty.
+                this.dragState.restoreDirty = this.shared.savePlugin.ignoreDirty();
+
                 // Make some changes on the page to ease the drag and drop.
                 const restoreCallbacks = [];
                 for (const prepareDrag of this.env.editor.getResource("on_prepare_drag_handlers")) {
                     const restore = prepareDrag();
-                    restoreCallbacks.push(restore);
+                    restoreCallbacks.unshift(restore);
                 }
                 this.dragState.restoreCallbacks = restoreCallbacks;
 
@@ -277,7 +298,12 @@ export class BlockTab extends Component {
                         if (match) {
                             colorCustomizedURL.searchParams.set(
                                 key,
-                                getCSSVariableValue(`o-color-${match[1]}`)
+                                getCSSVariableValue(
+                                    `o-color-${match[1]}`,
+                                    this.document.defaultView.getComputedStyle(
+                                        this.document.documentElement
+                                    )
+                                )
                             );
                         }
                     });
@@ -357,12 +383,13 @@ export class BlockTab extends Component {
                 }
 
                 if (currentDropzoneEl) {
-                    currentDropzoneEl.after(snippetEl);
-                    this.shared.dropzone.removeDropzones();
-
                     // Undo the changes needed to ease the drag and drop.
                     this.dragState.restoreCallbacks.forEach((restore) => restore());
                     this.dragState.restoreCallbacks = null;
+                    this.dragState.restoreDirty();
+
+                    currentDropzoneEl.after(snippetEl);
+                    this.shared.dropzone.removeDropzones();
 
                     if (!isSnippetGroup) {
                         await this.processDroppedSnippet(snippetEl);
@@ -372,7 +399,10 @@ export class BlockTab extends Component {
                             async () => {
                                 await this.onSnippetGroupDrop(snippet, snippetEl);
                             },
-                            { withLoadingEffect: false }
+                            {
+                                withLoadingEffect: false,
+                                shouldInterceptClick: true,
+                            }
                         );
                     }
                 } else {

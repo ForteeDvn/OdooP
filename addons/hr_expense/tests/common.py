@@ -38,12 +38,22 @@ class TestExpenseCommon(AccountTestInvoicingCommon):
             company_ids=[Command.set(cls.env.companies.ids)],
         )
 
-        cls.expense_employee = cls.env['hr.employee'].create({
+        cls.expense_user_manager_2 = mail_new_test_user(
+            cls.env,
+            name='Expense manager',
+            login='expense_manager_2',
+            email='expense_manager_2@example.com',
+            notification_type='email',
+            groups='base.group_user,hr_expense.group_hr_expense_manager',
+            company_ids=[Command.set(cls.env.companies.ids)],
+        )
+
+        cls.expense_employee = cls.env['hr.employee'].sudo().create({
             'name': 'expense_employee',
             'user_id': cls.expense_user_employee.id,
             'expense_manager_id': cls.expense_user_manager.id,
             'work_contact_id': cls.expense_user_employee.partner_id.id,
-        })
+        }).sudo(False)
 
         # Allow the current accounting user to access the expenses.
         cls.env.user.group_ids |= group_expense_manager

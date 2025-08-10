@@ -11,6 +11,8 @@ from odoo.addons.mail.tools.discuss import Store
 from odoo.addons.mail.tools.web_push import PUSH_NOTIFICATION_ACTION, PUSH_NOTIFICATION_TYPE
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.fields import Domain
+from odoo.tools import SQL
+
 from ...tools import jwt, discuss
 
 _logger = logging.getLogger(__name__)
@@ -29,7 +31,7 @@ class DiscussChannelMember(models.Model):
     guest_id = fields.Many2one("mail.guest", "Guest", ondelete="cascade", index=True)
     is_self = fields.Boolean(compute="_compute_is_self", search="_search_is_self")
     # channel
-    channel_id = fields.Many2one("discuss.channel", "Channel", ondelete="cascade", required=True, auto_join=True)
+    channel_id = fields.Many2one("discuss.channel", "Channel", ondelete="cascade", required=True, bypass_search_access=True)
     # state
     custom_channel_name = fields.Char('Custom channel name')
     fetched_message_id = fields.Many2one('mail.message', string='Last Fetched', index="btree_not_null")
@@ -77,9 +79,10 @@ class DiscussChannelMember(models.Model):
         members = self.env["discuss.channel.member"].search(domain)
         members.unpin_dt = fields.Datetime.now()
         for member in members:
-            member._bus_send_store(
-                member.channel_id, {"close_chat_window": True, "is_pinned": False}
-            )
+            Store(bus_channel=member._bus_channel()).add(
+                member.channel_id,
+                {"close_chat_window": True, "is_pinned": False},
+            ).bus_send()
 
     @api.constrains('partner_id')
     def _contrains_no_public_member(self):
@@ -110,11 +113,26 @@ class DiscussChannelMember(models.Model):
     def _search_is_pinned(self, operator, operand):
         if operator != 'in':
             return NotImplemented
-        return Domain.OR([
-            [("unpin_dt", "=", False)],
-            [("last_interest_dt", ">=", self._field_to_sql(self._table, "unpin_dt"))],
-            [("channel_id.last_interest_dt", ">=", self._field_to_sql(self._table, "unpin_dt"))],
-        ])
+
+        def custom_pinned(model: models.BaseModel, alias, query):
+            channel_model = model.browse().channel_id
+            channel_alias = query.make_alias(alias, 'channel_id')
+            query.add_join("LEFT JOIN", channel_alias, channel_model._table, SQL(
+                "%s = %s",
+                model._field_to_sql(alias, 'channel_id'),
+                channel_model._field_to_sql(channel_alias, 'id'),
+            ))
+            return SQL(
+                """(%(unpin)s IS NULL
+                    OR %(last_interest)s >= %(unpin)s
+                    OR %(channel_last_interest)s >= %(unpin)s
+                )""",
+                unpin=model._field_to_sql(alias, "unpin_dt", query),
+                last_interest=model._field_to_sql(alias, "last_interest_dt", query),
+                channel_last_interest=channel_model._field_to_sql(channel_alias, "last_interest_dt", query),
+            )
+
+        return Domain.custom(to_sql=custom_pinned)
 
     @api.depends("channel_id.message_ids", "new_message_separator")
     def _compute_message_unread(self):
@@ -187,6 +205,12 @@ class DiscussChannelMember(models.Model):
                 raise UserError(
                     _("Adding more members to this chat isn't possible; it's designed for just two people.")
                 )
+        name_members_by_channel = {
+            channel: channel.channel_name_member_ids
+            for channel in self.env["discuss.channel"].browse(
+                {vals["channel_id"] for vals in vals_list}
+            )
+        }
         res = super().create(vals_list)
         # help the ORM to detect changes
         res.partner_id.invalidate_recordset(["channel_ids"])
@@ -196,6 +220,12 @@ class DiscussChannelMember(models.Model):
         for member in res:
             if parent := member.channel_id.parent_channel_id:
                 parent._add_members(partners=member.partner_id, guests=member.guest_id)
+        for channel, members in name_members_by_channel.items():
+            if channel.channel_name_member_ids != members:
+                Store(bus_channel=channel).add(
+                    channel,
+                    Store.Many("channel_name_member_ids", sort="id"),
+                ).bus_send()
         return res
 
     def write(self, vals):
@@ -203,7 +233,61 @@ class DiscussChannelMember(models.Model):
             for field_name in ['channel_id', 'partner_id', 'guest_id']:
                 if field_name in vals and vals[field_name] != channel_member[field_name].id:
                     raise AccessError(_('You can not write on %(field_name)s.', field_name=field_name))
-        return super().write(vals)
+
+        def get_field_name(field_description):
+            if isinstance(field_description, Store.Attr):
+                return field_description.field_name
+            return field_description
+
+        def get_vals(member):
+            return {
+                get_field_name(field_description): (
+                    member[get_field_name(field_description)],
+                    field_description,
+                )
+                for field_description in self._sync_field_names()
+            }
+
+        old_vals_by_member = {member: get_vals(member) for member in self}
+        result = super().write(vals)
+        for member in self:
+            new_values = get_vals(member)
+            diff = []
+            for field_name, (new_value, field_description) in new_values.items():
+                old_value = old_vals_by_member[member][field_name][0]
+                if new_value != old_value:
+                    diff.append(field_description)
+            if diff:
+                diff.extend(
+                    [
+                        Store.One("channel_id", [], as_thread=True),
+                        *self.env["discuss.channel.member"]._to_store_persona([]),
+                    ]
+                )
+                if "message_unread_counter" in diff:
+                    # sudo: bus.bus: reading non-sensitive last id
+                    bus_last_id = self.env["bus.bus"].sudo()._bus_last_id()
+                    diff.append({"message_unread_counter_bus_id": bus_last_id})
+                Store(bus_channel=member._bus_channel()).add(member, diff).bus_send()
+        return result
+
+    @api.model
+    def _sync_field_names(self):
+        return [
+            "custom_channel_name",
+            "custom_notifications",
+            "last_interest_dt",
+            "message_unread_counter",
+            "mute_until_dt",
+            "new_message_separator",
+            # sudo: discuss.channel.rtc.session - each member can see who is inviting them
+            Store.One(
+                "rtc_inviting_session_id",
+                extra_fields=self.rtc_inviting_session_id._get_store_extra_fields(),
+                sudo=True,
+            ),
+            "unpin_dt",
+        ]
 
     def unlink(self):
         # sudo: discuss.channel.rtc.session - cascade unlink of sessions for self member
@@ -219,28 +303,39 @@ class DiscussChannelMember(models.Model):
         ]
         for member in self.env["discuss.channel.member"].search(Domain.OR(domains)):
             member.channel_id._action_unfollow(partner=member.partner_id, guest=member.guest_id)
-        return super().unlink()
+        # sudo - discuss.channel: allowed to access channels to update member-based naming
+        name_members_by_channel = {
+            channel: channel.channel_name_member_ids for channel in self.channel_id
+        }
+        res = super().unlink()
+        for channel, members in name_members_by_channel.items():
+            # sudo - discuss.channel: updating channel names according to members is allowed,
+            # even after the member left the channel.
+            channel_sudo = channel.sudo()
+            if channel_sudo.channel_name_member_ids != members:
+                Store(bus_channel=channel).add(
+                    channel_sudo,
+                    Store.Many("channel_name_member_ids", sort="id"),
+                ).bus_send()
+        return res
 
     def _bus_channel(self):
-        return (self.partner_id or self.guest_id)._bus_channel()
+        return self.partner_id.main_user_id or self.guest_id
 
     def _notify_typing(self, is_typing):
         """ Broadcast the typing notification to channel members
             :param is_typing: (boolean) tells whether the members are typing or not
         """
         for member in self:
-            member.channel_id._bus_send_store(member, extra_fields={"isTyping": is_typing, "is_typing_dt": fields.Datetime.now()})
+            Store(bus_channel=member.channel_id).add(
+                member,
+                extra_fields={"isTyping": is_typing, "is_typing_dt": fields.Datetime.now()},
+            ).bus_send()
 
     def _notify_mute(self):
         for member in self:
-            member._bus_send_store(member.channel_id, {"mute_until_dt": member.mute_until_dt})
             if member.mute_until_dt and member.mute_until_dt != -1:
                 self.env.ref("mail.ir_cron_discuss_channel_member_unmute")._trigger(member.mute_until_dt)
-
-    def set_custom_notifications(self, custom_notifications):
-        self.ensure_one()
-        self.custom_notifications = custom_notifications
-        self._bus_send_store(self.channel_id, {"custom_notifications": self.custom_notifications})
 
     @api.model
     def _cleanup_expired_mutes(self):
@@ -269,7 +364,7 @@ class DiscussChannelMember(models.Model):
             ),
         ]
 
-    def _to_store_defaults(self):
+    def _to_store_defaults(self, target):
         return [
             Store.One("channel_id", [], as_thread=True),
             "create_date",
@@ -412,10 +507,14 @@ class DiscussChannelMember(models.Model):
         :param list member_ids: List of the partner ids to invite.
         """
         self.ensure_one()
-        domain = Domain([
-            ('channel_id', '=', self.channel_id.id),
-            ('rtc_inviting_session_id', '=', False),
-            ('rtc_session_ids', '=', False),
+        domain = Domain.AND([
+            [('channel_id', '=', self.channel_id.id)],
+            [('rtc_inviting_session_id', '=', False)],
+            [('rtc_session_ids', '=', False)],
+            Domain.OR([
+                [("partner_id", "=", False)],
+                [("partner_id.user_ids.manual_im_status", "!=", "busy")],
+            ]),
         ])
         if member_ids:
             domain &= Domain('id', 'in', member_ids)
@@ -431,13 +530,9 @@ class DiscussChannelMember(models.Model):
         members = self.env["discuss.channel.member"].search(
             self._get_rtc_invite_members_domain(member_ids)
         )
-        for member in members:
-            member.rtc_inviting_session_id = self.rtc_session_ids.id
-            member._bus_send_store(
-                self.channel_id, {"rtcInvitingSession": Store.One(member.rtc_inviting_session_id, extra=True)}
-            )
         if members:
-            self.channel_id._bus_send_store(
+            members.rtc_inviting_session_id = self.rtc_session_ids.id
+            Store(bus_channel=self.channel_id).add(
                 self.channel_id,
                 {
                     "invited_member_ids": Store.Many(
@@ -449,7 +544,7 @@ class DiscussChannelMember(models.Model):
                         mode="ADD",
                     ),
                 },
-            )
+            ).bus_send()
             devices, private_key, public_key = self.channel_id._web_push_get_partners_parameters(members.partner_id.ids)
             if devices:
                 if self.channel_id.channel_type != 'chat':
@@ -528,17 +623,17 @@ class DiscussChannelMember(models.Model):
         self.last_seen_dt = fields.Datetime.now()
         if not notify:
             return
-        target = self
+        bus_channel = self._bus_channel()
         if self.channel_id.channel_type in self.channel_id._types_allowing_seen_infos():
-            target = self.channel_id
-        target._bus_send_store(
+            bus_channel = self.channel_id
+        Store(bus_channel=bus_channel).add(
             self,
             [
                 Store.One("channel_id", [], as_thread=True),
                 *self.env["discuss.channel.member"]._to_store_persona("avatar_card"),
                 "seen_message_id",
             ],
-        )
+        ).bus_send()
 
     def _set_new_message_separator(self, message_id):
         """
@@ -549,18 +644,6 @@ class DiscussChannelMember(models.Model):
         if message_id == self.new_message_separator:
             return
         self.new_message_separator = message_id
-        # sudo: bus.bus: reading non-sensitive last id
-        bus_last_id = self.env["bus.bus"].sudo()._bus_last_id()
-        self._bus_send_store(
-            self,
-            [
-                Store.One("channel_id", [], as_thread=True),
-                "message_unread_counter",
-                {"message_unread_counter_bus_id": bus_last_id},
-                "new_message_separator",
-                *self.env["discuss.channel.member"]._to_store_persona([]),
-            ],
-        )
 
     def _get_html_link_title(self):
         return self.partner_id.name if self.partner_id else self.guest_id.name

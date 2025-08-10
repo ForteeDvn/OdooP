@@ -1,12 +1,12 @@
-# -*- coding: utf-8 -*-
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 import ast
 import re
 from collections import defaultdict
 
-from odoo import models, fields, api, _, osv, Command
+from odoo import models, fields, api, _
 from odoo.exceptions import ValidationError, UserError
+from odoo.fields import Command, Domain
 
 FIGURE_TYPE_SELECTION_VALUES = [
     ('monetary', "Monetary"),
@@ -20,7 +20,7 @@ FIGURE_TYPE_SELECTION_VALUES = [
 ]
 
 DOMAIN_REGEX = re.compile(r'(-?sum)\((.*)\)')
-CROSS_REPORT_REGEX = re.compile(r'^cross_report\((.*)\)$')
+CROSS_REPORT_REGEX = re.compile(r'^cross_report\((.+)\)$')
 
 
 class AccountReport(models.Model):
@@ -565,7 +565,7 @@ class AccountReportExpression(models.Model):
 
     report_line_id = fields.Many2one(string="Report Line", comodel_name='account.report.line', required=True, index=True, ondelete='cascade')
     report_line_name = fields.Char(string="Report Line Name", related="report_line_id.name")
-    label = fields.Char(string="Label", required=True)
+    label = fields.Char(string="Label", required=True, copy=True)
     engine = fields.Selection(
         string="Computation Engine",
         selection=[
@@ -627,7 +627,7 @@ class AccountReportExpression(models.Model):
         for expression in self.filtered(lambda expr: expr.engine == 'domain'):
             try:
                 domain = ast.literal_eval(expression.formula)
-                self.env['account.move.line']._where_calc(domain)
+                self.env['account.move.line']._search(domain)
             except:
                 raise UserError(_("Invalid domain for expression '%(label)s' of line '%(line)s': %(formula)s",
                                 label=expression.label, line=expression.report_line_name, formula=expression.formula))
@@ -732,10 +732,6 @@ class AccountReportExpression(models.Model):
 
         return result
 
-    def copy_data(self, default=None):
-        vals_list = super().copy_data(default=default)
-        return [dict(vals, label=self.env._("%s (copy)", expression.label)) for expression, vals in zip(self, vals_list)]
-
     @api.ondelete(at_uninstall=False)
     def _unlink_archive_used_tags(self):
         """
@@ -789,15 +785,29 @@ class AccountReportExpression(models.Model):
                     if candidate_expr.subformula and candidate_expr.subformula.startswith('cross_report'):
                         subformula_match = CROSS_REPORT_REGEX.match(candidate_expr.subformula)
                         if not subformula_match:
-                            raise UserError(_("Cross report expressions must follow this format: cross_report(xml_id|id)"))
+                            raise UserError(_(
+                                "In report '%(report_name)s', on line '%(line_name)s', with label '%(label)s',\n"
+                                "The format of the cross report expression is invalid. \n"
+                                "Expected: cross_report(<report_id>|<xml_id>)"
+                                "Example:  cross_report(my_module.my_report) or cross_report(123)",
+                                report_name=candidate_expr.report_line_id.report_id.display_name,
+                                line_name=candidate_expr.report_line_name,
+                                label=candidate_expr.label,
+                            ))
                         cross_report_value = subformula_match.groups()[0]
                         try:
                             report_id = int(cross_report_value)
                         except ValueError:
-                            report_id = self.env.ref(cross_report_value).id
+                            report_id = report.id if (report := self.env.ref(cross_report_value, raise_if_not_found=False)) else None
 
                         if not report_id:
-                            raise UserError(_("Failed to parse cross_report id or xml_id"))
+                            raise UserError(_(
+                                "In report '%(report_name)s', on line '%(line_name)s', with label '%(label)s',\n"
+                                "Failed to parse the cross report id or xml_id.\n",
+                                report_name=candidate_expr.report_line_id.report_id.display_name,
+                                line_name=candidate_expr.report_line_name,
+                                label=candidate_expr.label,
+                            ))
                         elif report_id == candidate_expr.report_line_id.report_id.id:
                             raise UserError(_("You cannot use cross report on itself"))
 
@@ -810,7 +820,7 @@ class AccountReportExpression(models.Model):
                         domains.append(dependency_domain)
 
             if domains:
-                sub_expressions |= self.env['account.report.expression'].search(osv.expression.OR(domains))
+                sub_expressions |= self.env['account.report.expression'].search(Domain.OR(domains))
 
             to_expand = sub_expressions.filtered(lambda x: x.engine == 'aggregation' and x not in result)
             result |= sub_expressions
@@ -854,7 +864,7 @@ class AccountReportExpression(models.Model):
             country = tag_expression.report_line_id.report_id.country_id
             or_domains.append(self.env['account.account.tag']._get_tax_tags_domain(tag_expression.formula, country.id, sign))
 
-        return self.env['account.account.tag'].with_context(active_test=False, lang='en_US').search(osv.expression.OR(or_domains))
+        return self.env['account.account.tag'].with_context(active_test=False, lang='en_US').search(Domain.OR(or_domains))
 
     @api.model
     def _get_tags_create_vals(self, tag_name, country_id, existing_tag=None):

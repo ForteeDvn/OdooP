@@ -189,6 +189,9 @@ export class ListArchParser {
                 const activeActions = {
                     ...getActiveActions(xmlDoc),
                     exportXlsx: exprToBoolean(xmlDoc.getAttribute("export_xlsx"), true),
+                    createGroup: exprToBoolean(xmlDoc.getAttribute("group_create"), true),
+                    editGroup: exprToBoolean(xmlDoc.getAttribute("group_edit"), true),
+                    deleteGroup: exprToBoolean(xmlDoc.getAttribute("group_delete"), true),
                 };
                 treeAttr.activeActions = activeActions;
 
@@ -201,6 +204,9 @@ export class ListArchParser {
                 treeAttr.openFormView = treeAttr.editable
                     ? exprToBoolean(xmlDoc.getAttribute("open_form_view") || "")
                     : false;
+                treeAttr.defaultGroupBy = xmlDoc.hasAttribute("default_group_by")
+                    ? xmlDoc.getAttribute("default_group_by").split(",")
+                    : null;
 
                 const limitAttr = node.getAttribute("limit");
                 treeAttr.limit = limitAttr && parseInt(limitAttr, 10);

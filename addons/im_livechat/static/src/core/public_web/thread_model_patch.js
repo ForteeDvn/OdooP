@@ -44,7 +44,11 @@ patch(Thread.prototype, {
     },
 
     get displayName() {
-        if (this.channel_type !== "livechat" || !this.correspondent || this.custom_channel_name) {
+        if (
+            this.channel_type !== "livechat" ||
+            !this.correspondent ||
+            this.selfMember?.custom_channel_name
+        ) {
             return super.displayName;
         }
         if (!this.correspondent.persona.is_public && this.correspondent.persona.country) {
@@ -58,9 +62,13 @@ patch(Thread.prototype, {
 
     get avatarUrl() {
         if (this.channel_type === "livechat" && this.correspondent) {
-            return this.correspondent.persona.avatarUrl;
+            return this.correspondent.avatarUrl;
         }
         return super.avatarUrl;
+    },
+
+    get inChathubOnNewMessage() {
+        return this.channel_type === "livechat" || super.inChathubOnNewMessage;
     },
 
     /**
@@ -74,7 +82,12 @@ patch(Thread.prototype, {
         }
     },
     async leaveChannel({ force = false } = {}) {
-        if (this.channel_type === "livechat" && this.channel_member_ids.length <= 2 && !force) {
+        if (
+            this.channel_type === "livechat" &&
+            this.channel_member_ids.length <= 2 &&
+            !this.livechat_end_dt &&
+            !force
+        ) {
             await this.askLeaveConfirmation(_t("Leaving will end the livechat. Proceed leaving?"));
         }
         super.leaveChannel(...arguments);

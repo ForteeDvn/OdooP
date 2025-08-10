@@ -4,7 +4,7 @@ import ast
 
 from odoo import _, api, fields, models
 from odoo.exceptions import ValidationError
-from odoo.osv import expression
+from odoo.fields import Domain
 
 
 class LoyaltyRule(models.Model):
@@ -12,9 +12,9 @@ class LoyaltyRule(models.Model):
     _description = "Loyalty Rule"
 
     @api.model
-    def default_get(self, fields_list):
+    def default_get(self, fields):
         # Try to copy the values of the program types default's
-        result = super().default_get(fields_list)
+        result = super().default_get(fields)
         if 'program_type' in self.env.context:
             program_type = self.env.context['program_type']
             program_default_values = self.env['loyalty.program']._program_type_default_values()
@@ -22,7 +22,7 @@ class LoyaltyRule(models.Model):
                 len(program_default_values[program_type]['rule_ids']) == 2 and\
                 isinstance(program_default_values[program_type]['rule_ids'][1][2], dict):
                 result.update({
-                    k: v for k, v in program_default_values[program_type]['rule_ids'][1][2].items() if k in fields_list
+                    k: v for k, v in program_default_values[program_type]['rule_ids'][1][2].items() if k in fields
                 })
         return result
 
@@ -139,9 +139,9 @@ class LoyaltyRule(models.Model):
             constrains.append([('categ_id', 'child_of', self.product_category_id.id)])
         if self.product_tag_id:
             constrains.append([('all_product_tag_ids', 'in', self.product_tag_id.id)])
-        domain = expression.OR(constrains) if constrains else []
+        domain = Domain.OR(constrains) if constrains else Domain.TRUE
         if self.product_domain and self.product_domain != '[]':
-            domain = expression.AND([domain, ast.literal_eval(self.product_domain)])
+            domain &= Domain(ast.literal_eval(self.product_domain))
         return domain
 
     def _get_valid_products(self):

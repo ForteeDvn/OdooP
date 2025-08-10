@@ -7,7 +7,8 @@ import { patch } from "@web/core/utils/patch";
 patch(Thread.prototype, {
     setup() {
         super.setup();
-        this.livechat_operator_id = fields.One("Persona");
+        this.livechat_end_dt = fields.Datetime();
+        this.livechat_operator_id = fields.One("res.partner");
         this.livechatVisitorMember = fields.One("discuss.channel.member", {
             compute() {
                 if (this.channel_type !== "livechat") {
@@ -61,11 +62,11 @@ patch(Thread.prototype, {
     },
 
     get composerDisabled() {
-        return this.channel_type === "livechat" && this.livechat_active === false;
+        return this.channel_type === "livechat" && this.livechat_end_dt;
     },
 
     get composerDisabledText() {
-        return this.channel_type === "livechat" && this.livechat_active === false
+        return this.channel_type === "livechat" && this.livechat_end_dt
             ? _t("This livechat conversation has ended")
             : "";
     },
@@ -76,9 +77,6 @@ patch(Thread.prototype, {
     getPersonaName(persona) {
         if (this.channel_type === "livechat" && persona.user_livechat_username) {
             return persona.user_livechat_username;
-        }
-        if (persona.is_public && this.anonymous_name) {
-            return this.anonymous_name;
         }
         return super.getPersonaName(persona);
     },

@@ -22,24 +22,27 @@ function isConnectedElement(el) {
     return el && el.isConnected && !!el.ownerDocument.defaultView;
 }
 
-export function useDomState(getState, { checkEditingElement = true, onReady } = {}) {
+export function useDomState(getState, { checkEditingElement = true } = {}) {
     const env = useEnv();
     const isValid = (el) => (!el && !checkEditingElement) || isConnectedElement(el);
-    const handler = () => {
+    const handler = async (ev) => {
         const editingElement = env.getEditingElement();
         if (isValid(editingElement)) {
-            Object.assign(state, getState(editingElement));
+            const newStatePromise = getState(editingElement);
+            if (ev) {
+                ev.detail.getStatePromises.push(newStatePromise);
+                const newState = await newStatePromise;
+                const shouldApply = await ev.detail.updatePromise;
+                if (shouldApply) {
+                    Object.assign(state, newState);
+                }
+            } else {
+                Object.assign(state, await newStatePromise);
+            }
         }
     };
     const state = useState({});
-    if (onReady) {
-        onReady.then(() => {
-            handler();
-        });
-    } else {
-        handler();
-    }
-
+    onWillStart(handler);
     useBus(env.editorBus, "DOM_UPDATED", handler);
     return state;
 }
@@ -93,11 +96,11 @@ export function useBuilderComponent() {
     };
     updateEditingElements();
     oldEnv.editorBus.addEventListener("UPDATE_EDITING_ELEMENT", updateEditingElements);
-    onWillUpdateProps((nextProps) => {
+    onWillUpdateProps(async (nextProps) => {
         if (comp.props.applyTo !== nextProps.applyTo) {
             applyTo = nextProps.applyTo;
             oldEnv.editorBus.trigger("UPDATE_EDITING_ELEMENT");
-            oldEnv.editorBus.trigger("DOM_UPDATED");
+            await oldEnv.triggerDomUpdated();
         }
     });
     onWillDestroy(() => {
@@ -264,7 +267,7 @@ export function useSelectableComponent(id, { onItemChange } = {}) {
     useBus(env.editorBus, "DOM_UPDATED", refreshCurrentItem);
     function cleanSelectedItem(...args) {
         if (state.currentSelectedItem) {
-            state.currentSelectedItem.clean(...args);
+            return state.currentSelectedItem.clean(...args);
         }
     }
 
@@ -332,12 +335,12 @@ export function useSelectableItemComponent(id, { getLabel = () => {} } = {}) {
             env.selectableContext.removeSelectableItem(selectableItem);
         });
     } else {
-        state = useDomState(
-            () => ({
+        state = useDomState(async () => {
+            await onReady;
+            return {
                 isActive: isSelectableActive(),
-            }),
-            { onReady }
-        );
+            };
+        });
     }
 
     if (id) {
@@ -362,7 +365,7 @@ function usePrepareAction(getAllActions) {
     for (const descr of getAllActions()) {
         if (descr.actionId) {
             const action = getAction(descr.actionId);
-            if (action.prepare) {
+            if (action.has("prepare")) {
                 asyncActions.push({ action, descr });
             }
         }
@@ -490,6 +493,7 @@ export function useClickableBuilderComponent() {
             }
             preventNextPreview = true;
             callOperation(applyOperation.preview, {
+                preview: true,
                 operationParams: {
                     cancellable: true,
                     cancelPrevious: () => applyOperation.revert(),
@@ -508,45 +512,55 @@ export function useClickableBuilderComponent() {
         operation.preview = () => {};
     }
 
-    function clean(nextApplySpecs) {
+    function clean(nextApplySpecs, isPreviewing) {
+        const proms = [];
         for (const { actionId, actionParam, actionValue } of getAllActions()) {
             for (const editingElement of comp.env.getEditingElements()) {
                 let nextAction;
-                getAction(actionId).clean?.({
-                    editingElement,
-                    params: actionParam,
-                    value: actionValue,
-                    dependencyManager: comp.env.dependencyManager,
-                    selectableContext: comp.env.selectableContext,
-                    get nextAction() {
-                        nextAction =
-                            nextAction || nextApplySpecs.find((a) => a.actionId === actionId) || {};
-                        return {
-                            params: nextAction.actionParam,
-                            value: nextAction.actionValue,
-                        };
-                    },
-                });
+                proms.push(
+                    getAction(actionId).clean?.({
+                        isPreviewing,
+                        editingElement,
+                        params: actionParam,
+                        value: actionValue,
+                        dependencyManager: comp.env.dependencyManager,
+                        selectableContext: comp.env.selectableContext,
+                        get nextAction() {
+                            nextAction =
+                                nextAction ||
+                                nextApplySpecs.find((a) => a.actionId === actionId) ||
+                                {};
+                            return {
+                                params: nextAction.actionParam,
+                                value: nextAction.actionValue,
+                            };
+                        },
+                    })
+                );
             }
         }
+        return Promise.all(proms);
     }
 
-    async function callApply(applySpecs) {
-        comp.env.selectableContext?.cleanSelectedItem(applySpecs);
+    async function callApply(applySpecs, isPreviewing) {
+        await comp.env.selectableContext?.cleanSelectedItem(applySpecs, isPreviewing);
         const cleans = inheritedActionIds
             .map((actionId) => comp.env.dependencyManager.get(actionId).cleanSelectedItem)
             .filter(Boolean);
+        const cleanPromises = [];
         for (const clean of new Set(cleans)) {
-            clean(applySpecs);
+            cleanPromises.push(clean(applySpecs, isPreviewing));
         }
-        const proms = [];
+        await Promise.all(cleanPromises);
+        const cleanOrApplyProms = [];
         const isAlreadyApplied = isApplied();
         for (const applySpec of applySpecs) {
             const hasClean = !!applySpec.clean;
             const shouldClean = _shouldClean(comp, hasClean, isAlreadyApplied);
             if (shouldClean) {
-                proms.push(
-                    applySpec.clean({
+                cleanOrApplyProms.push(
+                    applySpec.action.clean({
+                        isPreviewing,
                         editingElement: applySpec.editingElement,
                         params: applySpec.actionParam,
                         value: applySpec.actionValue,
@@ -556,8 +570,9 @@ export function useClickableBuilderComponent() {
                     })
                 );
             } else {
-                proms.push(
-                    applySpec.apply({
+                cleanOrApplyProms.push(
+                    applySpec.action.apply({
+                        isPreviewing,
                         editingElement: applySpec.editingElement,
                         params: applySpec.actionParam,
                         value: applySpec.actionValue,
@@ -568,7 +583,7 @@ export function useClickableBuilderComponent() {
                 );
             }
         }
-        await Promise.all(proms);
+        await Promise.all(cleanOrApplyProms);
     }
     function getPriority() {
         return (
@@ -597,8 +612,10 @@ function useOperationWithReload(callApply, reload) {
     const env = useEnv();
     return async (...args) => {
         const { editingElement } = args[0][0];
-        await Promise.all([callApply(...args), env.editor.shared.savePlugin.save()]);
-        const target = env.editor.shared["builder-options"].getReloadSelector(editingElement);
+        await callApply(...args);
+        env.editor.shared.history.addStep();
+        await env.editor.shared.savePlugin.save();
+        const target = env.editor.shared["builderOptions"].getReloadSelector(editingElement);
         const url = reload.getReloadUrl?.();
         await env.editor.config.reloadEditor({ target, url });
     };
@@ -619,11 +636,12 @@ export function useInputBuilderComponent({
 
     const withLoadingEffect = useWithLoadingEffect(getAllActions);
 
-    async function callApply(applySpecs) {
+    async function callApply(applySpecs, isPreviewing) {
         const proms = [];
         for (const applySpec of applySpecs) {
             proms.push(
-                applySpec.apply({
+                applySpec.action.apply({
+                    isPreviewing,
                     editingElement: applySpec.editingElement,
                     params: applySpec.actionParam,
                     value: applySpec.actionValue,
@@ -646,7 +664,8 @@ export function useInputBuilderComponent({
             ({ actionId }) => getAction(actionId).getValue
         );
         const { actionId, actionParam } = actionWithGetValue;
-        const actionValue = getAction(actionId).getValue({ editingElement, params: actionParam });
+        const actionValue =
+            getAction(actionId).getValue({ editingElement, params: actionParam }) || defaultValue;
         return {
             value: actionValue,
         };
@@ -665,6 +684,9 @@ export function useInputBuilderComponent({
                 withLoadingEffect: withLoadingEffect,
             });
         }
+        if (rawValue === null || (rawValue === defaultValue && rawValue === state.value)) {
+            state.value = rawValue;
+        }
         // If the parsed value is not equivalent to the user input, we want to
         // normalize the displayed value. It is useful in cases of invalid
         // input and allows to fall back to the output of parseDisplayValue.
@@ -675,6 +697,7 @@ export function useInputBuilderComponent({
     function preview(userInputValue) {
         if (shouldPreview) {
             callOperation(applyOperation.preview, {
+                preview: true,
                 userInputValue: parseDisplayValue(userInputValue),
                 operationParams: {
                     cancellable: true,
@@ -743,6 +766,18 @@ export function useVisibilityObserver(contentName, callback) {
     );
 }
 
+export function useInputDebouncedCommit(ref) {
+    const comp = useComponent();
+    return useDebounced(() => {
+        const normalizedDisplayValue = comp.commit(ref.el.value);
+        ref.el.value = normalizedDisplayValue;
+    }, 550);
+    // ↑ 500 is the delay when holding keydown between the 1st and 2nd event
+    // fired. Some additional delay by the browser may add another ~5-10ms.
+    // We debounce above that threshold to keep a single history step when
+    // holding up/down on a number or range input.
+}
+
 export const basicContainerBuilderComponentProps = {
     id: { type: String, optional: true },
     applyTo: { type: String, optional: true },
@@ -786,6 +821,7 @@ export function getAllActionsAndOperations(comp) {
 
     function getActionsSpecs(actions, userInputValue) {
         const getAction = comp.env.editor.shared.builderActions.getAction;
+        const overridableMethods = ["apply", "clean", "load", "loadOnClean"];
         const specs = [];
         for (let { actionId, actionParam, actionValue } of actions) {
             const action = getAction(actionId);
@@ -793,16 +829,21 @@ export function getAllActionsAndOperations(comp) {
             // by the user.
             actionValue = actionValue === undefined ? userInputValue : actionValue;
             for (const editingElement of comp.env.getEditingElements()) {
-                specs.push({
+                const spec = {
                     editingElement,
                     actionId,
                     actionParam,
                     actionValue,
-                    apply: action.apply,
-                    clean: action.clean,
-                    load: action.load,
-                    loadOnClean: action.loadOnClean,
-                });
+                    action,
+                };
+                // TODO Since the action is now in the spec, this shouldn't be
+                // necessary anymore.
+                for (const method of overridableMethods) {
+                    if (!action.has || action.has(method)) {
+                        spec[method] = action[method];
+                    }
+                }
+                specs.push(spec);
             }
         }
         return specs;
@@ -858,20 +899,22 @@ export function getAllActionsAndOperations(comp) {
         return actions.concat(inheritedActions || []);
     }
     function callOperation(fn, params = {}) {
+        const isPreviewing = !!params.preview;
         const actionsSpecs = getActionsSpecs(getAllActions(), params.userInputValue);
-        comp.env.editor.shared.operation.next(() => fn(actionsSpecs), {
+
+        comp.env.editor.shared.operation.next(() => fn(actionsSpecs, isPreviewing), {
             load: async () =>
                 Promise.all(
                     actionsSpecs.map(async (applySpec) => {
-                        if (!applySpec.load) {
+                        if (!applySpec.action.has("load")) {
                             return;
                         }
-                        const hasClean = !!applySpec.clean;
+                        const hasClean = !!applySpec.action.has("clean");
                         if (!applySpec.loadOnClean && _shouldClean(comp, hasClean, isApplied())) {
                             // The element will be cleaned, do not load
                             return;
                         }
-                        const result = await applySpec.load({
+                        const result = await applySpec.action.load({
                             editingElement: applySpec.editingElement,
                             params: applySpec.actionParam,
                             value: applySpec.actionValue,
@@ -951,5 +994,16 @@ export class BaseOptionComponent extends Component {
         }
         const Components = editor.shared.builderComponents.getComponents();
         Object.assign(comp.constructor.components, Components);
+    }
+    /**
+     * Check if the given items are active.
+     *
+     * Map over all items to listen for any reactive value changes.
+     *
+     * @param {string[]} itemIds - The IDs of the items to check.
+     * @returns {boolean} - True if the item is active, false otherwise.
+     */
+    isActiveItems(itemIds) {
+        return itemIds.map((i) => this.isActiveItem(i)).find(Boolean) || false;
     }
 }

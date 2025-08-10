@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import models, fields, api, _
-from odoo.osv import expression
 from odoo.exceptions import UserError, RedirectWarning, ValidationError
+from odoo.fields import Domain
 from odoo.tools.misc import formatLang
 from dateutil.relativedelta import relativedelta
 import logging
@@ -86,7 +86,7 @@ class AccountMove(models.Model):
     def _get_concept(self):
         """ Method to get the concept of the invoice considering the type of the products on the invoice """
         self.ensure_one()
-        invoice_lines = self.invoice_line_ids.filtered(lambda x: x.display_type not in ('line_note', 'line_section'))
+        invoice_lines = self.invoice_line_ids.filtered(lambda x: x.display_type not in ('line_section', 'line_subsection', 'line_note'))
         product_types = set([x.product_id.type for x in invoice_lines if x.product_id])
         consumable = {'consu'}
         service = set(['service'])
@@ -118,13 +118,11 @@ class AccountMove(models.Model):
         domain = super()._get_l10n_latam_documents_domain()
         if self.journal_id.company_id.account_fiscal_country_id.code == "AR":
             letters = self.journal_id._get_journal_letter(counterpart_partner=self.partner_id.commercial_partner_id)
-            domain += ['|', ('l10n_ar_letter', '=', False), ('l10n_ar_letter', 'in', letters)]
-            domain = expression.AND([
-                domain or [],
-                self.journal_id._get_journal_codes_domain(),
-            ])
+            domain = Domain(domain)
+            domain &= Domain('l10n_ar_letter', '=', False) | Domain('l10n_ar_letter', 'in', letters)
+            domain &= Domain(self.journal_id._get_journal_codes_domain())
             if self.move_type in ['out_refund', 'in_refund']:
-                domain = ['|', ('code', 'in', self._get_l10n_ar_codes_used_for_inv_and_ref())] + domain
+                domain = Domain('code', 'in', self._get_l10n_ar_codes_used_for_inv_and_ref()) | domain
         return domain
 
     def _check_argentinean_invoice_taxes(self):
@@ -135,7 +133,7 @@ class AccountMove(models.Model):
             # we require a single vat on each invoice line except from some purchase documents
             if inv.move_type in ['in_invoice', 'in_refund'] and inv.l10n_latam_document_type_id.purchase_aliquots == 'zero':
                 purchase_aliquots = 'zero'
-            for line in inv.mapped('invoice_line_ids').filtered(lambda x: x.display_type not in ('line_section', 'line_note')):
+            for line in inv.mapped('invoice_line_ids').filtered(lambda x: x.display_type not in ('line_section', 'line_subsection', 'line_note')):
                 vat_taxes = line.tax_ids.filtered(lambda x: x.tax_group_id.l10n_ar_vat_afip_code)
                 if len(vat_taxes) != 1:
                     raise UserError(_("There should be a single tax from the “VAT“ tax group per line, but this is not the case for line “%s”. Please add a tax to this line or check the tax configuration's advanced options for the corresponding field “Tax Group”.", line.name))
@@ -378,6 +376,8 @@ class AccountMove(models.Model):
         base_lines, _tax_lines = self._get_rounded_base_and_tax_lines()
 
         def grouping_function(base_line, tax_data):
+            if not tax_data:
+                return None
             tax_group = tax_data['tax'].tax_group_id
             skip = False
             name = None
@@ -400,7 +400,6 @@ class AccountMove(models.Model):
             if (
                 grouping_key
                 and not grouping_key['skip']
-                and not self.currency_id.is_zero(values['tax_amount_currency'])
             ):
                 results.append({
                     'name': grouping_key['name'],

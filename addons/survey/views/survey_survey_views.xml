@@ -44,7 +44,7 @@
                             type="object"
                             class="oe_stat_button"
                             icon="fa-check-square-o">
-                            <field string="Participations" name="answer_done_count" widget="statinfo"/>
+                            <field string="Participants" name="answer_done_count" widget="statinfo"/>
                         </button>
                     </div>
                     <widget name="web_ribbon" title="Archived" bg_color="text-bg-danger" invisible="active"/>
@@ -377,13 +377,13 @@
                     domain="[('activity_user_id', '=', uid)]"/>
                 <separator invisible="1"/>
                 <filter invisible="1" string="Late Activities" name="activities_overdue"
-                    domain="[('activity_date_deadline', '&lt;', context_today().strftime('%Y-%m-%d'))]"
+                    domain="[('activity_date_deadline', '&lt;', 'today')]"
                     help="Show all records whose next activity date is past"/>
                 <filter invisible="1" string="Today Activities" name="activities_today"
-                    domain="[('activity_date_deadline', '=', context_today().strftime('%Y-%m-%d'))]"/>
+                    domain="[('activity_date_deadline', '=', 'today')]"/>
                 <filter invisible="1" string="Upcoming Activities" name="activities_upcoming_all"
-                    domain="[('activity_date_deadline', '&gt;', context_today().strftime('%Y-%m-%d'))]"/>
-                <group expand="0" string="Group By">
+                    domain="[('activity_date_deadline', '&gt;', 'today')]"/>
+                <group>
                     <filter string="Responsible" name="group_by_responsible"
                         context="{'group_by': 'user_id'}"/>
                     <filter name="group_by_restrict_user_ids"

@@ -1,15 +1,18 @@
+import { BuilderAction } from "@html_builder/core/builder_action";
+import { Operation } from "@html_builder/core/operation";
+import { HistoryPlugin } from "@html_editor/core/history_plugin";
 import { beforeEach, describe, expect, test } from "@odoo/hoot";
 import { advanceTime, Deferred, delay, hover, press, tick } from "@odoo/hoot-dom";
 import { xml } from "@odoo/owl";
 import { contains, patchWithCleanup } from "@web/../tests/web_test_helpers";
-import { Operation } from "@html_builder/core/operation";
-import { HistoryPlugin } from "@html_editor/core/history_plugin";
 import {
     addActionOption,
     addOption,
     defineWebsiteModels,
     setupWebsiteBuilder,
 } from "./website_helpers";
+
+defineWebsiteModels();
 
 describe("Operation", () => {
     test("handle 3 concurrent cancellable operations (with delay)", async () => {
@@ -85,16 +88,17 @@ describe("Operation", () => {
 });
 
 describe("Block editable", () => {
-    defineWebsiteModels();
-
     test("Doing an operation should block the editable during its execution", async () => {
         const customActionDef = new Deferred();
         addActionOption({
-            customAction: {
-                load: () => customActionDef,
-                apply: ({ editingElement }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                load() {
+                    return customActionDef;
+                }
+                apply({ editingElement }) {
                     editingElement.classList.add("custom-action");
-                },
+                }
             },
         });
         addOption({
@@ -108,7 +112,8 @@ describe("Block editable", () => {
         await contains(":iframe .test-options-target").click();
         await contains("[data-action-id='customAction']").click();
         expect(":iframe .o_loading_screen:not(.o_we_ui_loading)").toHaveCount(1);
-        await new Promise((resolve) => setTimeout(resolve, 600));
+        await advanceTime(50); // cancelTime=50 trigger by the preview
+        await advanceTime(500); // setTimeout in addLoadingElement
         expect(":iframe .o_loading_screen.o_we_ui_loading").toHaveCount(1);
 
         customActionDef.resolve();
@@ -119,7 +124,6 @@ describe("Block editable", () => {
 });
 
 describe("Async operations", () => {
-    defineWebsiteModels();
     beforeEach(() => {
         patchWithCleanup(HistoryPlugin.prototype, {
             makePreviewableAsyncOperation(operation) {
@@ -134,21 +138,23 @@ describe("Async operations", () => {
         });
     });
 
-    test("In clickable component, revert is awaited before applying the next apply", async() => {
+    test("In clickable component, revert is awaited before applying the next apply", async () => {
         const applyDelay = 1000;
         addActionOption({
-            customAction: {
-                apply: async ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                async apply({ editingElement, value }) {
                     await new Promise((resolve) => setTimeout(resolve, applyDelay));
                     editingElement.classList.add(value);
                     expect.step("apply first");
-                },
+                }
             },
-            customAction2: {
-                apply: ({ editingElement, value }) => {
+            customAction2: class extends BuilderAction {
+                static id = "customAction2";
+                apply({ editingElement, value }) {
                     editingElement.classList.add(value);
                     expect.step("apply second");
-                },
+                }
             },
         });
         addOption({
@@ -165,9 +171,9 @@ describe("Async operations", () => {
 
         await setupWebsiteBuilder(`<div class="test-options-target">TEST</div>`);
         await contains(":iframe .test-options-target").click();
-        await contains(".options-container [data-label='Type'] .btn-primary ").click();
-        await hover(".options-container [data-action-value='first']");
-        await hover(".options-container [data-action-value='second']");
+        await contains(".options-container [data-label='Type'] .btn-secondary ").click();
+        await hover(".popover [data-action-value='first']");
+        await hover(".popover [data-action-value='second']");
         await advanceTime(applyDelay + 50);
         expect.verifySteps(["apply first", "revert", "apply second"]);
         expect(":iframe .test-options-target").toHaveClass("second");
@@ -178,12 +184,14 @@ describe("Async operations", () => {
         expect.verifySteps(["revert"]);
     });
 
-    test("In ColorPicker, revert is awaited before applying the next apply", async() => {
+    test("In ColorPicker, revert is awaited before applying the next apply", async () => {
         const applyDelay = 1000;
         addActionOption({
-            customAction: {
-                apply: async ({ editingElement }) => {
-                    let color = getComputedStyle(editingElement).getPropertyValue("background-color");
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                async apply({ editingElement }) {
+                    let color =
+                        getComputedStyle(editingElement).getPropertyValue("background-color");
                     if (color === "rgb(255, 0, 0)") {
                         color = "red";
                         await new Promise((resolve) => setTimeout(resolve, applyDelay));
@@ -192,7 +200,7 @@ describe("Async operations", () => {
                     }
                     editingElement.classList.add(color);
                     expect.step(`apply ${color}`);
-                },
+                }
             },
         });
         addOption({
@@ -216,5 +224,64 @@ describe("Async operations", () => {
         // test sometimes fails with an unverified step.
         await press(["Escape"]);
         expect.verifySteps(["revert"]);
+    });
+});
+
+describe("Operation that will fail", () => {
+    test("html builder must not be blocked if a preview crashes", async () => {
+        expect.errors(1);
+        class TestAction extends BuilderAction {
+            static id = "testAction";
+            apply({ editingElement }) {
+                editingElement.classList.add("fail");
+                throw new Error("This action should crash");
+            }
+        }
+        addActionOption({
+            TestAction,
+        });
+        addOption({
+            selector: ".test-options-target",
+            template: xml`
+                <BuilderButton action="'testAction'"/>
+                <BuilderButton classAction="'test'"/>`,
+        });
+        await setupWebsiteBuilder(`<div class="test-options-target">b</div>`);
+        await contains(":iframe .test-options-target").click();
+        await contains("[data-action-id='testAction']").hover();
+        await contains("[data-class-action='test']").click();
+        expect(":iframe .test-options-target").toHaveOuterHTML(
+            '<div class="test-options-target o-paragraph test">b</div>'
+        );
+        expect.verifyErrors(["This action should crash"]);
+    });
+
+    test("html builder must not be blocked when a failed action is commit", async () => {
+        expect.errors(2);
+        class TestAction extends BuilderAction {
+            static id = "testAction";
+            apply({ editingElement }) {
+                editingElement.classList.add("fail");
+                throw new Error("This action should crash");
+            }
+        }
+        addActionOption({
+            TestAction,
+        });
+        addOption({
+            selector: ".test-options-target",
+            template: xml`
+                <BuilderButton action="'testAction'"/>
+                <BuilderButton classAction="'test'"/>`,
+        });
+        await setupWebsiteBuilder(`<div class="test-options-target">b</div>`);
+        await contains(":iframe .test-options-target").click();
+        await contains("[data-action-id='testAction']").click();
+        await contains("[data-class-action='test']").click();
+        expect(":iframe .test-options-target").toHaveOuterHTML(
+            '<div class="test-options-target o-paragraph test">b</div>'
+        );
+        // preview + commit
+        expect.verifyErrors(["This action should crash", "This action should crash"]);
     });
 });

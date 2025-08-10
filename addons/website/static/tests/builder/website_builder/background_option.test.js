@@ -1,7 +1,7 @@
 import { BackgroundOption } from "@website/builder/plugins/background_option/background_option";
 import { BackgroundPositionOverlay } from "@website/builder/plugins/background_option/background_position_overlay";
 import { expect, test } from "@odoo/hoot";
-import { animationFrame, waitFor } from "@odoo/hoot-dom";
+import { animationFrame, queryOne, waitFor } from "@odoo/hoot-dom";
 import { contains, patchWithCleanup } from "@web/../tests/web_test_helpers";
 import { addOption, defineWebsiteModels, setupWebsiteBuilder } from "../website_helpers";
 
@@ -41,7 +41,7 @@ test("change the background shape of elements", async () => {
     await contains(":iframe .selector").click();
     await contains("[data-label='Shape'] button").click();
     await contains(
-        ".o_pager_container .button_shape:nth-child(2) [data-action-id='setBackgroundShape']"
+        ".o_pager_container .o-hb-bg-shape-btn:nth-child(2) [data-action-id='setBackgroundShape']"
     ).click();
     expect(":iframe .selector div#first").toHaveAttribute(
         "data-oe-shape-data",
@@ -61,7 +61,7 @@ test("remove background shape", async () => {
     await contains(":iframe section").click();
     await contains("button[data-action-id='setBackgroundShape']").click();
     expect(":iframe section").not.toHaveAttribute("data-oe-shape-data");
-    expect("button[data-action-id='setBackgroundShape']").not.toBeVisible();
+    expect("button[data-action-id='setBackgroundShape']").not.toHaveCount();
 });
 
 test("toggle Show/Hide on mobile of the shape background", async () => {
@@ -80,7 +80,7 @@ test("toggle Show/Hide on mobile of the shape background", async () => {
 
 test("Check if an element with a background image has necessary classes", async () => {
     await setupWebsiteBuilder(`
-        <section class="s_banner overflow-hidden" style="background-color:(0, 0, 0, 0); 
+        <section class="s_banner overflow-hidden" style="background-color:(0, 0, 0, 0);
                 background-image: url(&quot;/website_slides/static/src/img/banner_default.svg&quot;); height: 300px" data-snippet="s_banner">
             AAA
         </section>`);
@@ -142,10 +142,16 @@ async function dragAndDropBgImage() {
 }
 
 test("change the main color of a background image of type '/html_editor/shape'", async () => {
-    await setupWebsiteBuilder(`
-        <section style="background-image: url('/web_editor/shape/http_routing/404.svg?c2=o-color-2');">
-            AAAA
-        </section>`);
+    await setupWebsiteBuilder(
+        `
+            <section style="background-image: url('/web_editor/shape/http_routing/404.svg?c2=o-color-2');">
+                AAAA
+            </section>
+        `,
+        {
+            loadIframeBundles: true,
+        }
+    );
     await contains(":iframe section").click();
     await contains("[data-label='Main Color'] .o_we_color_preview").click();
     await contains(
@@ -175,7 +181,7 @@ test("open the media dialog to toggle the image background but do not choose an 
 });
 
 test("remove the background image of a snippet", async () => {
-    await setupWebsiteBuilder(`
+    const { waitDomUpdated } = await setupWebsiteBuilder(`
         <section style="background-image: url('/web/image/123/transparent.png'); width: 500px; height:500px">
             <div class="o_we_shape o_web_editor_Connections_01">
                 AAAA
@@ -184,5 +190,39 @@ test("remove the background image of a snippet", async () => {
     await contains(":iframe section").click();
     expect(":iframe section").toHaveStyle("backgroundImage");
     await contains("[data-action-id='toggleBgImage']").click();
+    await waitDomUpdated();
     expect(":iframe section").not.toHaveStyle("backgroundImage", { inline: true });
+});
+
+test("changing shape's background color doesn't hide the shape itself", async () => {
+    await setupWebsiteBuilder(
+        `<section style="background-image: url('/web_editor/shape/http_routing/404.svg?c2=o-color-2');">
+            AAAA
+        </section>`,
+        {
+            loadIframeBundles: true,
+        }
+    );
+    await contains(":iframe section").click();
+    await contains("button[data-action-id='toggleBgShape']").click();
+    await contains(
+        ".o_pager_container .o-hb-bg-shape-btn [data-action-value='web_editor/Connections/01'][data-action-id='setBackgroundShape']"
+    ).click();
+    const backgroundImageValue = getComputedStyle(queryOne(":iframe .o_we_shape")).backgroundImage;
+    expect(backgroundImageValue).toMatch(/Connections\/01/);
+    await contains("[data-label='Colors'] button:nth-child(2)").click();
+    await contains(".o_colorpicker_section button[data-color='o-color-1']").click();
+    expect(":iframe .o_we_shape").toHaveStyle({ backgroundImage: backgroundImageValue });
+});
+
+test("remove background image removes color filter", async () => {
+    const backgroundImageUrl = "url('/web/image/123/transparent.png')";
+    await setupWebsiteBuilder(`
+        <section>
+            <span class='s_parallax_bg oe_img_bg o_bg_img_center' style="background-image: ${backgroundImageUrl} !important;">aaa</span>
+            <div class="o_we_bg_filter bg-black-50 o-paragraph"><br></div>
+        </section>`);
+    await contains(":iframe section").click();
+    await contains("[data-action-id='toggleBgImage']").click();
+    expect(":iframe section .o_we_bg_filter").not.toHaveCount();
 });

@@ -25,7 +25,7 @@ from odoo.api import SUPERUSER_ID
 from odoo.exceptions import AccessDenied, AccessError, UserError, ValidationError
 from odoo.fields import Command, Domain
 from odoo.http import request, DEFAULT_LANG
-from odoo.tools import is_html_empty, frozendict, reset_cached_properties, SQL
+from odoo.tools import email_domain_extract, is_html_empty, frozendict, reset_cached_properties, SQL
 
 
 _logger = logging.getLogger(__name__)
@@ -138,16 +138,18 @@ class ResUsersLog(models.Model):
     # Uses the magical fields `create_uid` and `create_date` for recording logins.
     # See `mail.presence` for more recent activity tracking purposes.
 
+    create_uid = fields.Many2one('res.users', string='Created by', readonly=True, index=True)
+
     @api.autovacuum
     def _gc_user_logs(self):
-        self._cr.execute("""
+        self.env.cr.execute("""
             DELETE FROM res_users_log log1 WHERE EXISTS (
                 SELECT 1 FROM res_users_log log2
                 WHERE log1.create_uid = log2.create_uid
                 AND log1.create_date < log2.create_date
             )
         """)
-        _logger.info("GC'd %d user log entries", self._cr.rowcount)
+        _logger.info("GC'd %d user log entries", self.env.cr.rowcount)
 
 
 class ResUsers(models.Model):
@@ -166,9 +168,9 @@ class ResUsers(models.Model):
 
     def _check_company_domain(self, companies):
         if not companies:
-            return []
+            return Domain.TRUE
         company_ids = companies if isinstance(companies, str) else models.to_record_ids(companies)
-        return [('company_ids', 'in', company_ids)]
+        return Domain('company_ids', 'in', company_ids)
 
     @property
     def SELF_READABLE_FIELDS(self):
@@ -209,7 +211,7 @@ class ResUsers(models.Model):
             groups += default_group.implied_ids
         return groups
 
-    partner_id = fields.Many2one('res.partner', required=True, ondelete='restrict', auto_join=True, index=True,
+    partner_id = fields.Many2one('res.partner', required=True, ondelete='restrict', bypass_search_access=True, index=True,
         string='Related Partner', help='Partner-related data of the user')
     login = fields.Char(required=True, help="Used to log into the system")
     password = fields.Char(
@@ -249,6 +251,7 @@ class ResUsers(models.Model):
     # access to the user but not its corresponding partner
     name = fields.Char(related='partner_id.name', inherited=True, readonly=False)
     email = fields.Char(related='partner_id.email', inherited=True, readonly=False)
+    email_domain_placeholder = fields.Char(compute="_compute_email_domain_placeholder")
     phone = fields.Char(related='partner_id.phone', inherited=True, readonly=False)
 
     group_ids = fields.Many2many('res.groups', 'res_groups_users_rel', 'uid', 'gid', string='Groups', default=lambda s: s._default_groups(), help="Groups explicitly assigned to the user")
@@ -390,7 +393,18 @@ class ResUsers(models.Model):
                     'mfa': 'default',
                 }
 
+            if self.env.user._rpc_api_keys_only():
+                _logger.info(
+                    "Invalid API key or password-based authentication attempted for a non-interactive (API) "
+                    "context that requires API key authentication only."
+                )
+
         raise AccessDenied()
+
+    @api.depends_context('uid')
+    def _compute_email_domain_placeholder(self):
+        domain = email_domain_extract(self.env.user.email)
+        self.email_domain_placeholder = _('e.g. %(placeholder)s', placeholder=f'email@{domain}') if domain else _('Email')
 
     def _compute_password(self):
         for user in self:
@@ -473,7 +487,7 @@ class ResUsers(models.Model):
 
     @api.model
     def _search_res_users_settings_id(self, operator, operand):
-        return [('res_users_settings_ids', operator, operand)]
+        return Domain('res_users_settings_ids', operator, operand)
 
     @api.onchange('login')
     def on_change_login(self):
@@ -535,8 +549,9 @@ class ResUsers(models.Model):
 
     @api.constrains('group_ids')
     def _check_at_least_one_administrator(self):
-        system = self.env.ref('base.group_system', raise_if_not_found=False)
-        if system and not system.user_ids:
+        if not self.env.registry._init_modules:
+            return  # ignore the constraint when updating the module 'base'
+        if not self.env.ref('base.group_system').user_ids:
             raise ValidationError(_("You must have at least an administrator user."))
 
     def onchange(self, values, field_names, fields_spec):
@@ -578,36 +593,36 @@ class ResUsers(models.Model):
             self.env['res.users.settings'].sudo().create(setting_vals)
         return users
 
-    def write(self, values):
-        if values.get('active') and SUPERUSER_ID in self._ids:
+    def write(self, vals):
+        if vals.get('active') and SUPERUSER_ID in self._ids:
             raise UserError(_("You cannot activate the superuser."))
-        if values.get('active') == False and self._uid in self._ids:
+        if vals.get('active') == False and self.env.uid in self._ids:  # noqa: E712
             raise UserError(_("You cannot deactivate the user you're currently logged in as."))
 
-        if values.get('active'):
+        if vals.get('active'):
             # unarchive partners before unarchiving the users
             self.partner_id.action_unarchive()
         if self == self.env.user:
             writeable = self._self_accessible_fields()[1]
-            for key in list(values):
+            for key in list(vals):
                 if key not in writeable:
                     break
             else:
-                if 'company_id' in values:
-                    if values['company_id'] not in self.env.user.company_ids.ids:
-                        del values['company_id']
+                if 'company_id' in vals:
+                    if vals['company_id'] not in self.env.user.company_ids.ids:
+                        del vals['company_id']
                 # safe fields only, so we write as super-user to bypass access rights
                 self = self.sudo()
 
-        res = super().write(values)
+        res = super().write(vals)
 
-        if 'company_id' in values:
+        if 'company_id' in vals:
             for user in self:
                 # if partner is global we keep it that way
-                if user.partner_id.company_id and user.partner_id.company_id.id != values['company_id']:
+                if user.partner_id.company_id and user.partner_id.company_id.id != vals['company_id']:
                     user.partner_id.write({'company_id': user.company_id.id})
 
-        if 'company_id' in values or 'company_ids' in values:
+        if 'company_id' in vals or 'company_ids' in vals:
             # Reset lazy properties `company` & `companies` on all envs,
             # This is unlikely in a business code to change the company of a user and then do business stuff
             # but in case it happens this is handled.
@@ -616,7 +631,7 @@ class ResUsers(models.Model):
                 if env.user in self:
                     reset_cached_properties(env)
 
-        if 'group_ids' in values and self.ids:
+        if 'group_ids' in vals and self.ids:
             # clear caches linked to the users
             self.env['ir.model.access'].call_cache_clearing_methods()
 
@@ -624,7 +639,7 @@ class ResUsers(models.Model):
         # clear_cache/clear_caches methods pretty much just end up calling
         # Registry.clear_cache
         invalidation_fields = self._get_invalidation_fields()
-        if invalidation_fields & values.keys():
+        if invalidation_fields & vals.keys():
             self.env.registry.clear_cache()
 
         return res
@@ -674,7 +689,7 @@ class ResUsers(models.Model):
         return vals_list
 
     @api.model
-    @tools.ormcache('self._uid')
+    @tools.ormcache('self.env.uid')
     def context_get(self):
         # use read() to not read other fields: this must work while modifying
         # the schema of models res.users or res.partner
@@ -729,11 +744,11 @@ class ResUsers(models.Model):
 
     @api.model
     def _get_login_domain(self, login):
-        return [('login', '=', login)]
+        return Domain('login', '=', login)
 
     @api.model
     def _get_email_domain(self, email):
-        return [('email', '=', email)]
+        return Domain('email', '=', email)
 
     @api.model
     def _get_login_order(self):
@@ -792,22 +807,21 @@ class ResUsers(models.Model):
                     _logger.exception("Failed to update web.base.url configuration parameter")
         return auth_info
 
-    @classmethod
+    @api.model
     @tools.ormcache('uid', 'passwd')
-    def check(cls, db, uid, passwd):
-        """Verifies that the given (uid, password) is authorized for the database ``db`` and
+    def _check_uid_passwd(self, uid, passwd):
+        """Verifies that the given (uid, password) is authorized and
            raise an exception if it is not."""
         if not passwd:
             # empty passwords disallowed for obvious security reasons
             raise AccessDenied()
 
-        with contextlib.closing(cls.pool.cursor()) as cr:
-            self = api.Environment(cr, uid, {})[cls._name]
-            with self._assert_can_auth(user=uid):
-                if not self.env.user.active:
-                    raise AccessDenied()
-                credential = {'login': self.env.user.login, 'password': passwd, 'type': 'password'}
-                self._check_credentials(credential, {'interactive': False})
+        with self._assert_can_auth(user=uid):
+            user = self.with_user(uid).env.user
+            if not user.active:
+                raise AccessDenied()
+            credential = {'login': user.login, 'password': passwd, 'type': 'password'}
+            user._check_credentials(credential, {'interactive': False})
 
     def _get_session_token_fields(self):
         return {'id', 'login', 'password', 'active'}
@@ -1074,7 +1088,9 @@ class ResUsers(models.Model):
     def _get_group_ids(self):
         """ Return ``self``'s group ids (as a tuple)."""
         self.ensure_one()
-        return self.all_group_ids._ids
+        # `with_context({})` because this method is decorated with `@ormcache('self._ids')`,
+        # it cannot depend on the context (e.g. `active_test`, `lang`, ...)
+        return self.with_context({}).all_group_ids._ids
 
     def _action_show(self):
         """If self is a singleton, directly access the form view. If it is a recordset, open a list view"""
@@ -1338,9 +1354,9 @@ class UsersMultiCompany(models.Model):
                     user.write({'group_ids': [Command.link(group_multi_company_id)]})
         return users
 
-    def write(self, values):
-        res = super().write(values)
-        if 'company_ids' not in values:
+    def write(self, vals):
+        res = super().write(vals)
+        if 'company_ids' not in vals:
             return res
         group_multi_company_id = self.env['ir.model.data']._xmlid_to_res_id(
             'base.group_multi_company', raise_if_not_found=False)
@@ -1420,7 +1436,7 @@ class ChangePasswordWizard(models.TransientModel):
     _transient_max_hours = 0.2
 
     def _default_user_ids(self):
-        user_ids = self._context.get('active_model') == 'res.users' and self._context.get('active_ids') or []
+        user_ids = self.env.context.get('active_model') == 'res.users' and self.env.context.get('active_ids') or []
         return [
             Command.create({'user_id': user.id, 'user_login': user.login})
             for user in self.env['res.users'].browse(user_ids)

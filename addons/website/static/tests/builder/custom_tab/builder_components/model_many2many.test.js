@@ -32,7 +32,7 @@ defineWebsiteModels();
 defineModels([Test, TestBase]);
 
 test("model many2many: find tag, select tag, unselect tag", async () => {
-    onRpc("/web/dataset/call_kw/test/name_search", async (args) => [
+    onRpc("test", "name_search", () => [
         [1, "First"],
         [2, "Second"],
         [3, "Third"],
@@ -65,7 +65,6 @@ test("model many2many: find tag, select tag, unselect tag", async () => {
     expect("table tr").toHaveCount(1);
 
     await contains(".btn.o-dropdown").click();
-    await contains("input[placeholder]").click();
     await delay(300); // debounce
     await animationFrame();
     expect("span.o-dropdown-item").toHaveCount(2);

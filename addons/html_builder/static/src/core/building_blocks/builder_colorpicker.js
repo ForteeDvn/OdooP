@@ -10,6 +10,7 @@ import {
     useHasPreview,
 } from "../utils";
 import { isColorGradient } from "@web/core/utils/colors";
+import { getAllUsedColors } from "@html_builder/utils/utils_css";
 
 // TODO replace by useInputBuilderComponent after extract unit by AGAU
 export function useColorPickerBuilderComponent() {
@@ -22,7 +23,7 @@ export function useColorPickerBuilderComponent() {
             const proms = [];
             for (const applySpec of applySpecs) {
                 proms.push(
-                    applySpec.apply({
+                    applySpec.action.apply({
                         editingElement: applySpec.editingElement,
                         params: applySpec.actionParam,
                         value: applySpec.actionValue,
@@ -72,6 +73,7 @@ export function useColorPickerBuilderComponent() {
         }
         preventNextPreview = true;
         callOperation(applyOperation.preview, {
+            preview: true,
             userInputValue: getColor(colorValue),
             operationParams: {
                 cancellable: true,
@@ -109,7 +111,6 @@ export class BuilderColorPicker extends Component {
         defaultColor: { type: String, optional: true },
     };
     static defaultProps = {
-        getUsedCustomColors: () => [],
         enabledTabs: ["theme", "gradient", "custom"],
         defaultColor: "#FFFFFF00",
     };
@@ -131,14 +132,19 @@ export class BuilderColorPicker extends Component {
                 applyColor: onApply,
                 applyColorPreview: onPreview,
                 applyColorResetPreview: onPreviewRevert,
-                getUsedCustomColors: this.props.getUsedCustomColors,
+                getUsedCustomColors:
+                    this.props.getUsedCustomColors || this.getUsedCustomColors.bind(this),
                 colorPrefix: "color-prefix-",
+                themeColorPrefix: "hb-cp-",
                 showRgbaField: true,
                 noTransparency: this.props.noTransparency,
                 enabledTabs: this.props.enabledTabs,
+                className: "o-hb-colorpicker",
+                editColorCombination: this.env.editColorCombination,
             },
             {
                 onClose: onPreviewRevert,
+                popoverClass: "o-hb-colorpicker-popover",
             }
         );
     }
@@ -161,5 +167,9 @@ export class BuilderColorPicker extends Component {
             }
         }
         return "";
+    }
+
+    getUsedCustomColors() {
+        return getAllUsedColors(this.env.editor.editable);
     }
 }

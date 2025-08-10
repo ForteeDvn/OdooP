@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 from odoo import api, fields, models, _
@@ -11,7 +10,7 @@ class ForumPostVote(models.Model):
     _order = 'create_date desc, id desc'
 
     post_id = fields.Many2one('forum.post', string='Post', ondelete='cascade', required=True, index=True)
-    user_id = fields.Many2one('res.users', string='User', required=True, default=lambda self: self._uid, ondelete='cascade')
+    user_id = fields.Many2one('res.users', string='User', required=True, default=lambda self: self.env.uid, ondelete='cascade')
     vote = fields.Selection([('1', '1'), ('-1', '-1'), ('0', '0')], string='Vote', required=True, default='1')
     create_date = fields.Datetime('Create Date', index=True, readonly=True)
     forum_id = fields.Many2one('forum.forum', string='Forum', related="post_id.forum_id", store=True, readonly=False, index='btree_not_null')
@@ -57,14 +56,14 @@ class ForumPostVote(models.Model):
             vote._vote_update_karma('0', vote.vote)
         return votes
 
-    def write(self, values):
+    def write(self, vals):
         # can't modify owner of a vote
         if not self.env.is_admin():
-            values.pop('user_id', None)
+            vals.pop('user_id', None)
 
         for vote in self:
-            vote._check_general_rights(values)
-            vote_value = values.get('vote')
+            vote._check_general_rights(vals)
+            vote_value = vals.get('vote')
             if vote_value is not None:
                 upvote = vote.vote == '-1' if vote_value == '0' else vote_value == '1'
                 vote._check_karma_rights(upvote)
@@ -72,8 +71,7 @@ class ForumPostVote(models.Model):
                 # karma update
                 vote._vote_update_karma(vote.vote, vote_value)
 
-        res = super().write(values)
-        return res
+        return super().write(vals)
 
     def _check_general_rights(self, vals=None):
         if vals is None:
@@ -83,10 +81,10 @@ class ForumPostVote(models.Model):
             post = self.env['forum.post'].browse(vals.get('post_id'))
         if not self.env.is_admin():
             # own post check
-            if self._uid == post.create_uid.id:
+            if self.env.uid == post.create_uid.id:
                 raise UserError(_('It is not allowed to vote for its own post.'))
             # own vote check
-            if self._uid != self.user_id.id:
+            if self.env.uid != self.user_id.id:
                 raise UserError(_('It is not allowed to modify someone else\'s vote.'))
 
     def _check_karma_rights(self, upvote=False):

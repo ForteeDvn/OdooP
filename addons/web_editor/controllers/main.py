@@ -17,7 +17,7 @@ from hashlib import sha256
 from odoo.http import request, Response
 from odoo import http, tools, _
 from odoo.tools.misc import file_open
-from odoo.tools.image import image_data_uri, binary_to_image
+from odoo.tools.image import image_data_uri, binary_to_image, get_webp_size
 
 
 logger = logging.getLogger(__name__)
@@ -166,7 +166,7 @@ class Web_Editor(http.Controller):
     @http.route('/web_editor/checklist', type='jsonrpc', auth='user')
     def update_checklist(self, res_model, res_id, filename, checklistId, checked, **kwargs):
         record = request.env[res_model].browse(res_id)
-        value = filename in record._fields and record[filename]
+        value = filename in record._fields and record.read([filename])[0][filename]
         htmlelem = etree.fromstring("<div>%s</div>" % value, etree.HTMLParser())
         checked = bool(checked)
 
@@ -196,7 +196,7 @@ class Web_Editor(http.Controller):
     @http.route('/web_editor/stars', type='jsonrpc', auth='user')
     def update_stars(self, res_model, res_id, filename, starsId, rating):
         record = request.env[res_model].browse(res_id)
-        value = filename in record._fields and record[filename]
+        value = filename in record._fields and record.read([filename])[0][filename]
         htmlelem = etree.fromstring("<div>%s</div>" % value, etree.HTMLParser())
 
         stars_widget = htmlelem.find(".//span[@id='checkId-%s']" % starsId)
@@ -259,10 +259,9 @@ class Web_Editor(http.Controller):
             attachments_to_remove.unlink()
         return removal_blocked_by
 
-
     def _clean_context(self):
         # avoid allowed_company_ids which may erroneously restrict based on website
-        context = dict(request.context)
+        context = dict(request.env.context)
         context.pop('allowed_company_ids', None)
         request.update_env(context=context)
 
@@ -483,8 +482,11 @@ class Web_Editor(http.Controller):
             return stream.get_response()
 
         image = stream.read()
-        img = binary_to_image(image)
-        width, height = tuple(str(size) for size in img.size)
+        if record.mimetype == "image/webp":
+            width, height = tuple(str(size) for size in get_webp_size(image))
+        else:
+            img = binary_to_image(image)
+            width, height = tuple(str(size) for size in img.size)
         root = etree.fromstring(svg)
 
         if root.attrib.get("data-forced-size"):

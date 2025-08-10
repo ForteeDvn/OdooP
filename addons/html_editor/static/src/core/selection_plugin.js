@@ -24,7 +24,7 @@ import {
     normalizeSelfClosingElement,
 } from "../utils/selection";
 import { closestScrollableY } from "@web/core/utils/scrolling";
-import { isBrowserFirefox } from "@web/core/browser/feature_detection";
+import { weakMemoize } from "@html_editor/utils/functions";
 
 /**
  * @typedef { Object } EditorSelection
@@ -95,6 +95,13 @@ export function isNotAllowedContent(node) {
     return isArtificialVoidElement(node) || VOID_ELEMENT_NAMES.includes(node.nodeName);
 }
 
+export const isHtmlContentSupported = weakMemoize((/** @type {EditorSelection} */ selection) => {
+    return !closestElement(
+        selection.focusNode,
+        '[data-oe-model]:not([data-oe-type="html"]):not([data-oe-field="arch"]):not([data-oe-translation-source-sha])'
+    );
+});
+
 /**
  * @returns edge text nodes if they do not have content selected
  */
@@ -138,8 +145,8 @@ function scrollToSelection(selection) {
     const offsetTop = rect.top - containerRect.top + container.scrollTop;
     const offsetBottom = rect.bottom - containerRect.top + container.scrollTop;
 
-    if (rect.height >= containerRect.height) {
-        // Selection is larger than scrollable so we do nothing.
+    if (rect.bottom > containerRect.top && rect.top < containerRect.bottom) {
+        // If selection is partially visible, no need to scroll.
         return;
     }
     // Simulate the "nearest" behavior by scrolling to the closest top/bottom edge
@@ -159,6 +166,7 @@ function scrollToSelection(selection) {
  * @property { SelectionPlugin['getTargetedBlocks'] } getTargetedBlocks
  * @property { SelectionPlugin['getTargetedNodes'] } getTargetedNodes
  * @property { SelectionPlugin['modifySelection'] } modifySelection
+ * @property { SelectionPlugin['preserveFocus'] } preserveFocus
  * @property { SelectionPlugin['preserveSelection'] } preserveSelection
  * @property { SelectionPlugin['rectifySelection'] } rectifySelection
  * @property { SelectionPlugin['areNodeContentsFullySelected'] } areNodeContentsFullySelected
@@ -166,6 +174,8 @@ function scrollToSelection(selection) {
  * @property { SelectionPlugin['setCursorEnd'] } setCursorEnd
  * @property { SelectionPlugin['setCursorStart'] } setCursorStart
  * @property { SelectionPlugin['setSelection'] } setSelection
+ * @property { SelectionPlugin['isSelectionInEditable'] } isSelectionInEditable
+ * @property { SelectionPlugin['isNodeEditable'] } isNodeEditable
  * @property { SelectionPlugin['selectAroundNonEditable'] } selectAroundNonEditable
  */
 
@@ -178,6 +188,7 @@ export class SelectionPlugin extends Plugin {
         "setCursorStart",
         "setCursorEnd",
         "extractContent",
+        "preserveFocus",
         "preserveSelection",
         "resetSelection",
         "getTargetedNodes",
@@ -199,7 +210,7 @@ export class SelectionPlugin extends Plugin {
 
     setup() {
         this.resetSelection();
-        this.addDomListener(this.document, "selectionchange", () => {
+        this.addGlobalDomListener("selectionchange", () => {
             this.updateActiveSelection();
             const selection = this.document.getSelection();
             if (this.isSelectionInEditable(selection)) {
@@ -207,7 +218,10 @@ export class SelectionPlugin extends Plugin {
             }
         });
         this.addDomListener(this.editable, "mousedown", (ev) => {
-            if (ev.detail % 3 === 0) {
+            if (ev.detail === 2) {
+                this.correctDoubleClick = true;
+            }
+            if (ev.detail && ev.detail % 3 === 0) {
                 this.onTripleClick(ev);
             }
         });
@@ -244,8 +258,8 @@ export class SelectionPlugin extends Plugin {
                     this.dispatchTo("selection_leave_handlers");
                 }
             };
-            this.addDomListener(this.document, "focus", focusEditable, { capture: true });
-            this.addDomListener(document, "focus", unFocusEditable, { capture: true });
+            this.addDomListener(this.document, "focusin", focusEditable, { capture: true });
+            this.addDomListener(document, "focusin", unFocusEditable, { capture: true });
             this.addDomListener(this.document, "pointerdown", focusEditable, { capture: true });
             this.addDomListener(document, "pointerdown", unFocusEditable, { capture: true });
         }
@@ -264,6 +278,19 @@ export class SelectionPlugin extends Plugin {
         this.activeSelection = this.makeActiveSelection();
     }
 
+    onTripleClick(ev) {
+        const selectionData = this.getSelectionData();
+        if (selectionData.documentSelectionIsInEditable) {
+            const { documentSelection } = selectionData;
+            const block = closestBlock(documentSelection.anchorNode);
+            const [anchorNode, anchorOffset] = getDeepestPosition(block, 0);
+            const [focusNode, focusOffset] = getDeepestPosition(block, nodeSize(block));
+            this.setSelection({ anchorNode, anchorOffset, focusNode, focusOffset });
+            ev.preventDefault();
+            return;
+        }
+    }
+
     /**
      * Update the active selection to the current selection in the editor.
      */
@@ -271,6 +298,31 @@ export class SelectionPlugin extends Plugin {
         this.previousActiveSelection = this.activeSelection;
         // getSelectionData sets this.activeSelection to the current selection
         const selectionData = this.getSelectionData();
+        if (selectionData.documentSelectionIsInEditable && this.correctDoubleClick) {
+            this.correctDoubleClick = false;
+            const { anchorNode, anchorOffset, focusNode } = this.activeSelection;
+            const anchorElement = closestElement(anchorNode);
+            // Allow editing the text of a link after "double click" on the last word of said link.
+            // This is done by correcting the selection focus inside of the link
+            if (
+                anchorElement.tagName === "A" &&
+                anchorNode !== focusNode &&
+                focusNode.previousSibling === anchorElement
+            ) {
+                const anchorElementLength = anchorElement.childNodes.length;
+
+                // Due to the ZWS added around links we can always expect
+                // the last childNode to be a ZWS in its own textNode.
+                // therefore we can safely set the selection focus before last node.
+                const newSelection = {
+                    anchorNode: anchorNode,
+                    anchorOffset: anchorOffset,
+                    focusNode: anchorElement,
+                    focusOffset: anchorElementLength - 1,
+                };
+                return this.setSelection(newSelection);
+            }
+        }
         if (this.fixSelectionOnEditableRoot(selectionData)) {
             return;
         }
@@ -529,6 +581,7 @@ export class SelectionPlugin extends Plugin {
         if (!this.validateSelection({ anchorNode, anchorOffset, focusNode, focusOffset })) {
             return null;
         }
+        const restore = this.preserveTextareaSelections();
         const isCollapsed = anchorNode === focusNode && anchorOffset === focusOffset;
         [focusNode, focusOffset] = normalizeSelfClosingElement(focusNode, focusOffset, "right");
         [anchorNode, anchorOffset] = isCollapsed
@@ -573,8 +626,55 @@ export class SelectionPlugin extends Plugin {
                 });
             }
         }
+        restore();
 
         return this.activeSelection;
+    }
+
+    /**
+     * Take the selections in all `<textarea>` elements in the editable and
+     * return a function that restores them.
+     *
+     * @returns {() => void}
+     */
+    preserveTextareaSelections() {
+        const selections = [...this.editable.querySelectorAll("textarea")].map((textarea) => ({
+            textarea,
+            start: textarea.selectionStart,
+            end: textarea.selectionEnd,
+            direction: textarea.selectionDirection,
+        }));
+        return () => {
+            if (
+                this.activeSelection?.isCollapsed &&
+                this.activeSelection.anchorNode?.nodeName === "TEXTAREA"
+            ) {
+                // If a textarea is targeted, focus it so its selection is active.
+                this.activeSelection.anchorNode.focus();
+            }
+            for (const { textarea, start, end, direction } of selections) {
+                textarea.setSelectionRange(start, end, direction);
+            }
+        };
+    }
+
+    /**
+     * Take the current active element and return a function that restores the
+     * focus in it if its content is editable.
+     *
+     * @returns {() => void}
+     */
+    preserveFocus() {
+        const activeElement = this.document.activeElement;
+        return () => {
+            if (
+                activeElement &&
+                activeElement !== this.document.activeElement &&
+                this.isNodeEditable(activeElement)
+            ) {
+                activeElement.focus();
+            }
+        };
     }
 
     /**
@@ -662,7 +762,9 @@ export class SelectionPlugin extends Plugin {
         const lastLeafNode = lastLeaf(node);
         return (
             // Custom rules
-            this.getResource("fully_selected_node_predicates").some((cb) => cb(node, selection)) ||
+            this.getResource("fully_selected_node_predicates").some((cb) =>
+                cb(node, selection, range)
+            ) ||
             // Default rule
             (range.isPointInRange(firstLeafNode, 0) &&
                 range.isPointInRange(lastLeafNode, nodeSize(lastLeafNode)))
@@ -987,32 +1089,5 @@ export class SelectionPlugin extends Plugin {
             ? [start, startOffset, end, endOffset]
             : [end, endOffset, start, startOffset];
         return this.setSelection({ anchorNode, anchorOffset, focusNode, focusOffset });
-    }
-
-    /**
-     * Chrome and Safari set the selection to an undesired position on triple-click. E.g.:
-     *   Before: <p>abc</p><p>def</p>
-     *   Action: Triple-click on the first paragraph
-     *   After: <p>[abc</p><p>]def</p>
-     * This function overrides the default behavior and sets the selection
-     * around the inner boundaries of the target's block, e.g.:
-     *   <p>[abc]</p><p>def</p>
-     *
-     * This is not needed for Firefox. Moreover, Firefox does not support
-     * selection.modify with "paragraphBoundary".
-     *
-     * @param {MouseEvent} ev
-     */
-    onTripleClick(ev) {
-        if (isBrowserFirefox()) {
-            return;
-        }
-        const selection = this.document.getSelection();
-        if (!selection) {
-            return;
-        }
-        selection.modify("move", "backward", "paragraphBoundary");
-        selection.modify("extend", "forward", "paragraphBoundary");
-        ev.preventDefault();
     }
 }

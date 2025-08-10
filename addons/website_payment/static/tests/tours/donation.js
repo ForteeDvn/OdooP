@@ -19,11 +19,11 @@ registerWebsitePreviewTour(
             groupName: "Contact & Forms",
         }),
         ...clickOnSave(),
-    ],
+    ]
 );
 
-registry.category('web_tour.tours').add('donation_snippet_use', {
-    url: '/',
+registry.category("web_tour.tours").add("donation_snippet_use", {
+    url: "/",
     steps: () => [
         // -- Testing the minimum amount --
         {
@@ -50,6 +50,7 @@ registry.category('web_tour.tours').add('donation_snippet_use', {
             content: "Donate with custom amount set",
             trigger: ".s_donation_donate_btn",
             run: "click",
+            expectUnloadPage: true,
         },
         {
             content: "Check if custom amount radio input is selected",
@@ -129,11 +130,11 @@ registerWebsitePreviewTour(
         },
         ...changeOptionInPopover("Donation Button", "Custom Amount", "[data-action-param='slider']"),
         ...clickOnSave(),
-    ],
+    ]
 );
 
-registry.category('web_tour.tours').add('donation_snippet_use_2', {
-    url: '/',
+registry.category("web_tour.tours").add("donation_snippet_use_2", {
+    url: "/",
     steps: () => [
         {
             content: "Click on $10 button",
@@ -144,6 +145,7 @@ registry.category('web_tour.tours').add('donation_snippet_use_2', {
             content: "Donate using the selected amount",
             trigger: ".s_donation_donate_btn",
             run: "click",
+            expectUnloadPage: true,
         },
         {
             content: "Click on the 'Amount to donate' input field",
@@ -164,13 +166,13 @@ registry.category('web_tour.tours').add('donation_snippet_use_2', {
             content: "Submit the donation form",
             trigger: "button[name='o_payment_submit_button']",
             run: "click",
-        },
-        {
-            trigger: "body:contains(Your payment has been processed.)",
+            expectUnloadPage: true,
         },
         {
             content: "Verify that the amount displayed is 67",
-            trigger: 'span.oe_currency_value:contains("67.00")',
+            trigger:
+                'body:contains(Your payment has been processed.) span.oe_currency_value:contains("67.00")',
+            expectUnloadPage: true,
         },
         {
             trigger: "[name=o_payment_status_alert]:contains(thank you!)",

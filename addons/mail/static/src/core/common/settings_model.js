@@ -1,5 +1,5 @@
+import { hasHardwareAcceleration } from "@mail/utils/common/misc";
 import { _t } from "@web/core/l10n/translation";
-import { sprintf } from "@web/core/utils/strings";
 import { browser } from "@web/core/browser/browser";
 import { fields, Record } from "./record";
 import { debounce } from "@web/core/utils/timing";
@@ -57,11 +57,12 @@ export class Settings extends Record {
             }
         },
     });
-    mute_until_dt = fields.Datetime();
 
     // Voice settings
     // DeviceId of the audio input selected by the user
     audioInputDeviceId = "";
+    audioOutputDeviceId = "";
+    cameraInputDeviceId = "";
     use_push_to_talk = false;
     voice_active_duration = 200;
     volumes = fields.Many("Volume");
@@ -77,6 +78,15 @@ export class Settings extends Record {
     edgeBlurAmount = 10;
     showOnlyVideo = false;
     useBlur = false;
+    blurPerformanceWarning = fields.Attr(false, {
+        compute() {
+            const rtc = this.store.rtc;
+            if (!rtc || !this.useBlur) {
+                return false;
+            }
+            return this.useBlur && rtc.state?.cameraTrack && !hasHardwareAcceleration();
+        },
+    });
 
     logRtc = false;
     /**
@@ -89,6 +99,16 @@ export class Settings extends Record {
         };
         if (this.audioInputDeviceId) {
             constraints.deviceId = this.audioInputDeviceId;
+        }
+        return constraints;
+    }
+
+    get cameraConstraints() {
+        const constraints = {
+            width: 1280,
+        };
+        if (this.cameraInputDeviceId) {
+            constraints.deviceId = this.cameraInputDeviceId;
         }
         return constraints;
     }
@@ -148,7 +168,7 @@ export class Settings extends Record {
     getMuteUntilText(dt) {
         if (dt) {
             return dt.year <= luxon.DateTime.now().year + 2
-                ? sprintf(_t(`Until %s`), dt.toLocaleString(luxon.DateTime.DATETIME_MED))
+                ? _t(`Until %s`, dt.toLocaleString(luxon.DateTime.DATETIME_MED))
                 : _t("Until I turn it back on");
         }
         return undefined;
@@ -185,6 +205,26 @@ export class Settings extends Record {
         browser.localStorage.setItem("mail_user_setting_audio_input_device_id", audioInputDeviceId);
     }
     /**
+     * @param {String} audioOutputDeviceId
+     */
+    async setAudioOutputDevice(audioOutputDeviceId) {
+        this.audioOutputDeviceId = audioOutputDeviceId;
+        browser.localStorage.setItem(
+            "mail_user_setting_audio_output_device_id",
+            audioOutputDeviceId
+        );
+    }
+    /**
+     * @param {String} cameraInputDeviceId
+     */
+    async setCameraInputDevice(cameraInputDeviceId) {
+        this.cameraInputDeviceId = cameraInputDeviceId;
+        browser.localStorage.setItem(
+            "mail_user_setting_camera_input_device_id",
+            cameraInputDeviceId
+        );
+    }
+    /**
      * @param {string} value
      */
     setDelayValue(value) {
@@ -212,7 +252,7 @@ export class Settings extends Record {
      * @param {number} param0.volume
      */
     async saveVolumeSetting({ partnerId, guestId, volume }) {
-        if (this.store.self.type !== "partner") {
+        if (!this.store.self_partner) {
             return;
         }
         const key = `${partnerId}_${guestId}`;
@@ -304,6 +344,12 @@ export class Settings extends Record {
         this.audioInputDeviceId = browser.localStorage.getItem(
             "mail_user_setting_audio_input_device_id"
         );
+        this.audioOutputDeviceId = browser.localStorage.getItem(
+            "mail_user_setting_audio_output_device_id"
+        );
+        this.cameraInputDeviceId = browser.localStorage.getItem(
+            "mail_user_setting_camera_input_device_id"
+        );
         this.showOnlyVideo =
             browser.localStorage.getItem("mail_user_setting_show_only_video") === "true";
         this.useBlur = browser.localStorage.getItem("mail_user_setting_use_blur") === "true";
@@ -356,7 +402,7 @@ export class Settings extends Record {
      * @private
      */
     async _saveSettings() {
-        if (this.store.self.type !== "partner") {
+        if (!this.store.self_partner) {
             return;
         }
         browser.clearTimeout(this.globalSettingsTimeout);

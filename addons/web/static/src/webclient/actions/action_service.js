@@ -36,12 +36,7 @@ import { exprToBoolean } from "@web/core/utils/strings";
 
 class BlankComponent extends Component {
     static props = ["onMounted", "withControlPanel", "*"];
-    static template = xml`
-        <ControlPanel display="{disableDropdown: true}" t-if="props.withControlPanel and !env.isSmall">
-            <t t-set-slot="layout-buttons">
-                <button class="btn btn-primary invisible"> empty </button>
-            </t>
-        </ControlPanel>`;
+    static template = "web.BlankComponent";
     static components = { ControlPanel };
 
     setup() {
@@ -355,7 +350,7 @@ export function makeActionManager(env, router = _router) {
                     action_id: actionRequest,
                     context: ctx,
                 },
-                { cached: true }
+                { cache: { type: "disk" } }
             );
             if (action.help) {
                 action.help = markup(action.help);
@@ -509,7 +504,6 @@ export function makeActionManager(env, router = _router) {
                 }
             } else {
                 // The action to load isn't the current one => executes it
-                context.params = state;
                 Object.assign(options, {
                     additionalContext: context,
                     viewType: state.resId ? "form" : state.view_type,
@@ -749,6 +743,7 @@ export function makeActionManager(env, router = _router) {
             config: {
                 actionId: action.id,
                 actionName: action.name,
+                cache: action.cache,
                 actionType: "ir.actions.act_window",
                 embeddedActions,
                 parentActionId,
@@ -876,6 +871,7 @@ export function makeActionManager(env, router = _router) {
                 env.bus.trigger("WEBCLIENT:LOAD_DEFAULT_APP");
             }
         };
+        controller.config.isReloadingController = controller === controllerStack.at(-1);
 
         class ControllerComponent extends Component {
             static template = ControllerComponentTemplate;
@@ -1031,6 +1027,7 @@ export function makeActionManager(env, router = _router) {
             if (size) {
                 actionDialogProps.size = size;
             }
+            actionDialogProps.header = action.context.header ?? actionDialogProps.header;
             actionDialogProps.footer = action.context.footer ?? actionDialogProps.footer;
             const onClose = dialog?.onClose;
             delete dialog?.onClose;
@@ -1140,8 +1137,10 @@ export function makeActionManager(env, router = _router) {
         if (url && !(url.startsWith("http") || url.startsWith("/"))) {
             url = "/" + url;
         }
-        if (action.target === "download" || action.target === "self") {
+        if (action.target === "self") {
             browser.location.assign(url);
+        } else if (action.target === "download") {
+            _openURL(url);
         } else {
             _openURL(url);
             if (action.close) {
@@ -1252,7 +1251,7 @@ export function makeActionManager(env, router = _router) {
         const clientAction = actionRegistry.get(action.tag);
         action.path ||= clientAction.path;
         if (clientAction.prototype instanceof Component) {
-            if (action.target !== "new") {
+            if (action.target !== "new" && !options.newWindow) {
                 const canProceed = await clearUncommittedChanges(env);
                 if (!canProceed) {
                     return;
@@ -1261,10 +1260,11 @@ export function makeActionManager(env, router = _router) {
                     action.target = clientAction.target;
                 }
             }
+            const props = clientAction.extractProps?.(action) || {};
             const controller = _makeController({
                 Component: clientAction,
                 action,
-                ..._getActionInfo(action, options.props),
+                ..._getActionInfo(action, { ...props, ...options.props }),
             });
             controller.displayName ||= clientAction.displayName?.toString() || "";
             return _updateUI(controller, options);
@@ -1408,7 +1408,7 @@ export function makeActionManager(env, router = _router) {
             case "ir.actions.act_url":
                 return _executeActURLAction(action, options);
             case "ir.actions.act_window":
-                if (action.target !== "new") {
+                if (action.target !== "new" && !options.newWindow) {
                     const canProceed = await clearUncommittedChanges(env);
                     if (!canProceed) {
                         return new Promise(() => {});
@@ -1509,11 +1509,10 @@ export function makeActionManager(env, router = _router) {
             throw new InvalidButtonParamsError("Missing type for doActionButton request");
         }
         if (!isEmbeddedAction && action.embedded_action_ids?.length) {
-            const embeddedActionsOrder = JSON.parse(
-                browser.localStorage.getItem(
-                    `orderEmbedded${action.id}+${params.resId || ""}+${user.userId}`
-                )
-            );
+            const embeddedActionsKey = `${action.id}+${params.resId || ""}`;
+            const embeddedActionsOrder =
+                user.settings.embedded_actions_config_ids?.[embeddedActionsKey]
+                    ?.embedded_actions_order;
             const embeddedActionId = embeddedActionsOrder?.[0];
             const embeddedAction = action.embedded_action_ids?.find(
                 (embeddedAction) => embeddedAction.id === embeddedActionId
@@ -1627,9 +1626,11 @@ export function makeActionManager(env, router = _router) {
                 view,
             });
 
-        const canProceed = await clearUncommittedChanges(env);
-        if (!canProceed) {
-            return;
+        if (!newWindow) {
+            const canProceed = await clearUncommittedChanges(env);
+            if (!canProceed) {
+                return;
+            }
         }
 
         Object.assign(

@@ -1,7 +1,5 @@
-# -*- coding: utf-8 -*-
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
-import base64
 import werkzeug
 import werkzeug.exceptions
 import werkzeug.urls
@@ -12,8 +10,11 @@ from dateutil.relativedelta import relativedelta
 from operator import itemgetter
 
 from odoo import _, fields, http, tools
+from odoo.fields import Domain
 from odoo.http import request
-from odoo.osv import expression
+from odoo.tools.translate import LazyTranslate
+
+_lt = LazyTranslate(__name__)
 
 
 class WebsiteProfile(http.Controller):
@@ -75,7 +76,6 @@ class WebsiteProfile(http.Controller):
             'user': user,
             'main_object': user,
             'is_profile_page': True,
-            'edit_button_url_param': '',
         }
 
     @http.route([
@@ -106,43 +106,24 @@ class WebsiteProfile(http.Controller):
 
     # Edit Profile
     # ---------------------------------------------------
-    @http.route('/profile/edit', type='http', auth="user", website=True)
-    def view_user_profile_edition(self, **kwargs):
-        user_id = int(kwargs.get('user_id', 0))
-        countries = request.env['res.country'].search([])
-        if user_id and request.env.user.id != user_id and request.env.user._is_admin():
-            user = request.env['res.users'].browse(user_id)
-            values = self._prepare_user_values(searches=kwargs, user=user, is_public_user=False)
-        else:
-            values = self._prepare_user_values(searches=kwargs)
-        values.update({
-            'email_required': kwargs.get('email_required'),
-            'countries': countries,
-            'url_param': kwargs.get('url_param'),
-        })
-        return request.render("website_profile.user_profile_edit_main", values)
-
     def _profile_edition_preprocess_values(self, user, **kwargs):
         values = {
             'name': kwargs.get('name'),
             'website': kwargs.get('website'),
             'email': kwargs.get('email'),
             'city': kwargs.get('city'),
-            'country_id': int(kwargs.get('country')) if kwargs.get('country') else False,
-            'website_description': kwargs.get('description'),
+            'country_id': kwargs.get('country_id'),
+            'website_description': kwargs.get('website_description'),
         }
 
-        if 'clear_image' in kwargs:
-            values['image_1920'] = False
-        elif kwargs.get('ufile'):
-            image = kwargs.get('ufile').read()
-            values['image_1920'] = base64.b64encode(image)
+        if 'image_1920' in kwargs:
+            values['image_1920'] = kwargs.get('image_1920')
 
-        if request.uid == user.id:  # the controller allows to edit only its own privacy settings; use partner management for other cases
-            values['website_published'] = kwargs.get('website_published') == 'True'
+        if request.env.uid == user.id:  # the controller allows to edit only its own privacy settings; use partner management for other cases
+            values['website_published'] = kwargs.get('website_published')
         return values
 
-    @http.route('/profile/user/save', type='http', auth="user", methods=['POST'], website=True)
+    @http.route('/profile/user/save', type='jsonrpc', auth='user', methods=['POST'], website=True)
     def save_edited_profile(self, **kwargs):
         user_id = int(kwargs.get('user_id', 0))
         if user_id and request.env.user.id != user_id and request.env.user._is_admin():
@@ -152,10 +133,6 @@ class WebsiteProfile(http.Controller):
         values = self._profile_edition_preprocess_values(user, **kwargs)
         whitelisted_values = {key: values[key] for key in sorted(user._self_accessible_fields()[1]) if key in values}
         user.write(whitelisted_values)
-        if kwargs.get('url_param'):
-            return request.redirect("/profile/user/%d?%s" % (user.id, kwargs['url_param']))
-        else:
-            return request.redirect("/profile/user/%d" % user.id)
 
     # Ranks and Badges
     # ---------------------------------------------------
@@ -163,9 +140,9 @@ class WebsiteProfile(http.Controller):
         """
         Hook for other modules to restrict the badges showed on profile page, depending of the context
         """
-        domain = [('website_published', '=', True)]
+        domain = Domain('website_published', '=', True)
         if 'badge_category' in kwargs:
-            domain = expression.AND([[('challenge_ids.challenge_category', '=', kwargs.get('badge_category'))], domain])
+            domain = Domain('challenge_ids.challenge_category', '=', kwargs.get('badge_category')) & domain
         return domain
 
     def _prepare_ranks_badges_values(self, **kwargs):
@@ -186,7 +163,7 @@ class WebsiteProfile(http.Controller):
         })
         return values
 
-    @http.route('/profile/ranks_badges', type='http', auth="public", website=True, sitemap=True, readonly=True)
+    @http.route('/profile/ranks_badges', type='http', auth="public", website=True, sitemap=True, readonly=True, list_as_website_content=_lt("Ranks and Badges"))
     def view_ranks_badges(self, **kwargs):
         values = self._prepare_ranks_badges_values(**kwargs)
         return request.render("website_profile.rank_badge_main", values)
@@ -208,7 +185,7 @@ class WebsiteProfile(http.Controller):
         return user_values
 
     @http.route(['/profile/users',
-                 '/profile/users/page/<int:page>'], type='http', auth="public", website=True, sitemap=True, readonly=True)
+                 '/profile/users/page/<int:page>'], type='http', auth="public", website=True, sitemap=True, readonly=True, list_as_website_content=_lt("User Profiles"))
     def view_all_users_page(self, page=1, **kwargs):
         User = request.env['res.users']
         dom = [('karma', '>', 1), ('website_published', '=', True)]
@@ -221,7 +198,7 @@ class WebsiteProfile(http.Controller):
             'group_by': group_by or 'all',
         }
         if search_term:
-            dom = expression.AND([['|', ('name', 'ilike', search_term), ('partner_id.commercial_company_name', 'ilike', search_term)], dom])
+            dom = Domain.AND([['|', ('name', 'ilike', search_term), ('partner_id.commercial_company_name', 'ilike', search_term)], dom])
 
         user_count = User.sudo().search_count(dom)
         my_user = request.env.user
@@ -248,7 +225,7 @@ class WebsiteProfile(http.Controller):
 
             if my_user.website_published and my_user.karma and my_user.id not in users.ids:
                 # Need to keep the dom to search only for users that appear in the ranking page
-                current_user = User.sudo().search(expression.AND([[('id', '=', my_user.id)], dom]))
+                current_user = User.sudo().search(Domain.AND([[('id', '=', my_user.id)], dom]))
                 if current_user:
                     current_user_values = self._prepare_all_users_values(current_user)[0]
 

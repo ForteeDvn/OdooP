@@ -29,6 +29,11 @@ class TestSalePurchaseStockFlow(TransactionCase):
                 'partner_id': cls.vendor.id,
             })],
         })
+        cls.mto_product_without_seller = cls.env['product.product'].create({
+            'name': 'SuperProduct',
+            'is_storable': True,
+            'route_ids': [Command.set((cls.mto_route + cls.buy_route).ids)],
+        })
         cls.warehouse = cls.env['stock.warehouse'].create({
             'name': 'Other Warehouse',
             'code': 'OTH',
@@ -218,15 +223,26 @@ class TestSalePurchaseStockFlow(TransactionCase):
             ],
         })
         so.action_confirm()
+        self.assertEqual(so.delivery_count, 1)
         delivery = so.picking_ids
+        # Both moves should have the procure_method set to 'make_to_order', as the products follow the MTO route
+        self.assertEqual(delivery.move_ids.mapped('procure_method'), ['make_to_order', 'make_to_order'])
+        # Since the products have two different vendors, two purchase orders should be created.
+        self.assertEqual(so.purchase_order_count, 2)
         po_2 = self.env['purchase.order'].search([('partner_id', '=', vendor_2.id)])
         po_2.button_cancel()
+        # As one PO has been canceled, one of the moves should switch to MTS, while the other should remain in MTO.
+        self.assertEqual(delivery.move_ids.mapped('procure_method'), ['make_to_order', 'make_to_stock'])
         line_2 = so.order_line.filtered(lambda sol: sol.product_id == product_2)
+        # Updating the SO line should trigger another delivery, as the product in the first picking is in MTS and not in MTO
         line_2.product_uom_qty = 0
-        self.assertEqual(delivery, so.picking_ids)
+        self.assertEqual(so.delivery_count, 2)
         self.assertRecordValues(delivery.move_ids, [
             {'product_id': product_1.id, 'product_uom_qty': 1.0},
-            {'product_id': product_2.id, 'product_uom_qty': 0.0},
+            {'product_id': product_2.id, 'product_uom_qty': 1.0},
+        ])
+        self.assertRecordValues(so.picking_ids[1].move_ids, [
+            {'product_id': product_2.id, 'product_uom_qty': 1.0},
         ])
 
     def test_mto_cancel_reset_to_quotation_and_update(self):
@@ -283,7 +299,6 @@ class TestSalePurchaseStockFlow(TransactionCase):
         wh.delivery_steps = 'pick_ship'
         product = self.mto_product
         in_move = self.env['stock.move'].create({
-            'name': 'in move',
             'product_id': product.id,
             'product_uom_qty': 2,
             'product_uom': product.uom_id.id,
@@ -336,3 +351,95 @@ class TestSalePurchaseStockFlow(TransactionCase):
         sale_order.action_confirm()
         self.assertFalse(sale_order.order_line.move_ids.move_orig_ids)
         self.assertEqual(sale_order.order_line.move_ids.state, 'confirmed')
+
+    def test_reservation_on_mto_product_after_po_cancellation(self):
+        """Test that a reservation can be made on an MTO product after its purchase order is cancelled.
+        - Create a sale order with two MTO products: one with a seller and one without.
+        - Confirm the SO: only the product with a vendor should trigger a purchase order.
+        - Cancel the generated purchase order.
+        - The MTO product should switch to MTS (Make to Stock), allowing reservation.
+        """
+        sale_order = self.env['sale.order'].create({
+            'partner_id': self.customer.id,
+            'order_line': [
+                Command.create({
+                    'product_id': self.mto_product.id,
+                    'product_uom_qty': 1,
+                }),
+                Command.create({
+                    'product_id': self.mto_product_without_seller.id,
+                    'product_uom_qty': 1,
+                }),
+            ],
+        })
+        sale_order.action_confirm()
+        self.assertEqual(sale_order.state, 'sale')
+        self.assertEqual(sale_order.picking_ids.state, 'waiting')
+
+        mto_move = sale_order.picking_ids.move_ids.filtered(lambda m: m.product_id == self.mto_product)
+        self.assertEqual(mto_move.quantity, 0)
+        self.assertEqual(mto_move.procure_method, 'make_to_order')
+        # As the MTO product has no seller, it should be switched to MTS
+        mto_move_without_seller = sale_order.picking_ids.move_ids - mto_move
+        self.assertEqual(mto_move_without_seller.quantity, 0)
+        self.assertEqual(mto_move_without_seller.procure_method, 'make_to_stock')
+        # Cancel the purchase order related to the MTO product
+        purchase_order = sale_order._get_purchase_orders()
+        self.assertEqual(purchase_order.state, 'draft')
+        purchase_order.button_cancel()
+        self.assertEqual(purchase_order.state, 'cancel')
+        # The MTO product should now be in MTS
+        self.assertEqual(sale_order.picking_ids.move_ids.mapped('procure_method'), ['make_to_stock', 'make_to_stock'])
+        # update the quantity on hand of the MTO product
+        self.env['stock.quant']._update_available_quantity(self.mto_product, sale_order.picking_ids.move_ids.location_id, 1)
+        sale_order.picking_ids.action_assign()
+        self.assertEqual(mto_move.quantity, 1)
+        self.assertEqual(mto_move.procure_method, 'make_to_stock')
+
+    def test_purchase_order_uom(self):
+        fuzzy_drink = self.env['product.product'].create({
+            'name': 'Fuzzy Drink',
+            'is_storable': True,
+            'route_ids': [Command.set((self.mto_route + self.buy_route).ids)],
+            'uom_id': self.env.ref('uom.product_uom_unit').id,
+            'seller_ids': [Command.create({
+                'partner_id': self.vendor.id,
+                'product_uom_id': self.env.ref('uom.product_uom_unit').id,
+                'price': 1,
+            }),
+            Command.create({
+                'partner_id': self.vendor.id,
+                'product_uom_id': self.env.ref('uom.product_uom_pack_6').id,
+                'min_qty': 2,
+                'price': 5,
+            })],
+        })
+        so = self.env['sale.order'].create({
+            'partner_id': self.customer.id,
+            'order_line': [Command.create({
+                'name': fuzzy_drink.name,
+                'product_id': fuzzy_drink.id,
+                'product_uom_qty': 10,
+                'product_uom_id': self.env.ref('uom.product_uom_unit').id,
+            })],
+        })
+        so.action_confirm()
+        po = so._get_purchase_orders()
+        self.assertEqual(po.order_line.product_uom_id, self.env.ref('uom.product_uom_unit'))
+        self.assertEqual(po.order_line.product_qty, 10)
+        self.assertEqual(po.order_line.price_unit, 1)
+        po.button_cancel()
+
+        so = so.copy({
+            'order_line': [Command.create({
+                'name': fuzzy_drink.name,
+                'product_id': fuzzy_drink.id,
+                'product_uom_qty': 15,
+                'product_uom_id': self.env.ref('uom.product_uom_unit').id,
+            })]
+        })
+        so.action_confirm()
+        po = so._get_purchase_orders()
+        self.assertEqual(po.order_line.product_uom_id, self.env.ref('uom.product_uom_pack_6'))
+        self.assertEqual(po.order_line.product_qty, 2.5)
+        self.assertEqual(po.order_line.price_unit, 5)

@@ -78,14 +78,9 @@ export class PropertiesField extends Component {
                 if (!canChangeDefinition) {
                     canChangeDefinition = await this.checkDefinitionWriteAccess();
                     if (!canChangeDefinition) {
-                        this.notification.add(
-                            _t('Oops! You cannot edit the %(parentFieldLabel)s "%(parentName)s".', {
-                                parentName: this.props.record.data[this.definitionRecordField].display_name,
-                                parentFieldLabel:
-                                    this.props.record.fields[this.definitionRecordField].string,
-                            }),
-                            { type: "warning" }
-                        );
+                        this.notification.add(this._getPropertyEditWarningText(), {
+                            type: "warning",
+                        });
                     }
                 }
                 const isInEditMode = canChangeDefinition && !this.props.readonly;
@@ -415,8 +410,12 @@ export class PropertiesField extends Component {
      *
      * @returns {string}
      */
-    generatePropertyName() {
-        return uuid();
+    generatePropertyName(propertyType) {
+        let name = uuid();
+        if (propertyType === "html") {
+            name = `${name}_html`;
+        }
+        return name;
     }
 
     /* --------------------------------------------------------
@@ -492,7 +491,7 @@ export class PropertiesField extends Component {
                 const newSeparator = {
                     type: "separator",
                     string: _t("Group %s", col + 1),
-                    name: this.generatePropertyName(),
+                    name: this.generatePropertyName("separator"),
                 };
                 newSeparators.push(newSeparator.name);
                 propertiesValues.splice(separatorIndex, 0, newSeparator);
@@ -618,7 +617,7 @@ export class PropertiesField extends Component {
         const oldType = propertiesValues[propertyIndex].type;
         const newType = propertyDefinition.type;
 
-        this._regeneratePropertyName(propertyDefinition);
+        this._regeneratePropertyName(propertyDefinition, propertiesValues[propertyIndex]);
 
         propertiesValues[propertyIndex] = propertyDefinition;
         await this.props.record.update({ [this.props.name]: propertiesValues });
@@ -647,17 +646,23 @@ export class PropertiesField extends Component {
      * @param {string} propertyName
      */
     onPropertyDelete(propertyName) {
+        let message = _t("Are you sure you want to delete this property field?") + " ";
+        if (this.definitionRecordModel !== "properties.base.definition") {
+            const parentName = this.props.record.data[this.definitionRecordField].display_name;
+            const parentFieldLabel = this.props.record.fields[this.definitionRecordField].string;
+            message += _t(
+                'It will be removed for everyone using the "%(parentName)s" %(parentFieldLabel)s.',
+                { parentName, parentFieldLabel }
+            );
+        } else {
+            message += _t("It will be removed for everyone!");
+        }
         this.popover.close();
         const dialogProps = {
             title: _t("Delete Property Field"),
-            body: _t(
-                'Are you sure you want to delete this property field? It will be removed for everyone using the "%(parentName)s" %(parentFieldLabel)s.',
-                {
-                    parentName: this.props.record.data[this.definitionRecordField].display_name,
-                    parentFieldLabel: this.props.record.fields[this.definitionRecordField].string,
-                }
-            ),
+            body: message,
             confirmLabel: _t("Delete Field"),
+            cancelLabel: _t("Discard"),
             confirm: () => {
                 const propertiesDefinitions = this.propertiesList;
                 propertiesDefinitions.find(
@@ -705,13 +710,14 @@ export class PropertiesField extends Component {
 
         this.propertiesRef.el.closest(".o_field_properties").classList.remove("o_field_invalid");
 
-        const newName = this.generatePropertyName();
+        const newName = this.generatePropertyName("char");
         propertiesDefinitions.push({
             name: newName,
             string: _t("Property %s", propertiesDefinitions.length + 1),
             type: "char",
             definition_changed: true,
         });
+        this.initialValues[newName] = { name: newName, type: "char" };
         this.openPropertyDefinition = newName;
         this.props.record.update({ [this.props.name]: propertiesDefinitions });
     }
@@ -839,27 +845,31 @@ export class PropertiesField extends Component {
      * If the type / model are the same, restore the original name to not reset the
      * children otherwise, generate a new value so all value of the record are reset.
      *
-     * @param {object} propertyDefinition
+     * @param {object} newDefinition
+     * @param {object} oldDefinition
      */
-    _regeneratePropertyName(propertyDefinition) {
-        const initialValues = this.initialValues[propertyDefinition.name];
+    _regeneratePropertyName(newDefinition, oldDefinition) {
+        const initialValues = this.initialValues[newDefinition.name];
         if (
             initialValues &&
-            propertyDefinition.type === initialValues.type &&
-            propertyDefinition.comodel === initialValues.comodel
+            newDefinition.type === initialValues.type &&
+            newDefinition.comodel === initialValues.comodel
         ) {
-            // restore the original name
-            propertyDefinition.name = initialValues.name;
-        } else if (initialValues && initialValues.name === propertyDefinition.name) {
+            // restore the original name (so the value on other records are not set to false)
+            newDefinition.name = initialValues.name;
+        } else if (
+            oldDefinition.type !== newDefinition.type ||
+            oldDefinition.model !== newDefinition.model
+        ) {
             // Generate a new name to reset all values on other records.
             // because the name has been changed on the definition,
             // the old name on others record won't match the name on the definition
             // and the python field will just ignore the old value.
             // Store the new generated name to be able to restore it
             // if needed.
-            const newName = this.generatePropertyName();
+            const newName = this.generatePropertyName(newDefinition.type);
             this.initialValues[newName] = initialValues;
-            propertyDefinition.name = newName;
+            newDefinition.name = newName;
         }
     }
 
@@ -954,6 +964,7 @@ export class PropertiesField extends Component {
             isNewlyCreated: isNewlyCreated,
             propertyIndex: propertyIndex,
             propertiesSize: propertiesList.length,
+            record: this.props.record,
             ...this.additionalPropertyDefinitionProps,
         });
     }
@@ -989,6 +1000,17 @@ export class PropertiesField extends Component {
         if (separator) {
             this._unfoldSeparators([separator.name], true);
         }
+    }
+
+    /**
+     * Returns the text for the warning raised in the "PROPERTY_FIELD:EDIT"
+     * bus event, if the PropertiesField component cannot enter edit mode.
+     */
+    _getPropertyEditWarningText() {
+        return _t('Oops! You cannot edit the %(parentFieldLabel)s "%(parentName)s".', {
+            parentName: this.props.record.data[this.definitionRecordField].display_name,
+            parentFieldLabel: this.props.record.fields[this.definitionRecordField].string,
+        });
     }
 }
 

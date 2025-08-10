@@ -3,21 +3,25 @@ import { withSequence } from "@html_editor/utils/resource";
 import { _t } from "@web/core/l10n/translation";
 import { isElementInViewport } from "@html_builder/utils/utils";
 import { isRemovable } from "./remove_plugin";
-import { isMovable } from "./move_plugin";
+import { BuilderAction } from "@html_builder/core/builder_action";
 
 const clonableSelector = "a.btn:not(.oe_unremovable)";
 
 export function isClonable(el) {
-    return el.matches(clonableSelector) || (isRemovable(el) && isMovable(el));
+    // TODO and isDraggable
+    return el.matches(clonableSelector) || isRemovable(el);
 }
 
 export class ClonePlugin extends Plugin {
     static id = "clone";
-    static dependencies = ["history", "builder-options"];
+    static dependencies = ["history", "builderOptions"];
     static shared = ["cloneElement"];
 
     resources = {
-        builder_actions: this.getActions(),
+        builder_actions: {
+            // Maybe rename cloneItem ?
+            CloneItemAction,
+        },
         get_overlay_buttons: withSequence(2, {
             getButtons: this.getActiveOverlayButtons.bind(this),
         }),
@@ -28,7 +32,7 @@ export class ClonePlugin extends Plugin {
             // }
         ],
         on_cloned_handlers: [
-            // ({ cloneEl: cloneEl, originalEl: el }) => {
+            // async ({ cloneEl: cloneEl, originalEl: el }) => {
             //     called after an element was cloned and inserted in the DOM
             // }
         ],
@@ -40,23 +44,6 @@ export class ClonePlugin extends Plugin {
         this.ignoredAttrs = new Set(this.getResource("system_attributes"));
     }
 
-    getActions() {
-        return {
-            // TODO maybe rename to cloneItem ?
-            addItem: {
-                apply: ({
-                    editingElement,
-                    params: { mainParam: itemSelector },
-                    value: position,
-                }) => {
-                    const itemEl = editingElement.querySelector(itemSelector);
-                    this.cloneElement(itemEl, { position, scrollToClone: true });
-                    this.dependencies.history.addStep();
-                },
-            },
-        };
-    }
-
     getActiveOverlayButtons(target) {
         if (!isClonable(target)) {
             this.overlayTarget = null;
@@ -64,13 +51,13 @@ export class ClonePlugin extends Plugin {
         }
         const buttons = [];
         this.overlayTarget = target;
-        const disabledReason = this.dependencies["builder-options"].getCloneDisabledReason(target);
+        const disabledReason = this.dependencies["builderOptions"].getCloneDisabledReason(target);
         buttons.push({
             class: "o_snippet_clone fa fa-clone",
             title: _t("Duplicate"),
             disabledReason,
-            handler: () => {
-                this.cloneElement(this.overlayTarget, { activateClone: false });
+            handler: async () => {
+                await this.cloneElement(this.overlayTarget, { activateClone: false });
                 this.dependencies.history.addStep();
             },
         });
@@ -90,7 +77,10 @@ export class ClonePlugin extends Plugin {
      *     the active ones, false otherwise
      * @returns {HTMLElement}
      */
-    cloneElement(el, { position = "afterend", scrollToClone = false, activateClone = true } = {}) {
+    async cloneElement(
+        el,
+        { position = "afterend", scrollToClone = false, activateClone = true } = {}
+    ) {
         this.dispatchTo("on_will_clone_handlers", { originalEl: el });
         const cloneEl = el.cloneNode(true);
         this.cleanElement(cloneEl); // TODO check that
@@ -98,7 +88,7 @@ export class ClonePlugin extends Plugin {
 
         // Update the containers if required.
         if (activateClone) {
-            this.dependencies["builder-options"].updateContainers(cloneEl);
+            this.dependencies.builderOptions.setNextTarget(cloneEl);
         }
 
         // Scroll to the clone if required and if it is not visible.
@@ -106,7 +96,10 @@ export class ClonePlugin extends Plugin {
             cloneEl.scrollIntoView({ behavior: "smooth", block: "center" });
         }
 
-        this.dispatchTo("on_cloned_handlers", { cloneEl: cloneEl, originalEl: el });
+        for (const onCloned of this.getResource("on_cloned_handlers")) {
+            await onCloned({ cloneEl, originalEl: el });
+        }
+
         return cloneEl;
     }
 
@@ -121,5 +114,15 @@ export class ClonePlugin extends Plugin {
                 el.removeAttribute(ignoredAttr)
             );
         });
+    }
+}
+
+export class CloneItemAction extends BuilderAction {
+    static id = "addItem";
+    static dependencies = ["clone", "history"];
+    async apply({ editingElement, params: { mainParam: itemSelector }, value: position }) {
+        const itemEl = editingElement.querySelector(itemSelector);
+        await this.dependencies.clone.cloneElement(itemEl, { position, scrollToClone: true });
+        this.dependencies.history.addStep();
     }
 }

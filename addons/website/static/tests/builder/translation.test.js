@@ -1,12 +1,12 @@
 import { Builder } from "@html_builder/builder";
-import { WebsiteBuilder } from "@website/client_actions/website_preview/website_builder_action";
 import { EditWebsiteSystrayItem } from "@website/client_actions/website_preview/edit_website_systray_item";
 import { setContent, setSelection } from "@html_editor/../tests/_helpers/selection";
 import { insertText } from "@html_editor/../tests/_helpers/user_actions";
-import { expect, test } from "@odoo/hoot";
+import { beforeEach, describe, expect, test } from "@odoo/hoot";
 import { animationFrame, manuallyDispatchProgrammaticEvent, queryAllTexts } from "@odoo/hoot-dom";
 import { contains, mockService, onRpc, patchWithCleanup } from "@web/../tests/web_test_helpers";
 import { defineWebsiteModels, invisibleEl, setupWebsiteBuilder } from "./website_helpers";
+import { expectElementCount } from "@html_editor/../tests/_helpers/ui_expectations";
 
 defineWebsiteModels();
 
@@ -18,13 +18,18 @@ const websiteServiceInTranslateMode = {
             translatable: true,
             defaultLangName: "English (US)",
         },
+        default_lang_id: {
+            code: "en_US",
+        },
     },
     // Minimal context to avoid crashes.
     context: { showNewContentModal: false },
-    websites: [{
-        id: 1,
-        metadata: {},
-    }],
+    websites: [
+        {
+            id: 1,
+            metadata: {},
+        },
+    ],
 };
 
 test("systray in translate mode", async () => {
@@ -37,6 +42,9 @@ test("systray in translate mode", async () => {
                     translatable: true,
                     defaultLangName: "English (US)",
                 },
+                default_lang_id: {
+                    code: "en_US",
+                },
             };
         },
     });
@@ -48,10 +56,10 @@ test("systray in translate mode", async () => {
 
 test("snippets menu in translate mode", async () => {
     await setupSidebarBuilderForTranslation({ websiteContent: `<h1> Homepage </h1>` });
-    expect(".o-snippets-tabs button:contains('BLOCKS')").toHaveAttribute("disabled");
+    expect(".o-snippets-tabs button:contains('Add')").toHaveAttribute("disabled");
     expect(".o-snippets-tabs button:contains('THEME')").toHaveAttribute("disabled");
-    expect(".o-snippets-tabs button:contains('CUSTOMIZE')").toHaveClass("active");
-    expect(".o-snippets-tabs button:contains('CUSTOMIZE')").not.toHaveAttribute("disabled");
+    expect(".o-snippets-tabs button:contains('Edit')").toHaveClass("active");
+    expect(".o-snippets-tabs button:contains('Edit')").not.toHaveAttribute("disabled");
 });
 
 test("invisible elements in translate mode", async () => {
@@ -59,6 +67,16 @@ test("invisible elements in translate mode", async () => {
     expect(
         ".o_we_invisible_el_panel  .o_we_invisible_entry:contains('Invisible Element')"
     ).toHaveCount(1);
+});
+
+test("show invisible elements in translate mode", async () => {
+    await setupSidebarBuilderForTranslation({ websiteContent: invisibleEl });
+
+    expect(":iframe .o_snippet_invisible").toHaveAttribute("data-invisible", "1");
+    await contains(
+        ".o_we_invisible_el_panel  .o_we_invisible_entry:contains('Invisible Element') i.fa-eye-slash"
+    ).click();
+    expect(":iframe .o_snippet_invisible").not.toHaveAttribute("data-invisible");
 });
 
 test("translate text", async () => {
@@ -69,7 +87,7 @@ test("translate text", async () => {
         return true;
     });
     const { getEditor } = await setupSidebarBuilderForTranslation({
-        websiteContent: getTranslateEditable("Hello"),
+        websiteContent: getTranslateEditable({ inWrap: "Hello" }),
     });
     const editor = getEditor();
     const textNode = editor.editable.querySelector("span").firstChild;
@@ -82,10 +100,10 @@ test("translate text", async () => {
 
 test("add text in translate mode do not split", async () => {
     const { getEditor } = await setupSidebarBuilderForTranslation({
-        websiteContent: getTranslateEditable("Hello"),
+        websiteContent: getTranslateEditable({ inWrap: "Hello" }),
     });
     const editor = getEditor();
-    setContent(editor.editable.querySelector("#wrap"), getTranslateEditable("Hello[]"));
+    setContent(editor.editable.querySelector("#wrap"), getTranslateEditable({ inWrap: "Hello[]" }));
     // Event trigger when you press "Enter" => create a new paragraph
     await manuallyDispatchProgrammaticEvent(editor.editable, "beforeinput", {
         inputType: "insertParagraph",
@@ -122,7 +140,7 @@ test("translate attribute", async () => {
     onRpc("ir.ui.view", "save", ({ args }) => true);
     await setupSidebarBuilderForTranslation({
         websiteContent: `
-            <img src="/web/image/website.s_text_image_default_image" class="img img-fluid mx-auto rounded o_editable" loading="lazy" title="<span data-oe-model=&quot;ir.ui.view&quot; data-oe-id=&quot;544&quot; data-oe-field=&quot;arch_db&quot; data-oe-translation-state=&quot;to_translate&quot; data-oe-translation-source-sha=&quot;sourceSha&quot;>title</span>" style="" contenteditable="false"></img>
+            <img src="/web/image/website.s_text_image_default_image" class="img img-fluid mx-auto rounded o_editable" loading="lazy" title="<span data-oe-model=&quot;ir.ui.view&quot; data-oe-id=&quot;544&quot; data-oe-field=&quot;arch_db&quot; data-oe-translation-state=&quot;to_translate&quot; data-oe-translation-source-sha=&quot;sourceSha&quot;>title</span>" style=""></img>
         `,
     });
     await contains(".modal .btn:contains(Ok, never show me this again)").click();
@@ -137,7 +155,7 @@ test("translate attribute", async () => {
 test("translate attribute history", async () => {
     const { getEditableContent } = await setupSidebarBuilderForTranslation({
         websiteContent: `
-            <img src="/web/image/website.s_text_image_default_image" class="img img-fluid o_editable" loading="lazy" title="<span data-oe-model=&quot;ir.ui.view&quot; data-oe-id=&quot;544&quot; data-oe-field=&quot;arch_db&quot; data-oe-translation-state=&quot;to_translate&quot; data-oe-translation-source-sha=&quot;sourceSha&quot;>title</span>" style="" contenteditable="false"></img>
+            <img src="/web/image/website.s_text_image_default_image" class="img img-fluid o_editable" loading="lazy" title="<span data-oe-model=&quot;ir.ui.view&quot; data-oe-id=&quot;544&quot; data-oe-field=&quot;arch_db&quot; data-oe-translation-state=&quot;to_translate&quot; data-oe-translation-source-sha=&quot;sourceSha&quot;>title</span>" style=""></img>
         `,
     });
     const editable = getEditableContent();
@@ -148,7 +166,7 @@ test("translate attribute history", async () => {
     const getImg = ({ titleName, translated }) =>
         `<img src="/web/image/website.s_text_image_default_image" class="img img-fluid o_editable o_translatable_attribute${
             translated ? " oe_translated" : ""
-        }" loading="lazy" title="${titleName}" style="" contenteditable="false" data-oe-translation-state="to_translate"></img>`;
+        }" loading="lazy" title="${titleName}" style="" data-oe-translation-state="to_translate"></img>`;
     expect(editable).toHaveInnerHTML(getImg({ titleName: "titre", translated: true }));
     await contains(".o-snippets-menu button.fa-undo").click();
     expect(editable).toHaveInnerHTML(getImg({ titleName: "title", translated: false }));
@@ -185,11 +203,75 @@ test("translate select", async () => {
     ]);
 });
 
-function getTranslateEditable(inWrap) {
+test("test that powerbox should not open in translate mode", async () => {
+    const { getEditor } = await setupSidebarBuilderForTranslation({
+        websiteContent: getTranslateEditable("&nbsp;"),
+    });
+    const editor = getEditor();
+    const textNode = editor.editable.querySelector("span").firstChild;
+    expect(textNode.nodeType).toBe(Node.TEXT_NODE);
+    setSelection({ anchorNode: textNode, anchorOffset: 0 });
+    await animationFrame();
+    // Simulate typing `/`
+    await insertText(editor, "/");
+    await animationFrame();
+    await expectElementCount(".o-we-powerbox", 0);
+});
+
+describe("save translation", () => {
+    beforeEach(async () => {
+        onRpc("/web_editor/field/translation/update", async (data) => {
+            const { params } = await data.json();
+            expect.step(params.translations.fr_BE);
+            return true;
+        });
+    });
+    const srcSha1 = "srcSha1";
+    const srcSha2 = "srcSha2";
+    async function modifyBothTextsAndSave(editor) {
+        await contains(".modal .btn:contains(Ok, never show me this again)").click();
+        const textFirstNode = editor.editable.querySelector(
+            `[data-oe-translation-source-sha=${srcSha1}]`
+        ).firstChild;
+        setSelection({ anchorNode: textFirstNode, anchorOffset: 1 });
+        await insertText(editor, "1");
+        const textSecondNode = editor.editable.querySelector(
+            `[data-oe-translation-source-sha=${srcSha2}]`
+        ).firstChild;
+        setSelection({ anchorNode: textSecondNode, anchorOffset: 1 });
+        await insertText(editor, "1");
+        await contains(".o-snippets-top-actions button:contains(Save)").click();
+    }
+
+    test("save translation of contents of the same view", async () => {
+        const { getEditor } = await setupSidebarBuilderForTranslation({
+            websiteContent: `${getTranslateEditable({
+                inWrap: "abc",
+                sourceSha: srcSha1,
+            })} ${getTranslateEditable({ inWrap: "def", sourceSha: srcSha2 })}`,
+        });
+        await modifyBothTextsAndSave(getEditor());
+        expect.verifySteps([{ srcSha1: "a1bc", srcSha2: "d1ef" }]);
+    });
+
+    test("save translation of contents of different views", async () => {
+        const { getEditor } = await setupSidebarBuilderForTranslation({
+            websiteContent: `${getTranslateEditable({
+                inWrap: "abc",
+                oeId: 1,
+                sourceSha: srcSha1,
+            })} ${getTranslateEditable({ inWrap: "def", oeId: 2, sourceSha: srcSha2 })}`,
+        });
+        await modifyBothTextsAndSave(getEditor());
+        expect.verifySteps([{ srcSha1: "a1bc" }, { srcSha2: "d1ef" }]);
+    });
+});
+
+function getTranslateEditable({ inWrap, oeId = "526", sourceSha = "sourceSha" }) {
     return `
         <div class="container s_allow_columns">
             <p>
-                <span data-oe-model="ir.ui.view" data-oe-id="526" data-oe-field="arch_db" data-oe-translation-state="to_translate" data-oe-translation-source-sha="sourceSha" class="o_editable">${inWrap}</span>
+                <span data-oe-model="ir.ui.view" data-oe-id="${oeId}" data-oe-field="arch_db" data-oe-translation-state="to_translate" data-oe-translation-source-sha="${sourceSha}" class="o_editable">${inWrap}</span>
             </p>
         </div>`;
 }
@@ -208,17 +290,16 @@ async function setupSidebarBuilderForTranslation(options) {
             this.websiteContext = this.websiteService.context;
         },
     });
-    patchWithCleanup(WebsiteBuilder.prototype, {
-        setup() {
-            super.setup();
-            this.translation = true;
-        },
-    });
-    const { getEditor, getEditableContent, getIframeEl, openBuilderSidebar } =
-        await setupWebsiteBuilder(websiteContent, {
+    const { getEditor, getEditableContent, openBuilderSidebar } = await setupWebsiteBuilder(
+        websiteContent,
+        {
             openEditor: false,
-        });
-    websiteServiceInTranslateMode.pageDocument = getIframeEl().contentDocument;
+            translateMode: true,
+            onIframeLoaded: (iframe) => {
+                websiteServiceInTranslateMode.pageDocument = iframe.contentDocument;
+            },
+        }
+    );
     await openBuilderSidebar();
     return { getEditor, getEditableContent };
 }

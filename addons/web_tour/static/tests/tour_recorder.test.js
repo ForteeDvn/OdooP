@@ -14,11 +14,11 @@ import { browser } from "@web/core/browser/browser";
 import {
     TOUR_RECORDER_ACTIVE_LOCAL_STORAGE_KEY,
     TourRecorder,
-} from "@web_tour/tour_service/tour_recorder/tour_recorder";
+} from "@web_tour/js/tour_recorder/tour_recorder";
 import { Component, xml } from "@odoo/owl";
 import { useAutofocus } from "@web/core/utils/hooks";
 import { WebClient } from "@web/webclient/webclient";
-import { tourRecorderState } from "@web_tour/tour_service/tour_recorder/tour_recorder_state";
+import { tourRecorderState } from "@web_tour/js/tour_recorder/tour_recorder_state";
 
 describe.current.tags("desktop");
 
@@ -279,9 +279,8 @@ test("Edit input", async () => {
 });
 
 test("Save custom tour", async () => {
-    onRpc("/web/dataset/call_kw/web_tour.tour/create", async (request) => {
-        const { params } = await request.json();
-        const tour = params.args[0][0];
+    onRpc("web_tour.tour", "create", ({ args }) => {
+        const tour = args[0][0];
         expect.step(tour.name);
         expect.step(tour.url);
         expect.step(tour.step_ids.length);
@@ -376,7 +375,7 @@ test("Selecting item in autocomplete field through Enter", async () => {
                     { label: "World", onSelect() {} },
                     { label: "Hello", onSelect() {} },
                 ],
-            }
+            },
         ];
     }
 

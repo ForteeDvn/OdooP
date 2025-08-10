@@ -38,11 +38,19 @@ export class RtcSession extends Record {
 
     // Server data
     channel_member_id = fields.One("discuss.channel.member", { inverse: "rtcSession" });
-    persona = fields.One("Persona", {
+    partner_id = fields.One("res.partner", {
         compute() {
-            return this.channel_member_id?.persona;
+            return this.channel_member_id?.partner_id;
         },
     });
+    guest_id = fields.One("mail.guest", {
+        compute() {
+            return this.channel_member_id?.guest_id;
+        },
+    });
+    get persona() {
+        return this.partner_id || this.guest_id;
+    }
     /** @type {boolean} */
     is_camera_on;
     /** @type {boolean} */
@@ -162,16 +170,6 @@ export class RtcSession extends Record {
         };
     }
 
-    get partnerId() {
-        const persona = this.channel_member_id?.persona;
-        return persona.type === "partner" ? persona.id : undefined;
-    }
-
-    get guestId() {
-        const persona = this.channel_member_id?.persona;
-        return persona.type === "guest" ? persona.id : undefined;
-    }
-
     /**
      * @returns {string}
      */
@@ -196,6 +194,10 @@ export class RtcSession extends Record {
     async playAudio() {
         if (!this.audioElement) {
             return;
+        }
+        if (this.store.settings.audioOutputDeviceId) {
+            // skipping, it will use the default device.
+            await this.audioElement.setSinkId(this.store.settings.audioOutputDeviceId).catch();
         }
         try {
             await this.audioElement.play();

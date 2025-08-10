@@ -1,10 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
-from urllib.parse import urljoin
 from werkzeug.exceptions import NotFound
 
+from odoo.fields import Domain
 from odoo.http import Controller, request, route
-from odoo.osv import expression
+from odoo.tools.urls import urljoin as url_join
 
 
 class GoogleMerchantCenter(Controller):
@@ -37,8 +37,8 @@ class GoogleMerchantCenter(Controller):
         # Find the pricelist by name if specified.
         if pricelist_name_ilike is not None:
             pricelist_sudo = request.env['product.pricelist'].sudo().search(
-                expression.AND([
-                    [('name', 'ilike', pricelist_name_ilike)],
+                Domain.AND([
+                    Domain('name', 'ilike', pricelist_name_ilike),
                     request.env['product.pricelist']._get_website_pricelists_domain(website),
                 ]),
                 limit=1,
@@ -52,13 +52,14 @@ class GoogleMerchantCenter(Controller):
         website_homepage = website._get_website_pages(
             [('url', '=', homepage_url), ('website_id', '!=', False)], limit=1,
         )
-        products = request.env['product.product'].search(expression.AND([
-            [('is_published', '=', True), ('type', 'in', ('consu', 'combo'))],
+        products = request.env['product.product'].search(Domain.AND([
+            Domain('is_published', '=', True),
+            Domain('type', 'in', ('consu', 'combo')),
             website.website_domain(),
         ]))
         gmc_data = {
             'title': website_homepage.website_meta_title or website.name,
-            'link': urljoin(website.get_base_url(), request.env['ir.http']._url_lang(homepage_url)),
+            'link': url_join(website.get_base_url(), request.env['ir.http']._url_lang(homepage_url)),
             'description': website_homepage.website_meta_description,
             'items': products._prepare_gmc_items(),
         }

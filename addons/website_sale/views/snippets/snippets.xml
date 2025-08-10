@@ -3,7 +3,8 @@
 
 <template id="snippets" inherit_id="website.snippets" name="e-commerce snippets">
     <xpath expr="//t[@id='sale_products_hook']" position="replace">
-        <t t-snippet="website_sale.s_dynamic_snippet_products" string="Products" group="products"/>
+        <t t-snippet="website_sale.s_dynamic_snippet_products" string="Products" group="catalog"/>
+        <t t-snippet="website_sale.s_dynamic_snippet_category_list" string="Category List" group="catalog"/>
     </xpath>
     <xpath expr="//t[@id='snippet_add_to_cart_hook']" position="replace">
         <t t-snippet="website_sale.s_add_to_cart" string="Add to Cart Button"  t-thumbnail="/website/static/src/img/snippets_thumbs/s_add_to_cart.svg"/>
@@ -318,7 +319,7 @@
                     t-as="query_and_label"
                 >
                     <we-button t-att-data-set-default-sort="query_and_label[0]">
-                        <t t-esc="query_and_label[1]"/>
+                        <t t-out="query_and_label[1]"/>
                     </we-button>
                 </t>
             </we-select>
@@ -501,7 +502,7 @@
             />
             <we-checkbox
                 string="Terms and Conditions"
-                data-customize-website-views="website_sale.product_custom_text"
+                data-customize-website-views="website_sale.product_terms_and_conditions"
                 data-no-preview="true"
                 data-reload="/"
             />

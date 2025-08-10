@@ -1,14 +1,14 @@
 import { Component } from "@odoo/owl";
-import { useDateTimePicker } from "@web/core/datetime/datetime_hook";
-import { ConversionError, formatDateTime, parseDateTime } from "@web/core/l10n/dates";
+import { useDateTimePicker } from "@web/core/datetime/datetime_picker_hook";
+import { ConversionError, formatDate, formatDateTime, parseDateTime } from "@web/core/l10n/dates";
 import { pick } from "@web/core/utils/objects";
-import { BuilderComponent } from "./builder_component";
-import { BuilderTextInputBase, textInputBasePassthroughProps } from "./builder_text_input_base";
 import {
     basicContainerBuilderComponentProps,
     useBuilderComponent,
     useInputBuilderComponent,
 } from "../utils";
+import { BuilderComponent } from "./builder_component";
+import { BuilderTextInputBase, textInputBasePassthroughProps } from "./builder_text_input_base";
 
 const { DateTime } = luxon;
 
@@ -17,12 +17,13 @@ export class BuilderDateTimePicker extends Component {
     static props = {
         ...basicContainerBuilderComponentProps,
         ...textInputBasePassthroughProps,
-        default: { type: String, optional: true },
         type: { type: [{ value: "date" }, { value: "datetime" }], optional: true },
         format: { type: String, optional: true },
+        acceptEmptyDate: { type: Boolean, optional: true },
     };
     static defaultProps = {
         type: "datetime",
+        acceptEmptyDate: true,
     };
     static components = {
         BuilderComponent,
@@ -31,15 +32,29 @@ export class BuilderDateTimePicker extends Component {
 
     setup() {
         useBuilderComponent();
+        this.defaultValue = DateTime.now().toUnixInteger().toString();
         const { state, commit, preview } = useInputBuilderComponent({
             id: this.props.id,
-            defaultValue: this.props.default,
+            defaultValue: this.props.acceptEmptyDate ? undefined : this.defaultValue,
             formatRawValue: this.formatRawValue.bind(this),
             parseDisplayValue: this.parseDisplayValue.bind(this),
         });
-        this.commit = commit;
-        this.preview = preview;
         this.state = state;
+        this.oldValue = this.state.value;
+
+        this.commit = (userInputValue) => {
+            this.isPreviewing = false;
+            const result = commit(userInputValue);
+            if (result) {
+                this.oldValue = parseDateTime(result).toUnixInteger().toString();
+            }
+            return result;
+        };
+
+        this.preview = (userInputValue) => {
+            this.isPreviewing = true;
+            preview(userInputValue);
+        };
 
         const getPickerProps = () => ({
             type: this.props.type,
@@ -49,6 +64,8 @@ export class BuilderDateTimePicker extends Component {
             rounding: 0,
         });
 
+        this.formatDateTime = this.props.type === "date" ? formatDate : formatDateTime;
+
         this.dateTimePicker = useDateTimePicker({
             target: "root",
             format: this.props.format,
@@ -56,35 +73,39 @@ export class BuilderDateTimePicker extends Component {
                 return getPickerProps();
             },
             onApply: (value) => {
-                this.commit(formatDateTime(value));
+                this.commit(this.formatDateTime(value));
             },
             onChange: (value) => {
-                this.preview(formatDateTime(value));
+                const dateString = this.formatDateTime(value);
+                this.preview(dateString);
+                state.value = this.parseDisplayValue(dateString);
             },
         });
     }
 
-    getDefaultValue() {
-        if (this.props.default === "now") {
-            return DateTime.now().toUnixInteger().toString();
-        } else {
+    /**
+     * @returns {DateTime} the current value of the datetime picker
+     */
+    getCurrentValueDateTime() {
+        return this.state.value ? DateTime.fromSeconds(parseInt(this.state.value)) : false;
+    }
+
+    /**
+     * @param {String} rawValue - the raw value in seconds
+     * @returns {String} a formatted date string
+     */
+    formatRawValue(rawValue) {
+        return rawValue ? this.formatDateTime(DateTime.fromSeconds(parseInt(rawValue))) : "";
+    }
+
+    /**
+     * @param {String} displayValue - representing a date
+     * @returns {String} number of seconds
+     */
+    parseDisplayValue(displayValue) {
+        if (displayValue === "" && this.props.acceptEmptyDate) {
             return undefined;
         }
-    }
-
-    getCurrentValueDateTime() {
-        let value = this.state.value;
-        if (this.state.value === undefined) {
-            value = this.getDefaultValue();
-        }
-        return value !== undefined ? DateTime.fromSeconds(parseInt(value)) : undefined;
-    }
-
-    formatRawValue(rawValue) {
-        return formatDateTime(DateTime.fromSeconds(parseInt(rawValue)));
-    }
-
-    parseDisplayValue(displayValue) {
         try {
             const parsedDateTime = parseDateTime(displayValue);
             if (parsedDateTime) {
@@ -96,10 +117,16 @@ export class BuilderDateTimePicker extends Component {
             if (!(e instanceof ConversionError)) {
                 throw e;
             }
+            if (!this.isPreviewing && displayValue !== "") {
+                return this.oldValue;
+            }
         }
-        return this.getDefaultValue();
+        return this.defaultValue;
     }
 
+    /**
+     * @returns {String} a formatted date string
+     */
     get displayValue() {
         return this.state.value !== undefined ? this.formatRawValue(this.state.value) : undefined;
     }

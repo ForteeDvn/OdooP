@@ -8,17 +8,14 @@ from datetime import timedelta
 from itertools import groupby
 
 from odoo import SUPERUSER_ID, _, api, fields, models
-from odoo.exceptions import AccessError, RedirectWarning, UserError, ValidationError
-from odoo.fields import Command
+from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.fields import Command, Domain
 from odoo.http import request
-from odoo.osv import expression
 from odoo.tools import OrderedSet, SQL, float_is_zero, format_amount, is_html_empty
 from odoo.tools.mail import html_keep_url
 from odoo.tools.misc import str2bool
 
 from odoo.addons.payment import utils as payment_utils
-
-_logger = logging.getLogger(__name__)
 
 INVOICE_STATUS = [
     ('upselling', 'Upselling Opportunity'),
@@ -37,7 +34,7 @@ SALE_ORDER_STATE = [
 
 class SaleOrder(models.Model):
     _name = 'sale.order'
-    _inherit = ['portal.mixin', 'product.catalog.mixin', 'mail.thread', 'mail.activity.mixin', 'utm.mixin']
+    _inherit = ['portal.mixin', 'product.catalog.mixin', 'mail.thread', 'mail.activity.mixin', 'utm.mixin', 'account.document.import.mixin']
     _description = "Sales Order"
     _order = 'date_order desc, id desc'
     _check_company_auto = True
@@ -49,7 +46,7 @@ class SaleOrder(models.Model):
 
     @property
     def _rec_names_search(self):
-        if self._context.get('sale_show_partner_name'):
+        if self.env.context.get('sale_show_partner_name'):
             return ['name', 'partner_id.name']
         return ['name']
 
@@ -225,7 +222,7 @@ class SaleOrder(models.Model):
         comodel_name='sale.order.line',
         inverse_name='order_id',
         string="Order Lines",
-        copy=True, auto_join=True)
+        copy=True, bypass_search_access=True)
 
     amount_untaxed = fields.Monetary(string="Untaxed Amount", store=True, compute='_compute_amounts', tracking=5)
     amount_tax = fields.Monetary(string="Taxes", store=True, compute='_compute_amounts')
@@ -324,7 +321,7 @@ class SaleOrder(models.Model):
     @api.depends('partner_id')
     @api.depends_context('sale_show_partner_name')
     def _compute_display_name(self):
-        if not self._context.get('sale_show_partner_name'):
+        if not self.env.context.get('sale_show_partner_name'):
             return super()._compute_display_name()
         for order in self:
             name = order.name
@@ -534,7 +531,7 @@ class SaleOrder(models.Model):
                     currency_id=currency,
                     sign=1,
                     special_type='early_payment',
-                    tax_ids=line.tax_ids,
+                    tax_ids=line.tax_ids.flatten_taxes_hierarchy().filtered(lambda tax: tax.amount_type != 'fixed'),
                 ))
                 epd_lines.append(self.env['account.tax']._prepare_base_line_for_taxes_computation(
                     record=self,
@@ -558,7 +555,7 @@ class SaleOrder(models.Model):
             order.invoice_count = len(invoices)
 
     def _search_invoice_ids(self, operator, value):
-        if operator in expression.NEGATIVE_TERM_OPERATORS:
+        if Domain.is_negative_operator(operator):
             return NotImplemented
         if operator == 'in' and value:
             falsy_domain = []
@@ -663,31 +660,25 @@ class SaleOrder(models.Model):
                 total += (line.price_subtotal * 100)/(100-line.discount) if line.discount != 100 else (line.price_unit * line.product_uom_qty)
             order.amount_undiscounted = total
 
-    @api.depends('client_order_ref', 'date_order', 'origin', 'partner_id')
+    @api.depends('client_order_ref', 'origin', 'partner_id')
     def _compute_duplicated_order_ids(self):
-        order_to_duplicate_orders = self._fetch_duplicate_orders()
-        for order in self:
+        draft_orders = self.filtered(lambda o: o.state == 'draft')
+        order_to_duplicate_orders = draft_orders._fetch_duplicate_orders()
+        for order in draft_orders:
             order.duplicated_order_ids = [Command.set(order_to_duplicate_orders.get(order.id, []))]
+        (self - draft_orders).duplicated_order_ids = False
 
     def _fetch_duplicate_orders(self):
-        """ Fectch duplicated orders.
+        """ Fetch duplicated orders.
 
-        :return: Dictionary mapping order to it's related duplicated orders.
+        :return: Dictionary mapping order to its related duplicated orders.
         :rtype: dict
         """
         orders = self.filtered(lambda order: order.id and order.client_order_ref)
         if not orders:
             return {}
 
-        used_fields = (
-            'company_id',
-            'partner_id',
-            'client_order_ref',
-            'origin',
-            'date_order',
-            'state',
-        )
-        self.env['sale.order'].flush_model(used_fields)
+        self.env['sale.order'].flush_model(['company_id', 'partner_id', 'client_order_ref', 'origin', 'state'])
 
         result = self.env.execute_query(SQL("""
             SELECT
@@ -699,11 +690,9 @@ class SaleOrder(models.Model):
                  AND sale_order.id != duplicate_order.id
                  AND duplicate_order.state != 'cancel'
                  AND sale_order.partner_id = duplicate_order.partner_id
-                 AND sale_order.date_order = duplicate_order.date_order
-                 AND sale_order.client_order_ref = duplicate_order.client_order_ref
                  AND (
-                    sale_order.origin = duplicate_order.origin
-                    OR (sale_order.origin IS NULL AND duplicate_order.origin IS NULL)
+                    sale_order.origin = duplicate_order.name
+                    OR sale_order.client_order_ref = duplicate_order.client_order_ref
                 )
              WHERE sale_order.id IN %(orders)s
              GROUP BY sale_order.id
@@ -717,7 +706,7 @@ class SaleOrder(models.Model):
 
     @api.depends('order_line.customer_lead', 'date_order', 'state')
     def _compute_expected_date(self):
-        """ For service and consumable, we only take the min dates. This method is extended in sale_stock to
+        """ For service and combo (non-goods) products, we avoid computing the expected date. This method is extended in sale_stock to
             take the picking_policy of SO into account.
         """
         self.mapped("order_line")  # Prefetch indication
@@ -726,7 +715,7 @@ class SaleOrder(models.Model):
                 order.expected_date = False
                 continue
             dates_list = order.order_line.filtered(
-                lambda line: not line.display_type and not line._is_delivery()
+                lambda line: line.product_id.type == 'consu' and not line.display_type and not line._is_delivery()
             ).mapped(lambda line: line and line._expected_date())
             if dates_list:
                 order.expected_date = order._select_expected_date(dates_list)
@@ -943,8 +932,8 @@ class SaleOrder(models.Model):
                 # come first.
                 update_commands = [Command.update(
                     order_line.id,
-                    {'sequence': line.sequence + len(selected_combo_items) + line_index - index},
-                ) for line_index, order_line in enumerate(self.order_line) if line_index > index]
+                    {'sequence': order_line.sequence + len(selected_combo_items)},
+                ) for order_line in self.order_line if order_line.sequence > line.sequence]
 
                 # Clear `selected_combo_items` to avoid applying the same changes multiple times.
                 line.selected_combo_items = False
@@ -1135,8 +1124,9 @@ class SaleOrder(models.Model):
 
         # Context key 'default_name' is sometimes propagated up to here.
         # We don't need it and it creates issues in the creation of linked records.
-        context = self._context.copy()
+        context = self.env.context.copy()
         context.pop('default_name', None)
+        context.pop('default_user_id', None)
 
         self.with_context(context)._action_confirm()
         self.filtered(lambda so: so._should_be_locked()).action_lock()
@@ -1162,7 +1152,7 @@ class SaleOrder(models.Model):
             and not line.product_id
             for line in self.order_line
         ):
-            return _("A line on these orders missing a product, you cannot confirm it.")
+            return _("Some order lines are missing a product, you need to correct them before going further.")
 
         return False
 
@@ -1228,7 +1218,7 @@ class SaleOrder(models.Model):
 
         async_send = str2bool(self.env['ir.config_parameter'].sudo().get_param('sale.async_emails'))
         cron = self.env.ref('sale.send_pending_emails_cron', raise_if_not_found=False)
-        cron_enabled = cron and cron.active
+        cron_enabled = cron and cron.sudo().active
         if async_send and cron_enabled and allow_deferred_sending:
             # Schedule the email to be sent asynchronously.
             self.pending_email_template_id = mail_template
@@ -1336,7 +1326,7 @@ class SaleOrder(models.Model):
         }
 
     def _get_product_catalog_domain(self):
-        return expression.AND([super()._get_product_catalog_domain(), [('sale_ok', '=', True)]])
+        return super()._get_product_catalog_domain() & Domain('sale_ok', '=', True)
 
     @api.readonly
     def action_open_business_doc(self):
@@ -1447,7 +1437,7 @@ class SaleOrder(models.Model):
         precision = self.env['decimal.precision'].precision_get('Product Unit')
 
         for line in self.order_line:
-            if line.display_type == 'line_section':
+            if line.display_type in ('line_section', 'line_subsection'):
                 section_line_ids = [line.id]  # Start a new section.
                 continue
             if line.display_type != 'line_note' and float_is_zero(line.qty_to_invoice, precision_digits=precision):
@@ -1538,7 +1528,7 @@ class SaleOrder(models.Model):
             invoice_vals['invoice_line_ids'] += invoice_line_vals
             invoice_vals_list.append(invoice_vals)
 
-        if not invoice_vals_list and self._context.get('raise_if_nothing_to_invoice', True):
+        if not invoice_vals_list and self.env.context.get('raise_if_nothing_to_invoice', True):
             raise UserError(self._nothing_to_invoice_error_message())
 
         # 2) Manage 'grouped' parameter: group by (partner_id, partner_shipping_id, currency_id).
@@ -1655,7 +1645,7 @@ class SaleOrder(models.Model):
             return groups
 
         self.ensure_one()
-        if self._context.get('proforma'):
+        if self.env.context.get('proforma'):
             for group in [g for g in groups if g[0] in ('portal_customer', 'portal', 'follower', 'customer')]:
                 group[2]['has_button_access'] = False
             return groups
@@ -1682,14 +1672,16 @@ class SaleOrder(models.Model):
         return groups
 
     def _notify_by_email_prepare_rendering_context(self, message, msg_vals=False, model_description=False,
-                                                   force_email_company=False, force_email_lang=False):
+                                                   force_email_company=False, force_email_lang=False,
+                                                   force_record_name=False):
         render_context = super()._notify_by_email_prepare_rendering_context(
             message, msg_vals=msg_vals, model_description=model_description,
-            force_email_company=force_email_company, force_email_lang=force_email_lang
+            force_email_company=force_email_company, force_email_lang=force_email_lang,
+            force_record_name=force_record_name,
         )
         lang_code = render_context.get('lang')
         record = render_context['record']
-        subtitles = [f"{record.name} - {record.partner_id.name}" if record.partner_id else record.name]
+        subtitles = [f"{record.name} - {record.partner_id.name}" if record.partner_id.name else record.name]
         if self.amount_total:
             # Do not show the price in subtitles if zero (e.g. e-commerce orders are created empty)
             subtitles.append(
@@ -1765,32 +1757,28 @@ class SaleOrder(models.Model):
         return self.order_line.filtered(show_line)
 
     def _get_default_payment_link_values(self):
+        """ Override of `payment` to compute the default values of the payment link wizard. """
         self.ensure_one()
-        amount_max = self.amount_total - self.amount_paid
 
-        # Always default to the minimum value needed to confirm the order:
-        # - order is not confirmed yet
-        # - can be confirmed online
-        # - we have still not paid enough for confirmation.
         prepayment_amount = self._get_prepayment_required_amount()
-        if (
-            self.state in ('draft', 'sent')
-            and self.require_payment
-            and self.currency_id.compare_amounts(prepayment_amount, self.amount_paid) > 0
-        ):
-            amount = prepayment_amount - self.amount_paid
-        else:
-            amount = amount_max
-
+        remaining_balance = self.amount_total - self.amount_paid
+        if self.state in ('draft', 'sent') and self.require_payment:
+            suggested_amount = prepayment_amount  # Suggest the amount needed to confirm the quote.
+        else:  # The order is confirmed or doesn't require payment.
+            suggested_amount = remaining_balance
         return {
             'currency_id': self.currency_id.id,
             'partner_id': self.partner_invoice_id.id,
-            'amount': amount,
-            'amount_max': amount_max,
+            'amount': suggested_amount,
+            'amount_max': remaining_balance,
             'amount_paid': self.amount_paid,
+            'prepayment_amount': prepayment_amount,
         }
 
     # EDI #
+
+    def _get_edi_builders(self):
+        return []
 
     def create_document_from_attachment(self, attachment_ids):
         """ Create the sale orders from given attachment_ids and redirect newly create order view.
@@ -1799,74 +1787,13 @@ class SaleOrder(models.Model):
         :return: An action redirecting to related sale order view.
         :rtype: dict
         """
-        orders = self._create_order_from_attachment(attachment_ids)
-        return orders._get_records_action(name=_("Generated Orders"))
-
-    @api.model
-    def _create_order_from_attachment(self, attachment_ids):
-        """ Create the sale orders from given attachment_ids and fill data by extracting detail
-        from attachments and return generated orders.
-
-        :param list attachment_ids: List of attachments process.
-        :return: Recordset of order.
-        """
         attachments = self.env['ir.attachment'].browse(attachment_ids)
         if not attachments:
             raise UserError(_("No attachment was provided"))
 
-        orders = self.browse()
-        for attachment in attachments:
-            order = self.create({
-                'partner_id': self.env.user.partner_id.id,
-            })
-            order._extend_with_attachments(attachment)
-            orders |= order
-            order.message_post(attachment_ids=attachment.ids)
-            attachment.write({'res_model': self._name, 'res_id': order.id})
+        orders = self.with_context(default_partner_id=self.env.user.partner_id.id)._create_records_from_attachments(attachments)
 
-        return orders
-
-    def _extend_with_attachments(self, attachment):
-        """ Main entry point to extend/enhance order with attachment.
-
-        :param attachment: A recordset of ir.attachment.
-        :returns: None
-        """
-        self.ensure_one()
-
-        file_data = attachment._unwrap_edi_attachments()[0]
-        decoder = self._get_order_edi_decoder(file_data)
-        if decoder:
-            try:
-                with self.env.cr.savepoint():
-                    decoder(self, file_data)
-            except RedirectWarning:
-                raise
-            except Exception:
-                message = _(
-                    "Error importing attachment '%(file_name)s' as order (decoder=%(decoder)s)",
-                    file_name=file_data['filename'],
-                    decoder=decoder.__name__,
-                )
-                self.with_user(SUPERUSER_ID).message_post(body=message)
-                _logger.exception(message)
-
-        if file_data.get('on_close'):
-            file_data['on_close']()
-        return True
-
-    def _get_order_edi_decoder(self, file_data):
-        """ To be extended with decoding capabilities of order data from file data.
-
-        :returns:  Function to be later used to import the file.
-                   Function' args:
-                   - order: sale.order
-                   - file_data: attachemnt information / value
-                   returns True if was able to process the order
-        """
-        if file_data['type'] in ('pdf', 'binary'):
-            return lambda *args: False
-        return
+        return orders._get_records_action(name=_("Generated Orders"))
 
     # PORTAL #
 
@@ -2080,16 +2007,17 @@ class SaleOrder(models.Model):
         }
 
     def _get_prepayment_required_amount(self):
-        """ Return the minimum amount needed to confirm automatically the quotation.
+        """ Return the minimum amount needed to automatically confirm the quotation.
 
         Note: self.ensure_one()
 
-        :return: The minimum amount needed to confirm automatically the quotation.
+        :return: The minimum amount needed to automatically confirm the quotation.
         :rtype: float
         """
         self.ensure_one()
-        if self.prepayment_percent == 1.0 or not self.require_payment:
-            return self.amount_total
+
+        if not self.require_payment:
+            return 0
         else:
             return self.currency_id.round(self.amount_total * self.prepayment_percent)
 
@@ -2140,10 +2068,14 @@ class SaleOrder(models.Model):
                 res[product.id]['warning'] = product.sale_line_warn_msg
         return res
 
-    def _get_product_catalog_record_lines(self, product_ids, **kwargs):
+    def _get_product_catalog_record_lines(self, product_ids, *, selected_section_id=False, **kwargs):
         grouped_lines = defaultdict(lambda: self.env['sale.order.line'])
         for line in self.order_line:
-            if line.display_type or line.product_id.id not in product_ids:
+            if (
+                line.display_type
+                or line.product_id.id not in product_ids
+                or line.section_line_id.id != selected_section_id
+            ):
                 continue
             grouped_lines[line.product_id] |= line
         return grouped_lines
@@ -2164,16 +2096,29 @@ class SaleOrder(models.Model):
                 or (self.state == 'sale' and document.attached_on_sale == 'sale_order')
         )
 
-    def _update_order_line_info(self, product_id, quantity, **kwargs):
+    def _update_order_line_info(
+            self,
+            product_id,
+            quantity,
+            *,
+            selected_section_id=False,
+            child_field='order_line',
+            **kwargs,
+        ):
         """ Update sale order line information for a given product or create a
         new one if none exists yet.
         :param int product_id: The product, as a `product.product` id.
+        :param int quantity: The quantity selected in the catalog.
+        :param int selected_section_id: The id of section selected in the catalog.
         :return: The unit price of the product, based on the pricelist of the
                  sale order and the quantity selected.
         :rtype: float
         """
         request.update_context(catalog_skip_tracking=True)
-        sol = self.order_line.filtered(lambda line: line.product_id.id == product_id)
+        sol = self.order_line.filtered_domain([
+            ('product_id', '=', product_id),
+            ('section_line_id', '=', selected_section_id),
+        ])
         if sol:
             if quantity != 0:
                 sol.product_uom_qty = quantity
@@ -2194,9 +2139,16 @@ class SaleOrder(models.Model):
                 'order_id': self.id,
                 'product_id': product_id,
                 'product_uom_qty': quantity,
-                'sequence': ((self.order_line and self.order_line[-1].sequence + 1) or 10),  # put it at the end of the order
+                'sequence': self._get_new_line_sequence(child_field, selected_section_id),
             })
         return sol.price_unit * (1-(sol.discount or 0.0)/100.0)
+
+    def _get_section_model_info(self):
+        """ Override of `product` to return the model name and parent field for the order lines.
+
+        :return: line_model, parent_field
+        """
+        return 'sale.order.line', 'order_id'
 
     #=== TOOLING ===#
 

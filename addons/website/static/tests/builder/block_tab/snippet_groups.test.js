@@ -15,13 +15,22 @@ import {
 
 defineWebsiteModels();
 
-function getBasicSection(content, { name, withColoredLevelClass = false } = {}) {
-    const className = withColoredLevelClass ? "s_test o_colored_level" : "s_test";
-    return unformat(`<section class="${className}" data-snippet="s_test" ${
-        name ? `data-name="${name}"` : ""
-    }>
-        <div class="test_a o-paragraph">${content}</div>
-    </section>`);
+function getBasicSection(
+    content,
+    { name, snippet = "s_test", withColoredLevelClass = false, additionalClassOnRoot = "" } = {}
+) {
+    let classes = snippet;
+    if (withColoredLevelClass) {
+        classes += " o_colored_level";
+    }
+    if (additionalClassOnRoot) {
+        classes += ` ${additionalClassOnRoot}`;
+    }
+    return unformat(
+        `<section class="${classes}" data-snippet="${snippet}" ${
+            name ? `data-name="${name}"` : ""
+        }><div class="test_a o-paragraph">${content}</div></section>`
+    );
 }
 
 let snippets;
@@ -61,14 +70,14 @@ test("install an app from snippet group", async () => {
     await setupWebsiteBuilder("<div><p>Text</p></div>", {
         snippets: {
             snippet_groups: [
-                '<div name="A" data-module-id="111" data-oe-thumbnail="a.svg"><section class="s_snippet_group" data-snippet="s_snippet_group"></section></div>',
+                '<div name="A" data-module-id="111" data-module-display-name="module_A" data-oe-thumbnail="a.svg"><section class="s_snippet_group" data-snippet="s_snippet_group"></section></div>',
             ],
         },
     });
     await click(`.o-snippets-menu #snippet_groups .o_snippet .btn.o_install_btn`);
     await animationFrame();
     expect(".modal").toHaveCount(1);
-    expect(".modal-body").toHaveText("Do you want to install A App?\nMore info about this app.");
+    expect(".modal-body").toHaveText("Do you want to install module_A App?\nMore info about this app.");
 
     await contains(".modal .btn-primary:contains('Save and Install')").click();
     expect.verifySteps([`button_immediate_install`]);
@@ -82,12 +91,14 @@ test("install an app from snippet structure", async () => {
     const snippetsDescription = () => [
         {
             name: "Test 1",
+            moduleDisplayName: "Test 1 module",
             groupName: "a",
             content: getBasicSection("Yop"),
             moduleId: 111,
         },
         {
             name: "Test 2",
+            moduleDisplayName: "Test 2 module",
             groupName: "a",
             content: getBasicSection("Hello"),
         },
@@ -103,11 +114,7 @@ test("install an app from snippet structure", async () => {
             ),
         },
     });
-    await click(
-        queryFirst(
-            ".o-snippets-menu #snippet_groups .o_snippet_thumbnail .o_snippet_thumbnail_area"
-        )
-    );
+    await click(".o-snippets-menu #snippet_groups .o_snippet_thumbnail .o_snippet_thumbnail_area");
     await waitForSnippetDialog();
     expect(
         ".o_add_snippet_dialog .o_add_snippet_iframe:iframe .o_snippet_preview_wrap"
@@ -124,7 +131,7 @@ test("install an app from snippet structure", async () => {
     );
     await animationFrame();
     expect(".o_dialog:not(:has(.o_inactive_modal)) .modal-body").toHaveText(
-        "Do you want to install Test 1 App?\nMore info about this app."
+        "Do you want to install Test 1 module App?\nMore info about this app."
     );
 
     await contains(
@@ -167,11 +174,7 @@ test("open add snippet dialog + switch snippet category", async () => {
         },
     });
     expect(queryAllTexts(".o-snippets-menu #snippet_groups .o_snippet")).toEqual(["A", "B"]);
-    await click(
-        queryFirst(
-            ".o-snippets-menu #snippet_groups .o_snippet_thumbnail .o_snippet_thumbnail_area"
-        )
-    );
+    await click(".o-snippets-menu #snippet_groups .o_snippet_thumbnail .o_snippet_thumbnail_area");
     await waitForSnippetDialog();
     expect(queryAllTexts(".o_add_snippet_dialog aside .list-group .list-group-item")).toEqual([
         "A",
@@ -244,11 +247,7 @@ test("search snippet in add snippet dialog", async () => {
             ),
         },
     });
-    await click(
-        queryFirst(
-            ".o-snippets-menu #snippet_groups .o_snippet_thumbnail .o_snippet_thumbnail_area"
-        )
-    );
+    await click(".o-snippets-menu #snippet_groups .o_snippet_thumbnail .o_snippet_thumbnail_area");
     await waitForSnippetDialog();
     expect("aside .list-group .list-group-item").toHaveCount(2);
     const snippetsDescriptionProcessed = snippetsDescription(true);
@@ -294,6 +293,73 @@ test("search snippet in add snippet dialog", async () => {
     );
 });
 
+test("search snippet by class", async () => {
+    const snippetsDescription = (withName = false) => [
+        {
+            name: "foo_bar",
+            groupName: "a",
+            content: getBasicSection("content 1", {
+                name: "foo_bar",
+                snippet: "s_foo_bar",
+                additionalClassOnRoot: "s_additional_class",
+            }),
+            keywords: [],
+        },
+        {
+            name: "foo",
+            groupName: "a",
+            content: getBasicSection(`<div class="s_class_on_child">content 2</div>`, {
+                name: "foo",
+                snippet: "s_foo",
+            }),
+            keywords: [],
+        },
+        {
+            name: "bar",
+            groupName: "a",
+            content: getBasicSection("content 3", {
+                name: "bar",
+                snippet: "s_bar",
+            }),
+            keywords: [],
+        },
+    ];
+    const snippetsDescriptionProcessed = snippetsDescription(true);
+
+    await setupWebsiteBuilder("<div><p>Text</p></div>", {
+        snippets: {
+            snippet_groups: [
+                '<div name="A" data-oe-thumbnail="a.svg" data-oe-snippet-id="123" data-o-snippet-group="a"><section data-snippet="s_snippet_group"></section></div>',
+            ],
+            snippet_structure: snippetsDescription().map((snippetDesc) =>
+                getSnippetStructure(snippetDesc)
+            ),
+        },
+    });
+    await click(".o-snippets-menu #snippet_groups .o_snippet_thumbnail .o_snippet_thumbnail_area");
+    await waitForSnippetDialog();
+
+    // Search among classes of root node
+    await contains(".o_add_snippet_dialog aside input[type='search']").edit("s_bar");
+    expect(
+        queryFirst(".o_add_snippet_dialog .o_add_snippet_iframe:iframe .o_snippet_preview_wrap")
+            .innerHTML
+    ).toEqual(snippetsDescriptionProcessed[2].content);
+
+    await contains(".o_add_snippet_dialog aside input[type='search']").edit("s_additional_class");
+    expect(
+        queryFirst(".o_add_snippet_dialog .o_add_snippet_iframe:iframe .o_snippet_preview_wrap")
+            .innerHTML
+    ).toEqual(snippetsDescriptionProcessed[0].content);
+
+    // Search among classes of child nodes
+    await contains(".o_add_snippet_dialog aside input[type='search']").edit("s_class_on_child");
+    expect(
+        queryFirst(".o_add_snippet_dialog .o_add_snippet_iframe:iframe .o_snippet_preview_wrap")
+            .innerHTML
+    ).toEqual(snippetsDescriptionProcessed[1].content);
+});
+
 test("add snippet dialog with imagePreview", async () => {
     const snippetsDescription = (withName = false) => {
         const name1 = "gravy";
@@ -324,11 +390,7 @@ test("add snippet dialog with imagePreview", async () => {
             ),
         },
     });
-    await click(
-        queryFirst(
-            ".o-snippets-menu #snippet_groups .o_snippet_thumbnail .o_snippet_thumbnail_area"
-        )
-    );
+    await click(".o-snippets-menu #snippet_groups .o_snippet_thumbnail .o_snippet_thumbnail_area");
     const previewSnippetIframeSelector =
         ".o_add_snippet_dialog .o_add_snippet_iframe:iframe .o_snippet_preview_wrap";
     await waitForSnippetDialog();
@@ -372,11 +434,7 @@ test("insert snippet structure", async () => {
         `<section class="o_colored_level"><p>Text</p></section>`
     );
 
-    await click(
-        queryFirst(
-            ".o-snippets-menu #snippet_groups .o_snippet_thumbnail .o_snippet_thumbnail_area"
-        )
-    );
+    await click(".o-snippets-menu #snippet_groups .o_snippet_thumbnail .o_snippet_thumbnail_area");
     await waitForSnippetDialog();
     const previewSelector =
         ".o_add_snippet_dialog .o_add_snippet_iframe:iframe .o_snippet_preview_wrap";
@@ -470,4 +528,63 @@ test("Cancel snippet drag & drop over sidebar", async () => {
     await waitForEndOfOperation();
 
     expect(editableContent).toHaveInnerHTML("");
+});
+
+test("Renaming custom snippets don't make an orm call", async () => {
+    onRpc("ir.ui.view", "rename_snippet", ({ args }) => true);
+    const structureSnippetDesc = {
+        name: "Dummy Section",
+        groupName: "custom",
+        content: `
+        <section data-snippet="s_dummy">
+            <div class="container">
+                <div class="row">
+                    <div class="col-lg-7">
+                        <p>TEST</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+    `,
+        keywords: ["dummy"],
+    };
+    const snippets = {
+        snippet_groups: [
+            '<div name="Custom" data-oe-snippet-id="123" data-o-snippet-group="custom"><section data-snippet="s_snippet_group"></section></div>',
+        ],
+        snippet_structure: [getSnippetStructure(structureSnippetDesc)],
+        snippet_custom: [getSnippetStructure(structureSnippetDesc)],
+    };
+    await setupWebsiteBuilder(
+        `<section data-name="Dummy Section" data-snippet="s_dummy">
+            <div class="container">
+                <div class="row">
+                    <div class="col-lg-7">
+                        <p>TEST</p>
+                        <p><a class="btn">BUTTON</a></p>
+                    </div>
+                </div>
+            </div>
+        </section>
+        `,
+        { snippets }
+    );
+
+    await contains(
+        ".o-website-builder_sidebar .o_snippets_container .o_snippet[name='Custom'] button"
+    ).click();
+    await animationFrame();
+    // override the rpc call to catch it if it's called on renaming
+    onRpc("ir.ui.view", "render_public_asset", (args) => {
+        throw new Error("shouldn't make an rpc call on snippet rename");
+    });
+    await contains(
+        ".o_add_snippet_dialog .o_add_snippet_iframe:iframe .o_custom_snippet_edit button.fa-pencil"
+    ).click();
+    expect(".o-overlay-item .modal-dialog:contains('Rename the block')").toHaveCount(1);
+    await contains(".o-overlay-item .modal-dialog input#inputConfirmation").fill("new custom name");
+    await contains(".o-overlay-item .modal-dialog footer>button:contains('Save')").click();
+    expect(
+        ".o_add_snippet_dialog .o_add_snippet_iframe:iframe .o_custom_snippet_edit>span:contains('new custom name')"
+    ).toHaveCount(1);
 });

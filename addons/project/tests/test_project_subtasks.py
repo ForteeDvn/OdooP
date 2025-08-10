@@ -587,3 +587,60 @@ class TestProjectSubtasks(TestProjectCommon):
             subtask_form.parent_id = task
 
         self.assertTrue(subtask_2.display_in_project)
+
+    def test_subtask_private_project_and_parent_task(self):
+        """
+            Test that an assigned employee to a subtask can open it even when
+            they don't have access to the parent task or project.
+
+            Test Case:
+            ==========
+            1) Create a private project with a parent task and a subtask.
+            2) assign an employee to the subtask.
+            3) Ensure the employee can access the subtask even if they don't have
+               access to the parent task or project.
+        """
+        private_project = self.env['project.project'].create({
+            'name': 'Private Project',
+            'privacy_visibility': 'followers',
+        })
+        task = self.env['project.task'].create({
+            'name': 'Parent Task',
+            'project_id': private_project.id,
+        })
+        employee = self.env['res.users'].create({
+            'name': 'Employee',
+            'login': 'employee',
+            'email': 'employee@odoo.com',
+            'group_ids': [(6, 0, [self.env.ref('project.group_project_user').id])],
+        })
+        subtask = self.env['project.task'].create({
+            'name': 'Subtask',
+            'parent_id': task.id,
+            'project_id': private_project.id,
+            'user_ids': [(4, employee.id)],
+        })
+
+        # Ensure the employee can read subtask fields that depends on the parent task
+        parent_dependent_fields = [
+            name for name, field in self.env['project.task']._fields.items()
+            if field.compute and any(dep.startswith('parent_id') for dep in field.get_depends(self.env['project.task'])[0])
+        ]
+
+        self.env.invalidate_all()
+        subtask_data = subtask.with_user(employee).read(parent_dependent_fields)
+        self.assertTrue(subtask_data, "The employee should be able to read the subtask data.")
+
+    def test_subtasks_inherits_tags_of_parent(self):
+        task = self.env['project.task'].create({
+            'name': 'Parent task',
+            'project_id': self.project_goats.id,
+            'tag_ids': [Command.create({'name': 'tag1', 'color': 0}), Command.create({'name': 'tag2', 'color': 1})],
+        })
+
+        subtask1 = self.env['project.task'].with_context({'default_parent_id': task.id}).create({
+            'name': 'Sub-task 1',
+            'project_id': self.project_goats.id,
+        })
+
+        self.assertEqual(subtask1.tag_ids, task.tag_ids, "Subtask should inherit tags from parent task")

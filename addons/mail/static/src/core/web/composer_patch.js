@@ -1,12 +1,11 @@
-import { SIGNATURE_CLASS } from "@html_editor/main/signature_plugin";
 import { wrapInlinesInBlocks } from "@html_editor/utils/dom";
 import { childNodes } from "@html_editor/utils/dom_traversal";
 
 import { Composer } from "@mail/core/common/composer";
-import { createDocumentFragmentFromContent } from "@mail/utils/common/html";
 
 import { markup } from "@odoo/owl";
 
+import { createDocumentFragmentFromContent } from "@web/core/utils/html";
 import { patch } from "@web/core/utils/patch";
 import { renderToElement } from "@web/core/utils/render";
 
@@ -26,7 +25,7 @@ patch(Composer.prototype, {
         if (signature) {
             const signatureEl = renderToElement("html_editor.Signature", {
                 signature,
-                signatureClass: SIGNATURE_CLASS,
+                signatureClass: "o-signature-container",
             });
             fragment.append(signatureEl);
         }

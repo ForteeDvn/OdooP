@@ -71,6 +71,7 @@ For more specific needs, you may also assign custom-defined actions
         'views/fetchmail_views.xml',
         'views/ir_cron_views.xml',
         'views/ir_filters_views.xml',
+        'views/ir_mail_server_views.xml',
         'views/mail_message_subtype_views.xml',
         'views/mail_tracking_value_views.xml',
         'views/mail_notification_views.xml',
@@ -174,15 +175,12 @@ For more specific needs, you may also assign custom-defined actions
             'mail/static/src/**/*.dark.scss',
         ],
         "web.assets_frontend": [
-            "mail/static/src/utils/common/html.js",
             "mail/static/src/utils/common/format.js",
         ],
         'mail.assets_discuss_public_test_tours': [
-            'web_tour/static/src/tour_pointer/**/*',
             'web/static/lib/hoot-dom/**/*',
-            # scss not needed in tests and depends on scss variables that are not in this bundle
-            ('remove', 'web_tour/static/src/tour_pointer/**/*.scss'),
-            'web_tour/static/src/tour_service/**/*',
+            'web_tour/static/src/js/**/*',
+            'web_tour/static/src/tour_utils.js',
             'web/static/tests/legacy/helpers/cleanup.js',
             'web/static/tests/legacy/helpers/utils.js',
             'web/static/tests/legacy/utils.js',
@@ -232,8 +230,8 @@ For more specific needs, you may also assign custom-defined actions
 
             'bus/static/src/*.js',
             'bus/static/src/services/**/*.js',
-            'bus/static/src/workers/websocket_worker.js',
-            'bus/static/src/workers/websocket_worker_utils.js',
+            'bus/static/src/workers/*.js',
+            ('remove', 'bus/static/src/workers/bus_worker_script.js'),
 
             'mail/static/src/model/**/*',
             'mail/static/src/core/common/**/*',

@@ -87,11 +87,8 @@
         <field name="name">Allow the cash rounding management</field>
     </record>
 
-    <record id="group_sale_receipts" model="res.groups">
-        <field name="name">Sale Receipt</field>
-    </record>
-    <record id="group_purchase_receipts" model="res.groups">
-        <field name="name">Purchase Receipt</field>
+    <record id="group_partial_purchase_deductibility" model="res.groups">
+        <field name="name">Partial Purchase Deductibility</field>
     </record>
 
     <!-- Add a new setting that can be enabled to allow the user to "trust" a partner bank account -->

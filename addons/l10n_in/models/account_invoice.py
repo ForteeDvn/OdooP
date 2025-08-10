@@ -3,6 +3,7 @@ import logging
 import json
 import re
 
+from contextlib import contextmanager
 from markupsafe import Markup
 
 from odoo import Command, _, api, fields, models
@@ -85,6 +86,7 @@ class AccountMove(models.Model):
     l10n_in_withholding_ref_payment_id = fields.Many2one(
         comodel_name='account.payment',
         string="Indian TDS Ref Payment",
+        index='btree_not_null',
         readonly=True,
         copy=False,
         help="Reference Payment for withholding entry",
@@ -133,20 +135,20 @@ class AccountMove(models.Model):
 
     @api.depends('partner_id', 'partner_shipping_id', 'company_id')
     def _compute_l10n_in_state_id(self):
+        foreign_state = self.env.ref('l10n_in.state_in_oc', raise_if_not_found=False)
         for move in self:
             if move.country_code == 'IN' and move.is_sale_document(include_receipts=True):
-                partner_state = (
+                partner = (
                     move.partner_id.commercial_partner_id == move.partner_shipping_id.commercial_partner_id
-                    and move.partner_shipping_id.state_id
-                    or move.partner_id.state_id
+                    and move.partner_shipping_id
+                    or move.partner_id
                 )
-                if not partner_state:
-                    partner_state = move.partner_id.commercial_partner_id.state_id or move.company_id.state_id
+                if partner.country_id and partner.country_id.code != 'IN':
+                    move.l10n_in_state_id = foreign_state
+                    continue
+                partner_state = partner.state_id or move.partner_id.commercial_partner_id.state_id or move.company_id.state_id
                 country_code = partner_state.country_id.code or move.country_code
-                if country_code == 'IN':
-                    move.l10n_in_state_id = partner_state
-                else:
-                    move.l10n_in_state_id = self.env.ref('l10n_in.state_in_oc', raise_if_not_found=False)
+                move.l10n_in_state_id = partner_state if country_code == 'IN' else foreign_state
             elif move.country_code == 'IN' and move.journal_id.type == 'purchase':
                 move.l10n_in_state_id = move.company_id.state_id
             else:
@@ -396,7 +398,7 @@ class AccountMove(models.Model):
         for line in invalid_lines:
             updated_tax_ids = []
             for tax in line.tax_ids:
-                if tax.l10n_in_section_id.tax_source_type == 'tcs':
+                if tax.l10n_in_tax_type == 'tcs':
                     max_tax = max(
                         tax.l10n_in_section_id.l10n_in_section_tax_ids,
                         key=lambda t: t.amount
@@ -414,7 +416,7 @@ class AccountMove(models.Model):
             for line in self.invoice_line_ids:
                 for tax in line.tax_ids:
                     if (
-                        tax.l10n_in_section_id.tax_source_type == 'tcs'
+                        tax.l10n_in_tax_type == 'tcs'
                         and tax.amount != max(tax.l10n_in_section_id.l10n_in_section_tax_ids, key=lambda t: abs(t.amount)).amount
                     ):
                         lines |= line._origin
@@ -441,7 +443,7 @@ class AccountMove(models.Model):
         }
         aggregate_result = {}
         for frequency, frequency_domain in frequency_domains.items():
-            query = self.env['account.move.line']._where_calc(default_domain + frequency_domain)
+            query = self.env['account.move.line']._search(default_domain + frequency_domain, bypass_access=True, active_test=False)
             result = self.env.execute_query_dict(SQL(
                 """
                 SELECT COALESCE(sum(account_move_line.balance), 0) as balance,
@@ -633,10 +635,11 @@ class AccountMove(models.Model):
                 else:
                     for gst in ["cgst", "sgst", "igst"]:
                         if xmlid_to_res_id(f"l10n_in.tax_tag_{gst}") in tag_ids:
-                            line_code = gst
-                        # need to separate rc tax value so it's not pass to other values
-                        elif xmlid_to_res_id(f"l10n_in.tax_tag_{gst}_rc") in tag_ids:
-                            line_code = gst + '_rc'
+                            # need to separate rc tax value so it's not passed to other values
+                            if tax.l10n_in_reverse_charge:
+                                line_code = gst + '_rc'
+                            else:
+                                line_code = gst
             return {
                 "tax": tax,
                 "base_product_id": invl.product_id,
@@ -701,3 +704,17 @@ class AccountMove(models.Model):
             url,
             _("Buy Credits")
         )
+
+    def _get_sync_stack(self, container):
+        stack, update_containers = super()._get_sync_stack(container)
+        _tax_container, invoice_container, misc_container = update_containers()
+        moves = invoice_container['records'] + misc_container['records']
+        stack.append((9, self._sync_l10n_in_gstr_section(moves)))
+        return stack, update_containers
+
+    @contextmanager
+    def _sync_l10n_in_gstr_section(self, moves):
+        yield
+        for move in moves:
+            # we set the section on the invoice lines
+            move.line_ids._set_l10n_in_gstr_section()

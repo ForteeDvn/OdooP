@@ -20,8 +20,10 @@ export class CarouselSlider extends Interaction {
                 "min-height": this.maxHeight ? `${this.maxHeight}px` : "",
             }),
         },
+        ".slide-link": { "t-att-class": () => ({ "d-none": !this.showClickableSlideLinks }) },
     };
     carouselOptions = undefined;
+    showClickableSlideLinks = true;
 
     static OLD_AUTO_SLIDING_SNIPPETS = ["s_image_gallery"];
     setup() {
@@ -160,6 +162,9 @@ export class CarouselSlider extends Interaction {
      * @param {number} [nbItemsToLoad=1] The number of items to preload on each side.
      */
     loadItemsToAppear(nbItemsToLoad = 1) {
+        if (!this.carouselInnerEl) {
+            return;
+        }
         const itemEls = Array.from(this.carouselInnerEl.children);
         const index = itemEls.findIndex(el => el.classList.contains("active"));
         const activeItemIndex = index >= 0 ? index : 0;

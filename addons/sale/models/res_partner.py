@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
-from odoo import _, api, fields, models
-from odoo.osv import expression
+from odoo import api, fields, models
+from odoo.fields import Domain
 
 
 class ResPartner(models.Model):
@@ -30,7 +30,7 @@ class ResPartner(models.Model):
             ['parent_id'],
         )
         sale_order_groups = self.env['sale.order']._read_group(
-            domain=expression.AND([self._get_sale_order_domain_count(), [('partner_id', 'in', all_partners.ids)]]),
+            domain=Domain.AND([self._get_sale_order_domain_count(), [('partner_id', 'in', all_partners.ids)]]),
             groupby=['partner_id'], aggregates=['__count']
         )
         self_ids = set(self._ids)
@@ -47,14 +47,14 @@ class ResPartner(models.Model):
             return data_list
         for partner in self.filtered('sale_order_count'):
             data_list[partner.id].append(
-                {'iconClass': 'fa-usd', 'value': partner.sale_order_count, 'label': _('Sale Orders')}
+                {'iconClass': 'fa-usd', 'value': partner.sale_order_count, 'label': self.env._('Sale Orders')}
             )
         return data_list
 
     def _has_order(self, partner_domain):
         self.ensure_one()
         sale_order = self.env['sale.order'].sudo().search(
-            expression.AND([
+            Domain.AND([
                 partner_domain,
                 [
                     ('state', 'in', ('sent', 'sale')),
@@ -64,10 +64,11 @@ class ResPartner(models.Model):
         )
         return bool(sale_order)
 
-    def _can_edit_name(self):
-        """ Can't edit `name` if there is (non draft) issued SO. """
-        return super()._can_edit_name() and not self._has_order(
+    def _can_edit_country(self):
+        """ Can't edit `country_id` if there is (non draft) issued SO. """
+        return super()._can_edit_country() and not self._has_order(
             [
+                '|',
                 ('partner_invoice_id', '=', self.id),
                 ('partner_id', '=', self.id),
             ]
@@ -82,6 +83,8 @@ class ResPartner(models.Model):
     def _compute_credit_to_invoice(self):
         # EXTENDS 'account'
         super()._compute_credit_to_invoice()
+        if not (commercial_partners := self.commercial_partner_id & self):
+            return  # nothing to compute
         company = self.env.company
         if not company.account_use_credit_limit:
             return
@@ -89,7 +92,7 @@ class ResPartner(models.Model):
         sale_orders = self.env['sale.order'].search([
             ('company_id', '=', company.id),
             ('partner_invoice_id', 'any', [
-                ('commercial_partner_id', 'in', self.commercial_partner_id.ids),
+                ('commercial_partner_id', 'in', commercial_partners.ids),
             ]),
             ('order_line', 'any', [('untaxed_amount_to_invoice', '>', 0)]),
             ('state', '=', 'sale'),
@@ -105,14 +108,3 @@ class ResPartner(models.Model):
                 fields.Date.context_today(self),
             )
             partner.commercial_partner_id.credit_to_invoice += credit_company_currency
-
-    def unlink(self):
-        # Unlink draft/cancelled SO so that the partner can be removed from database
-        self.env['sale.order'].sudo().search([
-            ('state', 'in', ['draft', 'cancel']),
-            '|', '|',
-            ('partner_id', 'in', self.ids),
-            ('partner_invoice_id', 'in', self.ids),
-            ('partner_shipping_id', 'in', self.ids),
-        ]).unlink()
-        return super().unlink()

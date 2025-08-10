@@ -5,7 +5,6 @@ import {
     deserializeDateTime,
 } from "@web/core/l10n/dates";
 import { localization } from "@web/core/l10n/localization";
-import { Time } from "@web/core/l10n/time";
 import { _t } from "@web/core/l10n/translation";
 import { registry } from "@web/core/registry";
 import { user } from "@web/core/user";
@@ -19,6 +18,8 @@ import { Cache } from "@web/core/utils/cache";
 import { formatFloat } from "@web/core/utils/numbers";
 import { useDebounced } from "@web/core/utils/timing";
 import { computeAggregatedValue } from "@web/views/utils";
+
+const { DateTime } = luxon;
 
 export class CalendarModel extends Model {
     static DEBOUNCED_LOAD_DELAY = 600;
@@ -50,15 +51,6 @@ export class CalendarModel extends Model {
             range: null,
             records: {},
             unusualDays: [],
-            multiCreateRecord: null,
-            multiCreateTimeRange: {
-                start: new Time(
-                    this.getItemFromStorage("multiCreateTimeStart", { hour: 12, minute: 0 })
-                ),
-                end: new Time(
-                    this.getItemFromStorage("multiCreateTimeEnd", { hour: 13, minute: 0 })
-                ),
-            },
         };
 
         const debouncedLoadDelay = this.constructor.DEBOUNCED_LOAD_DELAY;
@@ -75,7 +67,7 @@ export class CalendarModel extends Model {
             this.meta.date =
                 params.context && params.context.initial_date
                     ? deserializeDateTime(params.context.initial_date).startOf("day")
-                    : luxon.DateTime.local().startOf("day");
+                    : DateTime.local().startOf("day");
         }
         // Prevent picking a scale that is not supported by the view
         if (!this.meta.scales.includes(this.meta.scale)) {
@@ -120,7 +112,7 @@ export class CalendarModel extends Model {
         return this.meta.eventLimit;
     }
     get exportedState() {
-        return this.meta;
+        return { date: this.meta.date };
     }
     get fieldMapping() {
         return this.meta.fieldMapping;
@@ -239,41 +231,14 @@ export class CalendarModel extends Model {
      * Optionally time range can be specified to set the start and end time.
      * Also, if there is a filter section, the first filter section will be chosen as additional value for the record.
      *
+     * @param {Object} multiCreateData
      * @param {DateTime[]} dates array of Date
      * @returns {Promise<*>}
      */
-    async multiCreateRecords(dates) {
-        // Check required attribute of fields in form view
-        const isValid = await this.data.multiCreateRecord.checkValidity({
-            displayNotification: true,
-        });
-        if (!isValid) {
-            return;
-        }
-
+    async multiCreateRecords(multiCreateData, dates) {
         const records = [];
-        const values = await this.data.multiCreateRecord.getChanges();
-        const timeRange = this.data.multiCreateTimeRange;
-
-        if (this.showMultiCreateTimeRange) {
-            if (!timeRange.start || !timeRange.end) {
-                this.notification.add(_t("Invalid time range"), {
-                    title: "User Error",
-                    type: "warning",
-                });
-                return;
-            }
-            if (
-                luxon.DateTime.fromObject(timeRange.start.toObject()) >
-                luxon.DateTime.fromObject(timeRange.end.toObject())
-            ) {
-                this.notification.add(_t("Start time should be before end time"), {
-                    title: "User Error",
-                    type: "warning",
-                });
-                return;
-            }
-        }
+        const values = await multiCreateData.record.getChanges();
+        const timeRange = multiCreateData.timeRange;
 
         // we deliberately only use the values of the first filter section, to avoid combinatorial explosion
         const [section] = this.filterSections;
@@ -1018,32 +983,5 @@ export class CalendarModel extends Model {
             colorIndex,
             hasAvatar: !!value,
         };
-    }
-
-    setMultiCreateTimeRange(timeRange) {
-        if (timeRange.start) {
-            this.setItemInStorage("multiCreateTimeStart", timeRange.start);
-        }
-        if (timeRange.end) {
-            this.setItemInStorage("multiCreateTimeEnd", timeRange.end);
-        }
-        Object.assign(this.data.multiCreateTimeRange, timeRange);
-    }
-
-    generateLocalStorageKey(key) {
-        return `calendar_${this.resModel}_${key}`;
-    }
-
-    getItemFromStorage(key, defaultValue) {
-        const item = browser.localStorage.getItem(this.generateLocalStorageKey(key));
-        try {
-            return item ? JSON.parse(item) : defaultValue;
-        } catch {
-            return defaultValue;
-        }
-    }
-
-    setItemInStorage(key, value) {
-        browser.localStorage.setItem(this.generateLocalStorageKey(key), JSON.stringify(value));
     }
 }

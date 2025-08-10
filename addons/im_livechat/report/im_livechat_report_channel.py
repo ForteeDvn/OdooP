@@ -19,6 +19,7 @@ class Im_LivechatReportChannel(models.Model):
     livechat_channel_id = fields.Many2one('im_livechat.channel', 'Channel', readonly=True)
     start_date = fields.Datetime('Start Date of session', readonly=True)
     start_hour = fields.Char('Start Hour of session', readonly=True)
+    start_date_minutes = fields.Char("Start Date of session, truncated to minutes", readonly=True)
     day_number = fields.Selection(
         selection=[
             ("0", "Sunday"),
@@ -37,6 +38,7 @@ class Im_LivechatReportChannel(models.Model):
     duration = fields.Float("Duration (min)", digits=(16, 2), readonly=True, aggregator="avg", help="Duration of the conversation (in minutes)")
     nbr_message = fields.Integer("Messages per Session", readonly=True, aggregator="avg", help="Number of message in the conversation")
     country_id = fields.Many2one('res.country', 'Country of the visitor', readonly=True)
+    lang_id = fields.Many2one("res.lang", related="channel_id.livechat_lang_id", string="Language", readonly=True)
     rating = fields.Integer('Rating', aggregator="avg", readonly=True)
     # TODO DBE : Use Selection field - Need : Pie chart must show labels, not keys.
     rating_text = fields.Char('Satisfaction Rate', readonly=True)
@@ -61,7 +63,13 @@ class Im_LivechatReportChannel(models.Model):
     chatbot_script_id = fields.Many2one("chatbot.script", "Chatbot", readonly=True)
     chatbot_answers_path = fields.Char("Chatbot Answers", readonly=True)
     chatbot_answers_path_str = fields.Char("Chatbot Answers (String)", readonly=True)
-    session_expertises = fields.Char("Expertises used in this session", readonly=True)
+    session_expertises = fields.Char("Expertises used in this session (String)", readonly=True)
+    session_expertise_ids = fields.Many2many(
+        "im_livechat.expertise",
+        readonly=True,
+        related="channel_id.livechat_expertise_ids",
+        string="Expertises used in this session",
+    )
     agent_requesting_help_history = fields.Many2one(
         "im_livechat.channel.member.history",
         related="channel_id.livechat_agent_requesting_help_history",
@@ -94,8 +102,9 @@ class Im_LivechatReportChannel(models.Model):
                 channel_member_history.visitor_partner_id AS visitor_partner_id,
                 to_char(date_trunc('hour', C.create_date), 'YYYY-MM-DD HH24:MI:SS') as start_date_hour,
                 to_char(date_trunc('hour', C.create_date), 'HH24') as start_hour,
+                to_char(date_trunc('minute', C.create_date), 'YYYY-MM-DD HH:MI:SS') AS start_date_minutes,
                 EXTRACT(dow from C.create_date)::text AS day_number,
-                EXTRACT('epoch' FROM message_vals.last_message_dt - c.create_date)/60 AS duration,
+                EXTRACT('epoch' FROM COALESCE(C.livechat_end_dt, NOW() AT TIME ZONE 'utc') - C.create_date)/60 AS duration,
                 CASE
                     WHEN channel_member_history.has_agent AND channel_member_history.has_bot THEN
                         EXTRACT('epoch' FROM message_vals.first_agent_message_dt - message_vals.last_bot_message_dt)
@@ -202,7 +211,6 @@ class Im_LivechatReportChannel(models.Model):
         LEFT JOIN LATERAL
             (
                 SELECT COUNT(DISTINCT M.id) AS message_count,
-                       MAX(M.create_date) as last_message_dt,
                        MIN(CASE WHEN H.livechat_member_type = 'agent' THEN M.create_date END) AS first_agent_message_dt,
                        MAX(CASE WHEN H.livechat_member_type = 'bot' THEN M.create_date END) AS last_bot_message_dt,
                        MIN(CASE WHEN M.author_id = C.livechat_operator_id THEN M.create_date END) AS first_agent_message_dt_legacy
@@ -250,9 +258,14 @@ class Im_LivechatReportChannel(models.Model):
         return result
 
     @api.model
-    def action_open_discuss_channel_list_view(self, report_channels_domain=()):
-        discuss_channels = self.search_fetch(report_channels_domain, ["channel_id"]).channel_id
+    def action_open_discuss_channel_view(self, domain=()):
+        discuss_channels = self.search_fetch(domain, ["channel_id"]).channel_id
         action = self.env["ir.actions.act_window"]._for_xml_id("im_livechat.discuss_channel_action")
+        if len(discuss_channels) == 1:
+            action["res_id"] = discuss_channels.id
+            action["view_mode"] = "form"
+            action["views"] = [view for view in action["views"] if view[1] == "form"]
+            return action
         action["context"] = {}
         action["domain"] = [("id", "in", discuss_channels.ids)]
         action["mobile_view_mode"] = "list"

@@ -18,7 +18,7 @@ import {
     CROSS_TAB_HOST_MESSAGE,
 } from "@mail/discuss/call/common/rtc_service";
 
-import { describe, expect, test } from "@odoo/hoot";
+import { beforeEach, describe, expect, test } from "@odoo/hoot";
 import { advanceTime, hover, manuallyDispatchProgrammaticEvent, queryFirst } from "@odoo/hoot-dom";
 import { mockSendBeacon, mockUserAgent } from "@odoo/hoot-mock";
 import {
@@ -35,8 +35,11 @@ import { isMobileOS } from "@web/core/browser/feature_detection";
 describe.current.tags("desktop");
 defineMailModels();
 
-test("basic rendering", async () => {
+beforeEach(() => {
     mockGetMedia();
+});
+
+test("basic rendering", async () => {
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     await start();
@@ -55,15 +58,23 @@ test("basic rendering", async () => {
     await contains(".o-discuss-CallActionList button[aria-label='Disconnect']");
     await click("[title='More']");
     await contains("[title='Raise Hand']");
-    await contains("[title='Enter Full Screen']");
-    // screen sharing not available in mobile OS
+    await contains("[title='Fullscreen']");
+});
+
+test("mobile UI", async () => {
+    const pyEnv = await startServer();
+    const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     mockUserAgent("Chrome/0.0.0 Android (OdooMobile; Linux; Android 13; Odoo TestSuite)");
+    await start();
+    await openDiscuss(channelId);
+    await click("[title='Start Call']");
+    await contains(".o-discuss-Call");
     expect(isMobileOS()).toBe(true);
+    await contains(".o-discuss-CallActionList button[aria-label='Deafen']");
     await contains("[title='Share Screen']", { count: 0 });
 });
 
 test("keep the `more` popover active when hovering it", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     await start();
@@ -72,7 +83,7 @@ test("keep the `more` popover active when hovering it", async () => {
     await contains(".o-discuss-Call");
     await contains(".o-discuss-CallActionList");
     await click("[title='More']");
-    const enterFullScreenSelector = ".o-dropdown-item[title='Enter Full Screen']";
+    const enterFullScreenSelector = ".o-discuss-CallActionList-dropdownItem[title='Fullscreen']";
     await contains(enterFullScreenSelector);
     await hover(queryFirst(enterFullScreenSelector));
     await contains(enterFullScreenSelector);
@@ -94,7 +105,6 @@ test("no call with odoobot", async () => {
 });
 
 test("should not display call UI when no more members (self disconnect)", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     await start();
@@ -106,7 +116,6 @@ test("should not display call UI when no more members (self disconnect)", async 
 });
 
 test("show call UI in chat window when in call", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     pyEnv["discuss.channel"].create({ name: "General" });
     await start();
@@ -120,7 +129,6 @@ test("show call UI in chat window when in call", async () => {
 });
 
 test("should disconnect when closing page while in call", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     await start();
@@ -172,11 +180,9 @@ test("should display invitations", async () => {
             channel_member_id: { id: memberId },
         })
             .add(pyEnv["discuss.channel.member"].browse(memberId), {
-                partner_id: { id: partnerId, type: "partner" },
+                partner_id: { id: partnerId },
                 channel_id: { id: channelId, model: "discuss.channel" },
-            })
-            .add(pyEnv["discuss.channel"].browse(channelId), {
-                rtcInvitingSession: { id: sessionId },
+                rtc_inviting_session_id: { id: sessionId },
             })
             .get_result()
     );
@@ -187,8 +193,8 @@ test("should display invitations", async () => {
     pyEnv["bus.bus"]._sendone(
         partner,
         "mail.record/insert",
-        new mailDataHelpers.Store(pyEnv["discuss.channel"].browse(channelId), {
-            rtcInvitingSession: false,
+        new mailDataHelpers.Store(pyEnv["discuss.channel.member"].browse(memberId), {
+            rtc_inviting_session_id: false,
         }).get_result()
     );
     await contains(".o-discuss-CallInvitation", { count: 0 });
@@ -196,7 +202,6 @@ test("should display invitations", async () => {
 });
 
 test("can share screen", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     await start();
@@ -212,7 +217,6 @@ test("can share screen", async () => {
 });
 
 test("can share user camera", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     await start();
@@ -225,7 +229,6 @@ test("can share user camera", async () => {
 });
 
 test("Camera video stream stays in focus when on/off", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     await start();
@@ -245,17 +248,15 @@ test("Camera video stream stays in focus when on/off", async () => {
 });
 
 test("Create a direct message channel when clicking on start a meeting", async () => {
-    mockGetMedia();
     await start();
     await openDiscuss();
-    await click("button", { text: "Start a meeting" });
+    await click("button[title='New Meeting']");
     await contains(".o-mail-DiscussSidebarChannel", { text: "Mitchell Admin" });
     await contains(".o-discuss-Call");
     await contains(".o-discuss-ChannelInvitation");
 });
 
 test("Can share user camera and screen together", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     await start();
@@ -268,7 +269,6 @@ test("Can share user camera and screen together", async () => {
 });
 
 test("Click on inset card should replace the inset and active stream together", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     await start();
@@ -284,7 +284,6 @@ test("Click on inset card should replace the inset and active stream together", 
 });
 
 test("join/leave sounds are only played on main tab", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     const env1 = await start({ asTab: true });
@@ -311,8 +310,7 @@ test("join/leave sounds are only played on main tab", async () => {
     await waitForSteps(["tab1 - play - call-leave"]);
 });
 
-test("'Start a meeting' in mobile", async () => {
-    mockGetMedia();
+test("'New Meeting' in mobile", async () => {
     patchUiSize({ size: SIZES.SM });
     const pyEnv = await startServer();
     const partnerId = pyEnv["res.partner"].create({ name: "Partner 2" });
@@ -321,8 +319,8 @@ test("'Start a meeting' in mobile", async () => {
     await start();
     await openDiscuss();
     await contains("button.active", { text: "Inbox" });
-    await click("button", { text: "Chat" });
-    await click("button", { text: "Start a meeting" });
+    await click("button", { text: "Chats" });
+    await click("button[title='New Meeting']");
     await click(".o-discuss-ChannelInvitation-selectable", { text: "Partner 2" });
     await click("button:not([disabled])", { text: "Invite to Group Chat" });
     await contains(".o-discuss-Call");
@@ -334,7 +332,6 @@ test("'Start a meeting' in mobile", async () => {
 });
 
 test("Systray icon shows latest action", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     await start();
@@ -357,7 +354,6 @@ test("Systray icon shows latest action", async () => {
 });
 
 test("Systray icon keeps track of earlier actions", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     await start();
@@ -384,7 +380,6 @@ test("Systray icon keeps track of earlier actions", async () => {
 });
 
 test("show call participants in discuss sidebar", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     await start();
@@ -398,7 +393,6 @@ test("show call participants in discuss sidebar", async () => {
 });
 
 test("Sort call participants in side bar by name", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     pyEnv["discuss.channel.rtc.session"].create([
@@ -445,7 +439,6 @@ test("Sort call participants in side bar by name", async () => {
 });
 
 test("expand call participants when joining a call", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const partners = pyEnv["res.partner"].create([
         { name: "Alice" },
@@ -509,7 +502,6 @@ test("start call when accepting from push notification", async () => {
 });
 
 test("Use saved volume settings", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     const partnerName = "Another Participant";
@@ -538,11 +530,11 @@ test("Use saved volume settings", async () => {
     await contains(".o-discuss-CallContextMenu");
     const rangeInput = queryFirst(".o-discuss-CallContextMenu input[type='range']");
     expect(rangeInput.value).toBe(expectedVolume.toString());
+    rangeInput.dispatchEvent(new Event("change")); // to trigger the volume change
     await click(".o-discuss-CallActionList button[aria-label='Disconnect']");
 });
 
 test("show call participants after stopping screen share", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     await start();
@@ -558,7 +550,6 @@ test("show call participants after stopping screen share", async () => {
 });
 
 test("show call participants after stopping camera share", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     await start();
@@ -573,7 +564,6 @@ test("show call participants after stopping camera share", async () => {
 });
 
 test("Cross tab calls: tabs can interact with calls remotely", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const channelId = pyEnv["discuss.channel"].create({ name: "General" });
     const broadcastChannel = new BroadcastChannel("call_sync_state");
@@ -586,9 +576,9 @@ test("Cross tab calls: tabs can interact with calls remotely", async () => {
     });
     await start();
     await openDiscuss(channelId);
-    expect("[title='Disconnect']").not.toBeVisible();
-    expect("[title='Mute (shift+m)']").not.toBeVisible();
-    expect("[title='Deafen (shift+d)']").not.toBeVisible();
+    expect("[title='Disconnect']").not.toHaveCount();
+    expect("[title='Mute (shift+m)']").not.toHaveCount();
+    expect("[title='Deafen (shift+d)']").not.toHaveCount();
     broadcastChannel.postMessage({
         type: CROSS_TAB_HOST_MESSAGE.UPDATE_REMOTE,
         hostedChannelId: channelId,
@@ -629,7 +619,6 @@ test("automatically cancel incoming call after some time", async () => {
 });
 
 test("should also invite to the call when inviting to the channel", async () => {
-    mockGetMedia();
     const pyEnv = await startServer();
     const partnerId = pyEnv["res.partner"].create({
         email: "testpartner@odoo.com",

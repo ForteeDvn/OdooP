@@ -5,6 +5,7 @@ import {
     COLLABORATION_PLUGINS,
     EMBEDDED_COMPONENT_PLUGINS,
     MAIN_PLUGINS,
+    NO_EMBEDDED_COMPONENTS_FALLBACK_PLUGINS,
 } from "@html_editor/plugin_sets";
 import { DYNAMIC_PLACEHOLDER_PLUGINS } from "@html_editor/backend/plugin_sets";
 import {
@@ -26,6 +27,7 @@ import { HtmlViewer } from "@html_editor/components/html_viewer/html_viewer";
 import { EditorVersionPlugin } from "@html_editor/core/editor_version_plugin";
 import { withSequence } from "@html_editor/utils/resource";
 import { fixInvalidHTML, instanceofMarkup } from "@html_editor/utils/sanitize";
+import { isHtmlContentSupported } from "@html_editor/core/selection_plugin";
 
 /**
  * Check whether the current value contains nodes that would break
@@ -112,7 +114,7 @@ export class HtmlField extends Component {
     }
 
     get value() {
-        const value = this.props.record.data[this.props.name];
+        const value = this.props.record.data[this.props.name] || "";
         let newVal = fixInvalidHTML(value);
         if (this.props.migrateHTML) {
             newVal = this.htmlUpgradeManager.processForUpgrade(newVal, {
@@ -224,7 +226,9 @@ export class HtmlField extends Component {
                 ...MAIN_PLUGINS,
                 ...(this.props.isCollaborative ? COLLABORATION_PLUGINS : []),
                 ...(this.props.dynamicPlaceholder ? DYNAMIC_PLACEHOLDER_PLUGINS : []),
-                ...(this.props.embeddedComponents ? EMBEDDED_COMPONENT_PLUGINS : []),
+                ...(this.props.embeddedComponents
+                    ? EMBEDDED_COMPONENT_PLUGINS
+                    : NO_EMBEDDED_COMPONENTS_FALLBACK_PLUGINS),
             ],
             classList: this.classList,
             onChange: this.onChange.bind(this),
@@ -252,8 +256,8 @@ export class HtmlField extends Component {
             ...this.props.editorConfig,
         };
 
-        if (!("baseContainer" in config)) {
-            config.baseContainer = "DIV";
+        if (!("baseContainers" in config)) {
+            config.baseContainers = ["DIV", "P"];
         }
 
         if (this.props.embeddedComponents) {
@@ -270,12 +274,14 @@ export class HtmlField extends Component {
         }
         if (this.props.codeview) {
             config.resources = {
+                ...config.resources,
                 user_commands: [
                     {
                         id: "codeview",
                         description: _t("Code view"),
                         icon: "fa-code",
                         run: this.toggleCodeView.bind(this),
+                        isAvailable: isHtmlContentSupported,
                     },
                 ],
                 toolbar_groups: withSequence(100, {
@@ -332,6 +338,9 @@ export const htmlField = {
         if ("allowMediaDialogVideo" in options) {
             editorConfig.allowMediaDialogVideo = Boolean(options.allowMediaDialogVideo);
         }
+        if ("allowMediaDocuments" in options) {
+            editorConfig.allowMediaDocuments = Boolean(options.allowMediaDocuments);
+        }
         if ("allowFile" in options) {
             editorConfig.allowFile = Boolean(options.allowFile);
         }
@@ -339,8 +348,13 @@ export const htmlField = {
             editorConfig.allowImage = Boolean(options.allowAttachmentCreation);
             editorConfig.allowFile = Boolean(options.allowAttachmentCreation);
         }
-        if ("baseContainer" in options) {
-            editorConfig.baseContainer = options.baseContainer;
+        if ("baseContainers" in options) {
+            editorConfig.baseContainers = options.baseContainers;
+        }
+        if ("cleanEmptyStructuralContainers" in options) {
+            editorConfig.cleanEmptyStructuralContainers = Boolean(
+                options.cleanEmptyStructuralContainers
+            );
         }
         return {
             editorConfig,

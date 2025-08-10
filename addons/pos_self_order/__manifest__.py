@@ -28,6 +28,9 @@
     ],
     "assets": {
         # Assets
+        'web.assets_unit_tests': [
+            'pos_self_order/static/tests/unit/data/**/*'
+        ],
         'point_of_sale._assets_pos': [
             'pos_self_order/static/src/overrides/**/*',
         ],
@@ -72,6 +75,7 @@
             "web/static/src/core/utils/render.js",
             "pos_self_order/static/src/app/store/order_change_receipt_template.xml",
             "account/static/src/helpers/*.js",
+            'web/static/src/model/relational_model/operation.js',
             "web/static/src/views/fields/parsers.js",
 
             # Related models from point_of_sale
@@ -88,8 +92,10 @@
         # Assets tests
         "pos_self_order.assets_tests": [
             ("include", "point_of_sale.base_tests"),
-            "pos_self_order/static/tests/**/*",
+            "pos_self_order/static/tests/tours/**/*",
             "point_of_sale/static/tests/generic_helpers/numpad_util.js",
+            "point_of_sale/static/tests/generic_helpers/dialog_util.js",
+            "point_of_sale/static/tests/generic_helpers/utils.js",
         ],
     },
     "author": "Odoo S.A.",

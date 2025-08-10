@@ -8,6 +8,11 @@ from odoo import models
 class SaleOrderLine(models.Model):
     _inherit = 'sale.order.line'
 
+    def _get_line_header(self):
+        if self.is_reward_line:
+            return self.name
+        return super()._get_line_header()
+
     def _show_in_cart(self):
         # Hide discount lines from website_order_line, see `order._compute_website_order_line`
         return self.reward_id.reward_type != 'discount' and super()._show_in_cart()
@@ -21,3 +26,7 @@ class SaleOrderLine(models.Model):
             for order, rewards in disabled_rewards_per_order.items():
                 order.disabled_auto_rewards += rewards
         return super().unlink()
+
+    def _should_show_strikethrough_price(self):
+        """ Override of `website_sale` to hide the strikethrough price for rewards. """
+        return super()._should_show_strikethrough_price() and not self.is_reward_line

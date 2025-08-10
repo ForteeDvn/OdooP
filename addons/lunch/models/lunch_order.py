@@ -3,7 +3,7 @@
 from odoo import api, fields, models, _
 
 from odoo.exceptions import ValidationError, UserError
-from odoo.osv.expression import AND
+from odoo.fields import Domain
 
 
 class LunchOrder(models.Model):
@@ -89,7 +89,7 @@ class LunchOrder(models.Model):
             if user_new_orders:
                 user_new_orders = user_new_orders.filtered(lambda lunch_order: lunch_order.date == order.date)
                 price = sum(order.price for order in user_new_orders)
-            wallet_amount = self.env['lunch.cashmove'].get_wallet_balance(order.user_id, False) - price
+            wallet_amount = self.env['lunch.cashmove'].get_wallet_balance(order.user_id) - price
             order.display_add_button = wallet_amount >= order.price
 
     @api.depends_context('show_reorder_button')
@@ -173,7 +173,8 @@ class LunchOrder(models.Model):
                 orders |= super().create(vals)
         return orders
 
-    def write(self, values):
+    def write(self, vals):
+        values = vals
         change_topping = 'topping_ids_1' in values or 'topping_ids_2' in values or 'topping_ids_3' in values
         merge_needed = 'note' in values or change_topping or 'state' in values
         default_location_id = self.env.user.last_lunch_location_id and self.env.user.last_lunch_location_id.id or False
@@ -216,7 +217,7 @@ class LunchOrder(models.Model):
             ('lunch_location_id', '=', values.get('lunch_location_id', default_location_id)),
         ]
         if values.get('state'):
-            domain = AND([domain, [('state', '=', values['state'])]])
+            domain = Domain.AND([domain, [('state', '=', values['state'])]])
         toppings = values.get('toppings', [])
         return self.search(domain).filtered(lambda line: (line.topping_ids_1 | line.topping_ids_2 | line.topping_ids_3).ids == toppings)
 

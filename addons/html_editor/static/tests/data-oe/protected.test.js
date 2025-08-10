@@ -3,11 +3,11 @@ import { setupEditor, testEditor } from "../_helpers/editor";
 import { unformat } from "../_helpers/format";
 import { setSelection, setContent, getContent } from "../_helpers/selection";
 import { deleteBackward, insertText, undo } from "../_helpers/user_actions";
-import { waitFor, waitForNone } from "@odoo/hoot-dom";
 import { parseHTML } from "@html_editor/utils/html";
 import { Plugin } from "@html_editor/plugin";
 import { MAIN_PLUGINS } from "@html_editor/plugin_sets";
 import { execCommand } from "../_helpers/userCommands";
+import { expectElementCount } from "../_helpers/ui_expectations";
 
 test("should ignore protected elements children mutations (true)", async () => {
     await testEditor({
@@ -232,22 +232,19 @@ test("select a protected element shouldn't open the toolbar", async () => {
     const { el } = await setupEditor(
         `<div><p>[a]</p></div><div data-oe-protected="true"><p>b</p><div data-oe-protected="false">c</div></div>`
     );
-    await waitFor(".o-we-toolbar");
-    expect(".o-we-toolbar").toHaveCount(1);
+    await expectElementCount(".o-we-toolbar", 1);
 
     setContent(
         el,
         `<div><p>a</p></div><div data-oe-protected="true"><p>[b]</p><div data-oe-protected="false">c</div></div>`
     );
-    await waitForNone(".o-we-toolbar");
-    expect(".o-we-toolbar").toHaveCount(0);
+    await expectElementCount(".o-we-toolbar", 0);
 
     setContent(
         el,
         `<div><p>a</p></div><div data-oe-protected="true"><p>b</p><div data-oe-protected="false">[c]</div></div>`
     );
-    await waitFor(".o-we-toolbar");
-    expect(".o-we-toolbar").toHaveCount(1);
+    await expectElementCount(".o-we-toolbar", 1);
 });
 
 test("should protect disconnected nodes", async () => {
@@ -262,9 +259,9 @@ test("should protect disconnected nodes", async () => {
     const lastStep = editor.shared.history.getHistorySteps().at(-1);
     expect(lastStep.mutations.length).toBe(1);
     expect(lastStep.mutations[0].type).toBe("remove");
-    expect(plugins.get("history").unserializeNode(lastStep.mutations[0].node).outerHTML).toBe(
-        `<div contenteditable="false" data-oe-protected="true"></div>`
-    );
+    expect(
+        plugins.get("history").unserializeNode(lastStep.mutations[0].serializedNode).outerHTML
+    ).toBe(`<div contenteditable="false" data-oe-protected="true"></div>`);
 });
 
 test("should not crash when changing attributes and removing a protecting anchor", async () => {
@@ -279,7 +276,9 @@ test("should not crash when changing attributes and removing a protecting anchor
     expect(lastStep.mutations.length).toBe(2);
     expect(lastStep.mutations[0].type).toBe("attributes");
     expect(lastStep.mutations[1].type).toBe("remove");
-    expect(plugins.get("history").unserializeNode(lastStep.mutations[1].node).outerHTML).toBe(
+    expect(
+        plugins.get("history").unserializeNode(lastStep.mutations[1].serializedNode).outerHTML
+    ).toBe(
         `<div contenteditable="false" data-attr="other" data-oe-protected="true"><p>a</p></div>`
     );
 });
@@ -430,7 +429,7 @@ test("moving a protected node at an unprotected location, only remove should be 
     const lastStep = historySteps.at(-1);
     expect(lastStep.mutations.length).toBe(1);
     expect(lastStep.mutations[0].type).toBe("add");
-    expect(historyPlugin.idToNodeMap.get(lastStep.mutations[0].id)).toBe(a);
+    expect(historyPlugin.nodeMap.getNode(lastStep.mutations[0].nodeId)).toBe(a);
     expect(getContent(el)).toBe(
         unformat(`
             <div data-oe-protected="true" contenteditable="false">
@@ -466,7 +465,7 @@ test("moving an unprotected node at a protected location, only add should be ign
     const lastStep = historySteps.at(-1);
     expect(lastStep.mutations.length).toBe(1);
     expect(lastStep.mutations[0].type).toBe("remove");
-    expect(historyPlugin.idToNodeMap.get(lastStep.mutations[0].id)).toBe(a);
+    expect(historyPlugin.nodeMap.getNode(lastStep.mutations[0].nodeId)).toBe(a);
     expect(getContent(el)).toBe(
         unformat(`
             <div data-oe-protected="true" contenteditable="false">
@@ -576,8 +575,8 @@ test("protected plugin is robust against other plugins which can filter mutation
         isMutationRecordSavable(record) {
             if (
                 record.type === "childList" &&
-                record.removedNodes.length === 1 &&
-                [...record.removedNodes][0] === a
+                record.removedTrees.length === 1 &&
+                record.removedTrees[0].node === a
             ) {
                 // Artificially hide the removal of `a` node
                 return false;

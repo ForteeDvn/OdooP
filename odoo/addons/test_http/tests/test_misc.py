@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 import json
+from importlib import metadata
 from io import StringIO
 from socket import gethostbyname
 from unittest.mock import patch
@@ -16,12 +17,7 @@ from odoo.addons import test_http
 from odoo.addons.test_http.controllers import CT_JSON
 from odoo.addons.test_http.utils import TEST_IP
 
-try:
-    from importlib import metadata
-    werkzeug_version = metadata.version('werkzeug')
-except ImportError:
-    import werkzeug
-    werkzeug_version = werkzeug.__version__
+werkzeug_version = metadata.version('werkzeug')
 
 
 @tagged('post_install', '-at_install')
@@ -157,6 +153,12 @@ class TestHttpMisc(TestHttpBase):
         ):
             self.url_open('/test_http/concurrency_error').raise_for_status()
         self.assertIn("A dummy concurrency error occurred", log_catcher.output[0])
+
+    def test_misc9_webversion(self):
+        res = self.nodb_url_open('/web/version')
+        res.raise_for_status()
+        self.assertEqual(res.headers.get('Content-Type'), 'application/json; charset=utf-8')
+        self.assertEqual(set(res.json()), {'version', 'version_info'})
 
 
 @tagged('post_install', '-at_install')

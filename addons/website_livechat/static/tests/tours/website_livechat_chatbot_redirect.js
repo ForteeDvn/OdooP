@@ -35,6 +35,12 @@ registry.category("web_tour.tours").add("website_livechat.chatbot_redirect", {
         {
             trigger: ".o-livechat-root:shadow button:contains(Go to the /chatbot-redirect page)",
             run: "click",
+            expectUnloadPage: true,
+        },
+        {
+            isActive: ["mobile"], //chatwindow is folded on mobile
+            trigger: ".o-livechat-root:shadow .o-mail-ChatBubble[name='Redirection Bot']",
+            run: "click",
         },
         {
             trigger:

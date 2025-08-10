@@ -104,7 +104,9 @@ export class VideoSelector extends Component {
             if (this.props.media) {
                 const src = this.props.media.dataset.oeExpression || this.props.media.dataset.src || (this.props.media.tagName === 'IFRAME' && this.props.media.getAttribute('src')) || '';
                 if (src) {
-                    this.state.urlInput = "https:" + src;
+                    if (!src.startsWith("http:") && !src.startsWith("https:")) {
+                        this.state.urlInput = "https:" + src;
+                    }
                     await this.updateVideo();
 
                     this.state.options = this.state.options.map((option) => {
@@ -251,12 +253,16 @@ export class VideoSelector extends Component {
      */
     async prepareVimeoPreviews() {
         return Promise.all(this.props.vimeoPreviewIds.map(async (videoId) => {
-            const { thumbnail_url: thumbnailSrc } = await this.http.get(`https://vimeo.com/api/oembed.json?url=http%3A//vimeo.com/${encodeURIComponent(videoId)}`);
-            this.state.vimeoPreviews.push({
-                id: videoId,
-                thumbnailSrc,
-                src: `https://player.vimeo.com/video/${encodeURIComponent(videoId)}`
-            });
+            try {
+                const { thumbnail_url: thumbnailSrc } = await this.http.get(`https://vimeo.com/api/oembed.json?url=http%3A//vimeo.com/${encodeURIComponent(videoId)}`);
+                this.state.vimeoPreviews.push({
+                    id: videoId,
+                    thumbnailSrc,
+                    src: `https://player.vimeo.com/video/${encodeURIComponent(videoId)}`
+                });
+            } catch (err) {
+                console.warn(`Could not get video #${videoId} from vimeo: ${err}`);
+            }
         }));
     }
 }

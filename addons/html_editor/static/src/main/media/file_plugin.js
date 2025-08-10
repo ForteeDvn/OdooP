@@ -5,6 +5,7 @@ import {
 import { Plugin } from "@html_editor/plugin";
 import { withSequence } from "@html_editor/utils/resource";
 import { _t } from "@web/core/l10n/translation";
+import { isHtmlContentSupported } from "@html_editor/core/selection_plugin";
 
 export class FilePlugin extends Plugin {
     static id = "file";
@@ -19,7 +20,8 @@ export class FilePlugin extends Plugin {
             description: _t("Add a download box"),
             icon: "fa-upload",
             run: this.uploadAndInsertFiles.bind(this),
-            isAvailable: this.isUploadCommandAvailable.bind(this),
+            isAvailable: (selection) =>
+                this.isUploadCommandAvailable(selection) && isHtmlContentSupported(selection),
         },
         powerbox_items: {
             categoryId: "media",
@@ -31,15 +33,18 @@ export class FilePlugin extends Plugin {
             description: _t("Upload a file"),
         }),
         unsplittable_node_predicates: (node) => node.classList?.contains("o_file_box"),
-        ...(this.config.allowFile && {
-            media_dialog_extra_tabs: {
-                id: "DOCUMENTS",
-                title: _t("Documents"),
-                Component: this.componentForMediaDialog,
-                sequence: 15,
-            },
-        }),
+        ...(this.config.allowFile &&
+            this.config.allowMediaDocuments && {
+                media_dialog_extra_tabs: {
+                    id: "DOCUMENTS",
+                    title: _t("Documents"),
+                    Component: this.componentForMediaDialog,
+                    sequence: 15,
+                },
+            }),
         selectors_for_feff_providers: () => ".o_file_box",
+        functional_empty_node_predicates: (node) =>
+            node?.nodeName === "SPAN" && node.classList.contains("o_file_box"),
     };
 
     get recordInfo() {
@@ -81,7 +86,7 @@ export class FilePlugin extends Plugin {
             unique: true,
             accessToken: true,
         });
-        const { name: filename, mimetype } = attachment;
-        return renderStaticFileBox(filename, mimetype, url);
+        const { name: filename, mimetype, id } = attachment;
+        return renderStaticFileBox(filename, mimetype, url, id);
     }
 }

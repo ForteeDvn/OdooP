@@ -18,6 +18,7 @@ registry.category("web_tour.tours").add("configurator_flow", {
             content: "validate the website creation modal",
             trigger: 'button.btn-primary:contains("Create")',
             run: "click",
+            expectUnloadPage: true,
         },
         // Configurator first screen
         {
@@ -101,11 +102,14 @@ registry.category("web_tour.tours").add("configurator_flow", {
             run: "click",
         },
         {
+            content: "Loader should be shown",
             trigger: ".o_website_loader_container",
+            expectUnloadPage: true,
         },
         {
             content: "Wait until the configurator is finished",
-            trigger: ".o_website_preview[data-view-xmlid='website.homepage']",
+            trigger: ":iframe [data-view-xmlid='website.homepage']",
+            timeout: 30000,
         },
         {
             content: "check menu and footer links are correct",
@@ -113,7 +117,7 @@ registry.category("web_tour.tours").add("configurator_flow", {
         },
         ...["Contact us", "Privacy Policy"].map((menu) => ({
             content: `Check footer menu ${menu} is there`,
-            trigger: `:iframe #footer ul a:contains(${menu})`,
+            trigger: `:iframe footer a:contains(${menu})`,
         })),
         ...["Home", "Events", "Courses", "Pricing", "News", "Success Stories", "Contact us"].map(
             (menu) => ({

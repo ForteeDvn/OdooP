@@ -26,7 +26,6 @@ class ResPartner(models.Model):
     # tracked field used for chatter logging purposes
     # we need this to be readable inline as tracking messages use inline HTML nodes
     contact_address_inline = fields.Char(compute='_compute_contact_address_inline', string='Inlined Complete Address', tracking=True)
-    starred_message_ids = fields.Many2many('mail.message', 'mail_message_res_partner_starred_rel')
     # sudo: res.partner - can access presence of accessible partner
     im_status = fields.Char("IM Status", compute="_compute_im_status", compute_sudo=True)
     offline_since = fields.Datetime("Offline since", compute="_compute_im_status", compute_sudo=True)
@@ -38,15 +37,19 @@ class ResPartner(models.Model):
             # replace any successive \n with a single comma
             partner.contact_address_inline = re.sub(r'\n(\s|\n)*', ', ', partner.contact_address).strip().strip(',')
 
-    @api.depends("user_ids.presence_ids.status")
+    @api.depends("user_ids.manual_im_status", "user_ids.presence_ids.status")
     def _compute_im_status(self):
         for partner in self:
-            all_status = partner.user_ids.presence_ids.mapped("status")
+            all_status = partner.user_ids.presence_ids.mapped(
+                lambda p: "offline" if p.status == "offline" else p.user_id.manual_im_status or p.status
+            )
             partner.im_status = (
                 "online"
                 if "online" in all_status
                 else "away"
                 if "away" in all_status
+                else "busy"
+                if "busy" in all_status
                 else "offline"
                 if partner.user_ids
                 else "im_partner"
@@ -87,7 +90,7 @@ class ResPartner(models.Model):
     def _get_view_cache_key(self, view_id=None, view_type='form', **options):
         """Add context variable force_email in the key as _get_view depends on it."""
         key = super()._get_view_cache_key(view_id, view_type, **options)
-        return key + (self._context.get('force_email'),)
+        return key + (self.env.context.get('force_email'),)
 
     @api.model
     def find_or_create(self, email, assert_valid_email=False):
@@ -254,40 +257,18 @@ class ResPartner(models.Model):
             ]
         return [field_name]
 
-    def _to_store_defaults(self):
-        return ["active", "avatar_128", "email", "im_status", "is_company", "name", "user"]
-
-    def _to_store(self, store: Store, fields, *, main_user_by_partner=None):
-        if not self.env.user._is_internal() and "email" in fields:
-            fields.remove("email")
-        store.add_records_fields(
-            self,
-            [
-                field
-                for field in fields
-                if field not in ["display_name", "isAdmin", "notification_type", "signature", "user"]
-            ],
-        )
-        for partner in self:
-            data = {}
-            if "display_name" in fields:
-                data["displayName"] = partner.display_name
-            if "user" in fields:
-                main_user = main_user_by_partner and main_user_by_partner.get(partner)
-                if not main_user:
-                    users = partner.with_context(active_test=False).user_ids
-                    internal_users = users - users.filtered("share")
-                    main_user = internal_users[:1] or users[:1]
-                data["userId"] = main_user.id
-                data["isInternalUser"] = not main_user.share if main_user else False
-                if "isAdmin" in fields:
-                    data["isAdmin"] = main_user._is_admin()
-                if "notification_type" in fields:
-                    data["notification_preference"] = main_user.notification_type
-                if "signature" in fields:
-                    data["signature"] = main_user.signature
-            if data:
-                store.add(partner, data)
+    def _to_store_defaults(self, target: Store.Target):
+        res = [
+            "active",
+            "avatar_128",
+            "im_status",
+            "is_company",
+            Store.One("main_user_id", ["share"]),
+            "name",
+        ]
+        if target.is_internal(self.env):
+            res.append("email")
+        return res
 
     @api.readonly
     @api.model
@@ -298,7 +279,7 @@ class ResPartner(models.Model):
         """
         domain = self._get_mention_suggestions_domain(search)
         partners = self._search_mention_suggestions(domain, limit)
-        store = Store(partners)
+        store = Store().add(partners)
         try:
             roles = self.env["res.role"].search([("name", "ilike", search)], limit=8)
             store.add(roles, "name")

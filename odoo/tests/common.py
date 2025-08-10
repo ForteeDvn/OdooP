@@ -336,6 +336,9 @@ class BaseCase(case.TestCase):
         super().__init__(methodName)
         self.addTypeEqualityFunc(etree._Element, self.assertTreesEqual)
         self.addTypeEqualityFunc(html.HtmlElement, self.assertTreesEqual)
+        if methodName != 'runTest':
+            self.test_tags = self.test_tags | set(self.get_method_additional_tags(getattr(self, methodName)))
+
 
     @classmethod
     def _request_handler(cls, s: Session, r: PreparedRequest, /, **kw):
@@ -634,6 +637,8 @@ class BaseCase(case.TestCase):
 
             The second form is convenient when used with :func:`users`.
         """
+        if not 'is_query_count' in self.test_tags:
+            self._logger.warning('assertQueryCount is used but the test is not tagged `is_query_count`')
         if self.warm:
             # mock random in order to avoid random bus gc
             with patch('random.random', lambda: 1):
@@ -740,6 +745,7 @@ class BaseCase(case.TestCase):
                         # don't round if there's no currency set
                         if c := record[currency_field_name]:
                             record_value = Approx(record_value, c, decorate=False)
+
                 r[field_name] = record_value
             record_reformatted.append(r)
 
@@ -913,6 +919,15 @@ class BaseCase(case.TestCase):
                 'Request ignored during test as it does not contain the required cookie.'
             )
 
+    def get_method_additional_tags(self, test_method):
+        """Guess if the test_methods is a query_count and adds an `is_query_count` tag on the test
+        """
+        additional_tags = []
+        method_source = inspect.getsource(test_method) if test_method else ''
+        if 'self.assertQueryCount' in method_source:
+            additional_tags.append('is_query_count')
+        return additional_tags
+
 class Like:
     """
         A string-like object comparable to other strings but where the substring
@@ -954,6 +969,18 @@ class Like:
 
     def __repr__(self):
         return repr(self.pattern)
+
+
+class WhitespaceInsensitive(str):
+    __slots__ = ()
+
+    def __hash__(self):
+        return hash(re.sub(r'\s+', ' ', self))
+
+    def __eq__(self, other):
+        if not isinstance(other, str):
+            return NotImplemented
+        return re.sub(r'\s+', ' ', self) == re.sub(r'\s+', ' ', other)
 
 
 class Approx:  # noqa: PLW1641
@@ -1062,7 +1089,7 @@ class TransactionCase(BaseCase):
         cls.addClassCleanup(check_cursor_stack)
 
         if cls.freeze_time:
-            cls.startClassPatcher(freezegun.freeze_time(cls.freeze_time))
+            cls.startClassPatcher(cls.freeze_time)
 
         def forbidden(*args, **kwars):
             traceback.print_stack()
@@ -1580,12 +1607,16 @@ class ChromeBrowser:
 
     def _handle_request_paused(self, **params):
         url = params['request']['url']
+        if url.startswith(f'http://{HOST}'):
+            cmd = 'Fetch.continueRequest'
+            response = {}
+        else:
+            cmd = 'Fetch.fulfillRequest'
+            response = self.test_case.fetch_proxy(url)
         try:
-            if url.startswith(f'http://{HOST}'):
-                self._websocket_send('Fetch.continueRequest', params={'requestId': params['requestId']})
-            else:
-                response = self.test_case.fetch_proxy(url)
-                self._websocket_send('Fetch.fulfillRequest', params={'requestId': params['requestId'], **response})
+            self._websocket_send(cmd, params={'requestId': params['requestId'], **response})
+        except websocket.WebSocketConnectionClosedException:
+            pass
         except (BrokenPipeError, ConnectionResetError):
             # this can happen if the browser is closed. Just ignore it.
             _logger.info("Websocket error while handling request %s", params['request']['url'])
@@ -2415,6 +2446,8 @@ class HttpCase(TransactionCase):
         `browser_js` can be passed as keyword arguments."""
         if 'tour_enabled' not in self.env['res.users']._fields:
             raise unittest.SkipTest('web_tour is not installed')
+        if not 'is_tour' in self.test_tags:
+            self._logger.warning('start_tour was called from a test not tagged `is_tour`')
         options = {
             'stepDelay': step_delay or 0,
             'keepWatchBrowser': kwargs.get('watch', False),
@@ -2426,6 +2459,8 @@ class HttpCase(TransactionCase):
         ready = kwargs.pop('ready', f"odoo.isTourReady({tour_name!r})")
         timeout = kwargs.pop('timeout', 60)
 
+        if step_delay is not None:
+            self._logger.warning('step_delay is only suitable for local testing')
         if options["delayToCheckUndeterminisms"] > 0:
             timeout = timeout + 1000 * options["delayToCheckUndeterminisms"]
             _logger.runbot("Tour %s is launched with mode: check for undeterminisms.", tour_name)
@@ -2450,6 +2485,16 @@ class HttpCase(TransactionCase):
             _profiler.sub_profilers.append(_route_profiler)
             return _route_profiler
         return profiler.Nested(_profiler, patch('odoo.http.Request._get_profiler_context_manager', route_profiler))
+
+    def get_method_additional_tags(self, test_method):
+        """
+        guess if the test_methods is a tour and adds an `is_tour` tag on the test
+        """
+        additional_tags = super().get_method_additional_tags(test_method)
+        method_source = inspect.getsource(test_method)
+        if 'self.start_tour' in method_source:
+            additional_tags.append('is_tour')
+        return additional_tags
 
     def make_jsonrpc_request(self, route, params=None, headers=None, cookies=None, timeout=12):
         """Make a JSON-RPC request to the server.
@@ -2581,28 +2626,32 @@ class freeze_time:
         It properly handles the test classes decoration
         Also, it can be used like the usual method decorator or context manager
     """
+    _freeze_time = staticmethod(freezegun.freeze_time)
 
-    def __init__(self, time_to_freeze):
-        self.freezer = None
-        self.time_to_freeze = time_to_freeze
+    def __init__(self, time_to_freeze=None, tz_offset=0, tick=False, as_kwarg='', auto_tick_seconds=0):
+        self.freezer = self._freeze_time(
+            time_to_freeze=time_to_freeze,
+            tz_offset=tz_offset,
+            tick=tick,
+            as_kwarg=as_kwarg,
+            auto_tick_seconds=auto_tick_seconds,
+        )
 
-    def __call__(self, func):
-        if isinstance(func, type) and issubclass(func, case.TestCase):
-            func.freeze_time = self.time_to_freeze
-            return func
-        else:
-            if freezegun:
-                return freezegun.freeze_time(self.time_to_freeze)(func)
-            else:
-                _logger.warning("freezegun package missing")
+    def __call__(self, arg):
+        if isinstance(arg, type) and issubclass(arg, case.TestCase):
+            arg.freeze_time = self
+            return arg
+
+        return self.freezer(arg)
 
     def __enter__(self):
-        if freezegun:
-            self.freezer = freezegun.freeze_time(self.time_to_freeze)
-            return self.freezer.start()
-        else:
-            _logger.warning("freezegun package missing")
+        return self.freezer.start()
 
     def __exit__(self, *args):
-        if self.freezer:
-            self.freezer.stop()
+        self.freezer.stop()
+
+    start = __enter__
+    stop = __exit__
+
+
+freezegun.freeze_time = freeze_time

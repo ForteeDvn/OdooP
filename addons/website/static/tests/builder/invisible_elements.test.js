@@ -42,9 +42,9 @@ test("click on invisible elements in the invisible elements tab (check sidebar t
         '<div class="s_test d-lg-none o_snippet_desktop_invisible" data-invisible="1">a</div>'
     );
     await contains(".o_we_invisible_el_panel .o_we_invisible_entry").click();
-    expect("button:contains('CUSTOMIZE')").toHaveClass("active");
+    expect("button:contains('Edit')").toHaveClass("active");
     await contains(".o_we_invisible_el_panel .o_we_invisible_entry").click();
-    expect("button:contains('BLOCKS')").toHaveClass("active");
+    expect("button:contains('Add')").toHaveClass("active");
 });
 
 test("Add an element on the invisible elements tab", async () => {
@@ -114,11 +114,26 @@ test("mobile and desktop option container", async () => {
         <section class="o_snippet_desktop_invisible"></section>
     `);
     await contains(".o_we_invisible_el_panel .o_we_invisible_entry").click();
-    expect(".options-container").toBeDisplayed();
+    expect(".options-container").toBeVisible();
     await contains("button[data-action='mobile']").click();
-    expect(".options-container").toBeDisplayed();
+    expect(".options-container").toBeVisible();
     await contains("button[data-action='mobile']").click();
-    expect(".options-container").not.toBeDisplayed();
+    expect(".options-container").not.toHaveCount();
+});
+
+test("desktop option undo after override", async () => {
+    const builder = await setupWebsiteBuilder(`
+        <section>test</section>
+    `);
+    await contains(":iframe section").click();
+    await contains(
+        "[data-action-id='toggleDeviceVisibility'][data-action-param='no_desktop']"
+    ).click();
+    expect(":iframe section").not.toHaveClass("o_snippet_override_invisible");
+    await contains(".o_we_invisible_entry .fa-eye-slash").click();
+    expect(":iframe section").toHaveClass("o_snippet_override_invisible");
+    builder.getEditor().shared.history.undo();
+    expect(":iframe section").not.toHaveClass("o_snippet_override_invisible");
 });
 
 test("keep the option container of a visible snippet even if there are hidden snippet on the page", async () => {
@@ -129,9 +144,9 @@ test("keep the option container of a visible snippet even if there are hidden sn
         <section class="o_snippet_mobile_invisible"></section>
     `);
     await contains(":iframe #my_el").click();
-    expect(".options-container").toBeDisplayed();
+    expect(".options-container").toBeVisible();
     await contains("button[data-action='mobile']").click();
-    expect(".options-container").toBeDisplayed();
+    expect(".options-container").toBeVisible();
 });
 
 test("invisible elements efficiency", async () => {

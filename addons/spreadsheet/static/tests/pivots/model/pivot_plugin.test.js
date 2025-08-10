@@ -32,14 +32,14 @@ import { createModelWithDataSource } from "@spreadsheet/../tests/helpers/model";
 import { createSpreadsheetWithPivot } from "@spreadsheet/../tests/helpers/pivot";
 import { CommandResult } from "@spreadsheet/o_spreadsheet/cancelled_reason";
 
-import { user } from "@web/core/user";
 import { localization } from "@web/core/l10n/localization";
+import { user } from "@web/core/user";
 
 import { Model } from "@odoo/o-spreadsheet";
-import { THIS_YEAR_GLOBAL_FILTER } from "@spreadsheet/../tests/helpers/global_filter";
 
 import * as spreadsheet from "@odoo/o-spreadsheet";
 import { waitForDataLoaded } from "@spreadsheet/helpers/model";
+import { Partner, Product } from "../../helpers/data";
 const { toZone } = spreadsheet.helpers;
 
 describe.current.tags("headless");
@@ -188,18 +188,13 @@ test("Renaming a pivot does not retrigger RPCs", async () => {
     const { model, pivotId } = await createSpreadsheetWithPivot({
         mockRPC: function (route, { model, method, kwargs }) {
             switch (method) {
-                case "formatted_read_group":
-                    expect.step("formatted_read_group");
+                case "formatted_read_grouping_sets":
+                    expect.step("formatted_read_grouping_sets");
                     break;
             }
         },
     });
-    expect.verifySteps([
-        "formatted_read_group",
-        "formatted_read_group",
-        "formatted_read_group",
-        "formatted_read_group",
-    ]);
+    expect.verifySteps(["formatted_read_grouping_sets"]);
     updatePivot(model, pivotId, { name: "name" });
     await animationFrame();
     expect.verifySteps([]);
@@ -209,38 +204,27 @@ test("Renaming a pivot with a matching global filter does not retrigger RPCs", a
     const { model, pivotId } = await createSpreadsheetWithPivot({
         mockRPC: function (route, { model, method, kwargs }) {
             switch (method) {
-                case "formatted_read_group":
-                    expect.step("formatted_read_group");
+                case "formatted_read_grouping_sets":
+                    expect.step("formatted_read_grouping_sets");
                     break;
             }
         },
     });
-    expect.verifySteps([
-        "formatted_read_group",
-        "formatted_read_group",
-        "formatted_read_group",
-        "formatted_read_group",
-    ]);
+    expect.verifySteps(["formatted_read_grouping_sets"]);
     await addGlobalFilter(
         model,
         {
             id: "42",
             type: "relation",
             label: "test",
-            defaultValue: [41],
+            defaultValue: { operator: "in", ids: [41] },
             modelName: undefined,
-            rangeType: undefined,
         },
         {
             pivot: { [pivotId]: { chain: "product_id", type: "many2one" } },
         }
     );
-    expect.verifySteps([
-        "formatted_read_group",
-        "formatted_read_group",
-        "formatted_read_group",
-        "formatted_read_group",
-    ]);
+    expect.verifySteps(["formatted_read_grouping_sets"]);
     updatePivot(model, pivotId, { name: "name" });
     await animationFrame();
     expect.verifySteps([]);
@@ -377,22 +361,17 @@ test("user context is combined with pivot context to fetch data", async function
                 return;
             }
             switch (method) {
-                case "formatted_read_group":
-                    expect.step("formatted_read_group");
+                case "formatted_read_grouping_sets":
+                    expect.step("formatted_read_grouping_sets");
                     expect(kwargs.context).toEqual(expectedFetchContext, {
-                        message: "formatted_read_group",
+                        message: "formatted_read_grouping_sets",
                     });
                     break;
             }
         },
     });
     await waitForDataLoaded(model);
-    expect.verifySteps([
-        "formatted_read_group",
-        "formatted_read_group",
-        "formatted_read_group",
-        "formatted_read_group",
-    ]);
+    expect.verifySteps(["formatted_read_grouping_sets"]);
 });
 
 test("Context is purged from PivotView related keys", async function (assert) {
@@ -427,7 +406,7 @@ test("Context is purged from PivotView related keys", async function (assert) {
     const { model } = await createModelWithDataSource({
         spreadsheetData,
         mockRPC: function (route, { model, method, kwargs }) {
-            if (model === "partner" && method === "formatted_read_group") {
+            if (model === "partner" && method === "formatted_read_grouping_sets") {
                 expect.step(`pop`);
                 const hasBadKeys = [
                     "pivot_measures",
@@ -439,7 +418,7 @@ test("Context is purged from PivotView related keys", async function (assert) {
         },
     });
     await waitForDataLoaded(model);
-    expect.verifySteps(["pop", "pop", "pop", "pop"]);
+    expect.verifySteps(["pop"]);
 });
 
 test("fetch metadata only once per model", async function () {
@@ -536,13 +515,7 @@ test("don't fetch pivot data if no formula use it", async function () {
     setCellContent(model, "A1", `=PIVOT.VALUE("1", "probability:sum")`);
     expect(getCellValue(model, "A1")).toBe("Loading...");
     await animationFrame();
-    expect.verifySteps([
-        "partner/fields_get",
-        "partner/formatted_read_group",
-        "partner/formatted_read_group",
-        "partner/formatted_read_group",
-        "partner/formatted_read_group",
-    ]);
+    expect.verifySteps(["partner/fields_get", "partner/formatted_read_grouping_sets"]);
     expect(getCellValue(model, "A1")).toBe(131);
 });
 
@@ -652,23 +625,16 @@ test("display loading while data is not fully available", async function () {
             },
         },
     };
-    onRpc(async ({ kwargs, model, method, parent }) => {
-        if (model === "partner" && method === "fields_get") {
-            expect.step(`${model}/${method}`);
-            await metadataPromise;
-        }
-        if (
-            model === "partner" &&
-            method === "formatted_read_group" &&
-            kwargs.groupby[0] === "product_id"
-        ) {
-            expect.step(`${model}/${method}`);
-            await dataPromise;
-        }
-        if (model === "product" && method === "read") {
-            throw new Error("should not be called because data is put in cache");
-        }
-        return parent();
+    onRpc("partner", "fields_get", async ({ method, model }) => {
+        expect.step(`${model}/${method}`);
+        await metadataPromise;
+    });
+    onRpc("partner", "formatted_read_grouping_sets", async ({ kwargs, method, model }) => {
+        expect.step(`${model}/${method}`);
+        await dataPromise;
+    });
+    onRpc("product", "read", () => {
+        throw new Error("should not be called because data is put in cache");
     });
     const { model } = await createModelWithDataSource({ spreadsheetData });
     expect(getCellValue(model, "A1")).toBe("Loading...");
@@ -686,7 +652,7 @@ test("display loading while data is not fully available", async function () {
     expect(getCellValue(model, "A1")).toBe("Probability");
     expect(getCellValue(model, "A2")).toBe("xphone");
     expect(getCellValue(model, "A3")).toBe(131);
-    expect.verifySteps(["partner/fields_get", "partner/formatted_read_group"]);
+    expect.verifySteps(["partner/fields_get", "partner/formatted_read_grouping_sets"]);
 });
 
 test("pivot grouped by char field which represents numbers", async function () {
@@ -881,9 +847,9 @@ test("can import (export) contextual domain", async () => {
     const { model } = await createModelWithDataSource({
         spreadsheetData,
         mockRPC: function (route, args) {
-            if (args.method === "formatted_read_group") {
+            if (args.method === "formatted_read_grouping_sets") {
                 expect(args.kwargs.domain).toEqual([["foo", "=", uid]]);
-                expect.step("formatted_read_group");
+                expect.step("formatted_read_grouping_sets");
             }
         },
     });
@@ -892,7 +858,7 @@ test("can import (export) contextual domain", async () => {
     expect(model.exportData().pivots[1].domain).toBe('[("foo", "=", uid)]', {
         message: "the domain is exported with the dynamic parts",
     });
-    expect.verifySteps(["formatted_read_group"]);
+    expect.verifySteps(["formatted_read_grouping_sets"]);
 });
 
 test("Adding a measure should trigger a reload", async () => {
@@ -911,15 +877,15 @@ test("Adding a measure should trigger a reload", async () => {
     const { model } = await createModelWithDataSource({
         spreadsheetData,
         mockRPC: function (route, args) {
-            if (args.method === "formatted_read_group") {
+            if (args.method === "formatted_read_grouping_sets") {
                 expect.step(args.kwargs.aggregates);
-                expect.step("formatted_read_group");
+                expect.step("formatted_read_grouping_sets");
             }
         },
     });
     setCellContent(model, "A1", '=PIVOT.VALUE(1, "probability:sum")');
     await animationFrame();
-    expect.verifySteps([["probability:sum", "__count"], "formatted_read_group"]);
+    expect.verifySteps([["probability:sum", "__count"], "formatted_read_grouping_sets"]);
     updatePivot(model, 1, {
         measures: [
             { id: "probability:sum", fieldName: "probability", aggregator: "sum" },
@@ -927,7 +893,10 @@ test("Adding a measure should trigger a reload", async () => {
         ],
     });
     await animationFrame();
-    expect.verifySteps([["probability:sum", "probability:avg", "__count"], "formatted_read_group"]);
+    expect.verifySteps([
+        ["probability:sum", "probability:avg", "__count"],
+        "formatted_read_grouping_sets",
+    ]);
     updatePivot(model, 1, {
         measures: [
             { id: "probability:sum", fieldName: "probability", aggregator: "sum" },
@@ -936,7 +905,10 @@ test("Adding a measure should trigger a reload", async () => {
         ],
     });
     await animationFrame();
-    expect.verifySteps([["probability:sum", "probability:avg", "__count"], "formatted_read_group"]);
+    expect.verifySteps([
+        ["probability:sum", "probability:avg", "__count"],
+        "formatted_read_grouping_sets",
+    ]);
 });
 
 test("Updating dimensions with undefined values does not trigger a new rpc", async () => {
@@ -955,14 +927,14 @@ test("Updating dimensions with undefined values does not trigger a new rpc", asy
     const { model } = await createModelWithDataSource({
         spreadsheetData,
         mockRPC: function (route, args) {
-            if (args.method === "formatted_read_group") {
-                expect.step("formatted_read_group");
+            if (args.method === "formatted_read_grouping_sets") {
+                expect.step("formatted_read_grouping_sets");
             }
         },
     });
     setCellContent(model, "A1", '=PIVOT.VALUE(1, "probability:sum")');
     await animationFrame();
-    expect.verifySteps(["formatted_read_group", "formatted_read_group"]);
+    expect.verifySteps(["formatted_read_grouping_sets"]);
     updatePivot(model, 1, {
         columns: [{ fieldName: "date", granularity: undefined, order: undefined }],
     });
@@ -1013,6 +985,34 @@ test("Can group by many2many field ", async () => {
     expect(getCellValue(model, "C3")).toBe(15);
     expect(getCellValue(model, "C4")).toBe("");
     expect(getCellValue(model, "C5")).toBe("");
+});
+
+test("pivot grouped by ID displays values correctly", async () => {
+    const spreadsheetData = {
+        pivots: {
+            1: {
+                type: "ODOO",
+                rows: [{ fieldName: "id" }],
+                columns: [],
+                domain: [],
+                measures: [
+                    {
+                        id: "probability:sum",
+                        fieldName: "probability",
+                        aggregator: "sum",
+                    },
+                ],
+                model: "partner",
+            },
+        },
+    };
+
+    const { model } = await createModelWithDataSource({ spreadsheetData });
+
+    setCellContent(model, "A1", `=PIVOT.HEADER(1,"#id",1)`);
+    await waitForDataLoaded(model);
+
+    expect(getCellValue(model, "A1")).toBe("Raoul");
 });
 
 test("PIVOT.HEADER grouped by date field without value", async function () {
@@ -1132,14 +1132,17 @@ test("PIVOT day_of_week with same user and spreadsheet week start", async functi
                 <field name="probability" type="measure"/>
             </pivot>`,
         mockRPC: function (route, { method, kwargs }) {
-            if (method === "formatted_read_group" && kwargs.groupby?.includes("date:day_of_week")) {
+            if (method === "formatted_read_grouping_sets") {
                 return [
-                    {
-                        "date:day_of_week": 3, // Wednesday
-                        __domain: [["date.day_of_week", "=", 3]],
-                        __count: 1,
-                        "probability:avg": 11,
-                    },
+                    [{ __count: 1, "probability:avg": 11, __extra_domain: [] }],
+                    [
+                        {
+                            "date:day_of_week": 3, // Wednesday
+                            __extra_domain: [["date.day_of_week", "=", 3]],
+                            __count: 1,
+                            "probability:avg": 11,
+                        },
+                    ],
                 ];
             }
         },
@@ -1171,7 +1174,10 @@ test("PIVOT day_of_week with user week start and spreadsheet week start differen
                 <field name="probability" type="measure"/>
             </pivot>`,
         mockRPC: function (route, { method, kwargs }) {
-            if (method === "formatted_read_group" && kwargs.groupby?.includes("date:day_of_week")) {
+            if (
+                method === "formatted_read_grouping_sets" &&
+                kwargs.groupby?.includes("date:day_of_week")
+            ) {
                 return [
                     {
                         "date:day_of_week": 3, // Wednesday
@@ -1465,9 +1471,8 @@ test("field matching is removed when filter is deleted", async function () {
             id: "42",
             type: "relation",
             label: "test",
-            defaultValue: [41],
+            defaultValue: { operator: "in", ids: [41] },
             modelName: undefined,
-            rangeType: undefined,
         },
         {
             pivot: { [pivotId]: { chain: "product_id", type: "many2one" } },
@@ -1533,7 +1538,7 @@ test("Load pivot spreadsheet with models that cannot be accessed", async functio
         mockRPC: async function (route, args) {
             if (
                 args.model === "partner" &&
-                args.method === "formatted_read_group" &&
+                args.method === "formatted_read_grouping_sets" &&
                 !hasAccessRights
             ) {
                 throw makeServerError({ description: "ya done!" });
@@ -1569,14 +1574,14 @@ test("can add a calculated measure", async function () {
             </pivot>
         `,
         mockRPC: async function (route, { model, method, kwargs }) {
-            if (model === "partner" && method === "formatted_read_group") {
-                expect.step("formatted_read_group");
+            if (model === "partner" && method === "formatted_read_grouping_sets") {
+                expect.step("formatted_read_grouping_sets");
                 expect(kwargs.aggregates).toEqual(["probability:avg", "__count"]);
             }
         },
     });
     const sheetId = model.getters.getActiveSheetId();
-    expect.verifySteps(["formatted_read_group"]);
+    expect.verifySteps(["formatted_read_grouping_sets"]);
     updatePivot(model, pivotId, {
         measures: [
             { id: "probability", fieldName: "probability", aggregator: "avg" },
@@ -1593,7 +1598,7 @@ test("can add a calculated measure", async function () {
     setCellContent(model, "A2", '=PIVOT.VALUE(1,"probability*2")');
     expect(getEvaluatedCell(model, "A1").value).toBe(131);
     expect(getEvaluatedCell(model, "A2").value).toBe(262);
-    expect.verifySteps(["formatted_read_group"]);
+    expect.verifySteps(["formatted_read_grouping_sets"]);
 });
 
 test("can aggregate a calculated measure grouped by relational field", async function () {
@@ -1683,8 +1688,8 @@ test("can import a pivot with a calculated field", async function () {
     const { model } = await createModelWithDataSource({
         spreadsheetData,
         mockRPC: function (route, { model, method, kwargs }) {
-            if (model === "partner" && method === "formatted_read_group") {
-                expect.step("formatted_read_group");
+            if (model === "partner" && method === "formatted_read_grouping_sets") {
+                expect.step("formatted_read_grouping_sets");
                 expect(kwargs.aggregates).toEqual(["probability:avg", "__count"]);
             }
         },
@@ -1692,13 +1697,19 @@ test("can import a pivot with a calculated field", async function () {
     await waitForDataLoaded(model);
     expect(getEvaluatedCell(model, "A1").value).toBe(131);
     expect(getEvaluatedCell(model, "A2").value).toBe(262);
-    expect.verifySteps(["formatted_read_group"]);
+    expect.verifySteps(["formatted_read_grouping_sets"]);
 });
 
 test("Can duplicate a pivot", async () => {
     const { model, pivotId } = await createSpreadsheetWithPivot();
     const matching = { chain: "product_id", type: "many2one" };
-    const filter = { ...THIS_YEAR_GLOBAL_FILTER, id: "42" };
+    const filter = {
+        id: "42",
+        type: "relation",
+        modelName: "product",
+        label: "Product",
+        defaultValue: { operator: "in", ids: [41] },
+    };
     await addGlobalFilter(model, filter, {
         pivot: { [pivotId]: matching },
     });
@@ -1712,6 +1723,8 @@ test("Can duplicate a pivot", async () => {
 
     expect(model.getters.getPivotFieldMatching(pivotId, "42")).toEqual(matching);
     expect(model.getters.getPivotFieldMatching("2", "42")).toEqual(matching);
+    expect(model.getters.getPivotComputedDomain(pivotId)).toEqual([["product_id", "in", [41]]]);
+    expect(model.getters.getPivotComputedDomain("2")).toEqual([["product_id", "in", [41]]]);
 });
 
 test("Duplicate pivot respects the formula id increment", async () => {
@@ -1781,13 +1794,13 @@ test("Data are fetched with the correct aggregator", async () => {
                     <field name="probability" type="measure"/>
                 </pivot>`,
         mockRPC: async function (route, args) {
-            if (args.method === "formatted_read_group") {
+            if (args.method === "formatted_read_grouping_sets") {
                 expect(args.kwargs.aggregates).toEqual(["probability:avg", "__count"]);
-                expect.step("formatted_read_group");
+                expect.step("formatted_read_grouping_sets");
             }
         },
     });
-    expect.verifySteps(["formatted_read_group"]);
+    expect.verifySteps(["formatted_read_grouping_sets"]);
 });
 
 test("changing measure aggregates", async () => {
@@ -1797,7 +1810,7 @@ test("changing measure aggregates", async () => {
                     <field name="probability" type="measure"/>
                 </pivot>`,
         mockRPC: async function (route, args) {
-            if (args.method === "formatted_read_group") {
+            if (args.method === "formatted_read_grouping_sets") {
                 expect.step(args.kwargs.aggregates);
             }
         },
@@ -1830,7 +1843,7 @@ test("Manipulating a computed measure does not trigger a RPC", async () => {
                     <field name="probability" type="measure"/>
                 </pivot>`,
         mockRPC: async function (route, args) {
-            if (args.method === "formatted_read_group") {
+            if (args.method === "formatted_read_grouping_sets") {
                 expect.step(args.kwargs.aggregates);
             }
         },
@@ -1872,7 +1885,7 @@ test("many2one measures are aggregated with count_distinct by default", async ()
                     <field name="probability" type="measure"/>
                 </pivot>`,
         mockRPC: async function (route, args) {
-            if (args.method === "formatted_read_group") {
+            if (args.method === "formatted_read_grouping_sets") {
                 expect.step(args.kwargs.aggregates);
             }
         },
@@ -1925,12 +1938,12 @@ test("changing order of group by", async () => {
                     <field name="probability" type="measure"/>
                 </pivot>`,
         mockRPC: async function (route, args) {
-            if (args.method === "formatted_read_group") {
+            if (args.method === "formatted_read_grouping_sets") {
                 expect.step(args.kwargs.order || "NO_ORDER");
             }
         },
     });
-    expect.verifySteps(["NO_ORDER", "NO_ORDER"]);
+    expect.verifySteps(["NO_ORDER"]);
     model.dispatch("UPDATE_PIVOT", {
         pivotId,
         pivot: {
@@ -1942,7 +1955,7 @@ test("changing order of group by", async () => {
         { fieldName: "foo", order: "asc" },
     ]);
     await animationFrame();
-    expect.verifySteps(["NO_ORDER", "foo asc"]);
+    expect.verifySteps(["foo asc"]);
     model.dispatch("UPDATE_PIVOT", {
         pivotId,
         pivot: {
@@ -1951,7 +1964,7 @@ test("changing order of group by", async () => {
         },
     });
     await animationFrame();
-    expect.verifySteps(["NO_ORDER", "NO_ORDER"]);
+    expect.verifySteps(["NO_ORDER"]);
 });
 
 test("change date order", async () => {
@@ -1961,7 +1974,7 @@ test("change date order", async () => {
                     <field name="probability" type="measure"/>
                 </pivot>`,
         mockRPC: async function (route, args) {
-            if (args.method === "formatted_read_group") {
+            if (args.method === "formatted_read_grouping_sets") {
                 expect.step(args.kwargs.order || "NO_ORDER");
             }
         },
@@ -1978,7 +1991,7 @@ test("change date order", async () => {
         },
     });
     await animationFrame();
-    expect.verifySteps(["NO_ORDER", "date:year asc", "date:year asc,date:month desc"]);
+    expect.verifySteps(["date:year asc,date:month desc"]);
 });
 
 test("duplicated dimension on col and row with different granularity", async () => {
@@ -2012,11 +2025,9 @@ test("changing granularity of group by", async () => {
                     <field name="probability" type="measure"/>
                 </pivot>`,
         mockRPC: async function (route, args) {
-            if (args.method === "formatted_read_group") {
-                const groupBys = args.kwargs.groupby;
-                if (groupBys.length) {
-                    expect.step(args.kwargs.groupby.join(","));
-                }
+            if (args.method === "formatted_read_grouping_sets") {
+                const groupBys = args.kwargs.grouping_sets.flat();
+                expect.step(groupBys.join(","));
             }
         },
     });
@@ -2063,7 +2074,7 @@ test("Can change display type of a measure", async function () {
     });
     // prettier-ignore
     expect(getFormattedValueGrid(model, "A1:D5")).toEqual({
-        A1: "(#1) Partner Pivot", B1: "xphone",       C1: "xpad",         D1: "Total",
+        A1: "Partner Pivot",      B1: "xphone",       C1: "xpad",         D1: "Total",
         A2: "",                   B2: "Probability",  C2: "Probability",  D2: "Probability",
         A3: "No",                 B3: "",             C3: "15.00",        D3: "15.00",
         A4: "Yes",                B4: "10.00",        C4: "106.00",       D4: "116.00",
@@ -2076,7 +2087,7 @@ test("Can change display type of a measure", async function () {
 
     // prettier-ignore
     expect(getFormattedValueGrid(model, "A1:D5")).toEqual({
-        A1: "(#1) Partner Pivot", B1: "xphone",       C1: "xpad",         D1: "Total",
+        A1: "Partner Pivot",      B1: "xphone",       C1: "xpad",         D1: "Total",
         A2: "",                   B2: "Probability",  C2: "Probability",  D2: "Probability",
         A3: "No",                 B3: "0.00%",        C3: "11.45%",       D3: "11.45%",
         A4: "Yes",                B4: "7.63%",        C4: "80.92%",       D4: "88.55%",
@@ -2092,10 +2103,173 @@ test("Can change display type of a measure", async function () {
 
     // prettier-ignore
     expect(getFormattedValueGrid(model, "A1:D5")).toEqual({
-        A1: "(#1) Partner Pivot", B1: "xphone",       C1: "xpad",         D1: "Total",
+        A1: "Partner Pivot",      B1: "xphone",       C1: "xpad",         D1: "Total",
         A2: "",                   B2: "Probability",  C2: "Probability",  D2: "Probability",
         A3: "No",                 B3: "",             C3: "100.00%",      D3: "100.00%",
         A4: "Yes",                B4: "",             C4: "706.67%",      D4: "773.33%",
         A5: "Total",              B5: "",             C5: "",             D5: "",
     });
+});
+
+test("can group by property", async () => {
+    Product._records = [
+        {
+            id: 1,
+            properties_definitions: [{ name: "dbfc", type: "char", string: "prop 1" }],
+        },
+    ];
+    Partner._records = [
+        {
+            product_id: 1,
+            partner_properties: {
+                dbfc: "hello",
+            },
+        },
+    ];
+    onRpc("partner", "get_property_definition", () => ({
+        name: "dbfc",
+        type: "char",
+        string: "prop 1",
+    }));
+    onRpc("partner", "formatted_read_grouping_sets", ({ kwargs }) =>
+        // the generic mock server doesn't support group by properties
+        [
+            [{ __count: 1, __extra_domain: [] }],
+            [
+                {
+                    "partner_properties.dbfc": "hello",
+                    __extra_domain: [["partner_properties.dbfc", "=", "hello"]],
+                    __count: 1,
+                },
+            ],
+        ]
+    );
+    const { model } = await createSpreadsheetWithPivot();
+    const pivotId = model.getters.getPivotIds()[0];
+    updatePivot(model, pivotId, {
+        rows: [],
+        columns: [{ fieldName: "partner_properties.dbfc" }],
+        measures: [{ id: "__count:sum", fieldName: "__count", aggregator: "sum" }],
+    });
+    setCellContent(model, "A1", '=PIVOT.HEADER(1, "partner_properties.dbfc", "hello")');
+    setCellContent(
+        model,
+        "A2",
+        '=PIVOT.VALUE(1, "__count:sum", "partner_properties.dbfc", "hello")'
+    );
+    await waitForDataLoaded(model);
+    expect(getEvaluatedCell(model, "A1").value).toBe("hello");
+    expect(getEvaluatedCell(model, "A2").value).toBe(1);
+});
+
+test("date are between two years are correctly grouped by weeks", async () => {
+    const serverData = getBasicServerData();
+    serverData.models.partner.records = [
+        {
+            active: true,
+            id: 5,
+            foo: 11,
+            bar: true,
+            product_id: 37,
+            date: "2024-01-03",
+        },
+        {
+            active: true,
+            id: 6,
+            foo: 12,
+            bar: true,
+            product_id: 41,
+            date: "2024-12-30",
+        },
+        {
+            active: true,
+            id: 7,
+            foo: 13,
+            bar: true,
+            product_id: 37,
+            date: "2024-12-31",
+        },
+        {
+            active: true,
+            id: 8,
+            foo: 14,
+            bar: true,
+            product_id: 37,
+            date: "2025-01-01",
+        },
+    ];
+    const { model } = await createSpreadsheetWithPivot({
+        serverData,
+        arch: /*xml*/ `
+            <pivot string="Partners">
+                <field name="date:year" type="col"/>
+                <field name="date:week" type="col"/>
+                <field name="foo" type="measure"/>
+            </pivot>`,
+    });
+
+    // prettier-ignore
+    expect(getFormattedValueGrid(model, "B1:D4")).toEqual({
+            B1: "2024",     C1: "",         D1: "2025",
+            B2: "W1 2024",  C2: "W1 2025",  D2: "W1 2025",
+            B3: "Foo",      C3: "Foo",      D3: "Foo",
+            B4: "11",       C4: "25",       D4: "14",
+        });
+});
+
+test("date are between two years are correctly grouped by weeks and days", async () => {
+    const serverData = getBasicServerData();
+    serverData.models.partner.records = [
+        {
+            active: true,
+            id: 5,
+            foo: 11,
+            bar: true,
+            product_id: 37,
+            date: "2024-01-03",
+        },
+        {
+            active: true,
+            id: 6,
+            foo: 12,
+            bar: true,
+            product_id: 41,
+            date: "2024-12-30",
+        },
+        {
+            active: true,
+            id: 7,
+            foo: 13,
+            bar: true,
+            product_id: 37,
+            date: "2024-12-31",
+        },
+        {
+            active: true,
+            id: 8,
+            foo: 14,
+            bar: true,
+            product_id: 37,
+            date: "2025-01-01",
+        },
+    ];
+    const { model } = await createSpreadsheetWithPivot({
+        serverData,
+        arch: /*xml*/ `
+            <pivot string="Partners">
+                <field name="date:year" type="col"/>
+                <field name="date:week" type="col"/>
+                <field name="date:day" type="col"/>
+                <field name="foo" type="measure"/>
+            </pivot>`,
+    });
+
+    // prettier-ignore
+    expect(getFormattedValueGrid(model, "B1:E5")).toEqual({
+            B1: "2024",         C1: "",             D1: "",            E1: "2025",
+            B2: "W1 2024",      C2: "W1 2025",      D2: "",            E2: "W1 2025",
+            B3: "03 Jan 2024",  C3: "30 Dec 2024",  D3: "31 Dec 2024", E3: "01 Jan 2025",
+            B4: "Foo",          C4: "Foo",          D4: "Foo",         E4: "Foo",
+            B5: "11",           C5: "12",           D5: "13",          E5: "14",
+        })
 });

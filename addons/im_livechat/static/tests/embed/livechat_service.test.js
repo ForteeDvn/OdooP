@@ -38,7 +38,6 @@ test("persisted session history", async () => {
             Command.create({ partner_id: serverState.partnerId }),
             Command.create({ guest_id: guestId }),
         ],
-        livechat_active: true,
         channel_type: "livechat",
         livechat_channel_id: livechatChannelId,
         livechat_operator_id: serverState.partnerId,
@@ -103,8 +102,8 @@ test("Only necessary requests are made when creating a new chat", async () => {
     await waitForSteps([
         `/im_livechat/get_session - ${JSON.stringify({
             channel_id: livechatChannelId,
-            anonymous_name: "Visitor",
             previous_operator_id: null,
+            extra_operator_lookup_params: {},
             persisted: false,
         })}`,
     ]);
@@ -123,8 +122,8 @@ test("Only necessary requests are made when creating a new chat", async () => {
             stepsBefore: [
                 `/im_livechat/get_session - ${JSON.stringify({
                     channel_id: livechatChannelId,
-                    anonymous_name: "Visitor",
                     previous_operator_id: operatorPartnerId,
+                    extra_operator_lookup_params: {},
                     persisted: true,
                 })}`,
                 `/mail/message/post - ${JSON.stringify({
@@ -155,7 +154,6 @@ test("do not create new thread when operator answers to visitor", async () => {
             Command.create({ guest_id: guestId }),
         ],
         channel_type: "livechat",
-        livechat_active: true,
         livechat_channel_id: livechatChannelId,
         livechat_operator_id: serverState.partnerId,
         create_uid: serverState.publicUserId,

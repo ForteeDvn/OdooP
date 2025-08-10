@@ -10,16 +10,19 @@ export class NavTabsHeaderMiddleButtons extends Component {
     };
 
     setup() {
-        this.state = useDomState((editingElement) => ({
-            tabEls: editingElement.querySelectorAll(".s_tabs_nav .nav-item"),
-        }));
+        this.state = useDomState((editingElement) => {
+            const navEl = editingElement.querySelector(".nav");
+            return {
+                tabEls: navEl.querySelectorAll(".nav-item"),
+            }
+        });
 
         this.callOperation = useOperation();
     }
 
     addItem() {
-        this.callOperation(() => {
-            this.props.addItem(this.env.getEditingElement());
+        this.callOperation(async () => {
+            await this.props.addItem(this.env.getEditingElement());
         });
     }
 

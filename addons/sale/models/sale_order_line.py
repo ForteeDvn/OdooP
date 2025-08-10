@@ -2,13 +2,11 @@
 
 from collections import defaultdict
 from datetime import timedelta
-
 from markupsafe import Markup
 
 from odoo import api, fields, models
 from odoo.exceptions import UserError, ValidationError
-from odoo.fields import Command
-from odoo.osv import expression
+from odoo.fields import Command, Domain
 from odoo.tools import float_compare, float_is_zero, format_date, groupby
 from odoo.tools.translate import _
 
@@ -67,6 +65,7 @@ class SaleOrderLine(models.Model):
     display_type = fields.Selection(
         selection=[
             ('line_section', "Section"),
+            ('line_subsection', "Subsection"),
             ('line_note', "Note"),
         ],
         default=False)
@@ -125,6 +124,7 @@ class SaleOrderLine(models.Model):
         string="Description",
         compute='_compute_name',
         store=True, readonly=False, required=True, precompute=True)
+    translated_product_name = fields.Text(compute='_compute_translated_product_name')
 
     product_uom_qty = fields.Float(
         string="Quantity",
@@ -305,6 +305,33 @@ class SaleOrderLine(models.Model):
         string='Tax calculation rounding method', readonly=True)
     company_price_include = fields.Selection(related="company_id.account_price_include")
     sale_line_warn_msg = fields.Text(related='product_id.sale_line_warn_msg')
+    section_line_id = fields.Many2one(
+        comodel_name='sale.order.line',
+        compute='_compute_section_line_id',
+        store=True,
+    )  # FIXME SHRM NIPL merge this with parent_id
+
+    # Section-related fields
+    parent_id = fields.Many2one(
+        string="Parent Section Line",
+        comodel_name='sale.order.line',
+        compute='_compute_parent_id',
+        store=True,
+    )  # The section or subsection this line belongs to.
+    collapse_prices = fields.Boolean(
+        string="Collapse Prices",
+        compute='_compute_section_visibility_fields',
+        store=True,
+        readonly=False,
+        copy=True,
+    )  # Whether this section's lines' prices will be hidden in reports and in the portal.
+    collapse_composition = fields.Boolean(
+        string="Collapse Composition",
+        compute='_compute_section_visibility_fields',
+        store=True,
+        readonly=False,
+        copy=True,
+    )  # Whether this section's lines will be hidden in reports and in the portal.
 
     #=== COMPUTE METHODS ===#
 
@@ -427,7 +454,7 @@ class SaleOrderLine(models.Model):
         if not self.product_custom_attribute_value_ids and not no_variant_ptavs:
             return ""
 
-        name = "\n"
+        name = ""
 
         custom_ptavs = self.product_custom_attribute_value_ids.custom_product_template_attribute_value_id
         multi_ptavs = no_variant_ptavs.filtered(lambda ptav: ptav.display_type == 'multi').sorted()
@@ -479,6 +506,13 @@ class SaleOrderLine(models.Model):
                 )
 
         return name
+
+    @api.depends('product_id')
+    def _compute_translated_product_name(self):
+        for line in self:
+            line.translated_product_name = line.product_id.with_context(
+                lang=line.order_id._get_lang(),
+            ).display_name
 
     @api.depends('display_type', 'product_id')
     def _compute_product_uom_qty(self):
@@ -537,10 +571,9 @@ class SaleOrderLine(models.Model):
                 line.pricelist_item_id = False
             else:
                 line.pricelist_item_id = line.order_id.pricelist_id._get_product_rule(
-                    line.product_id,
-                    quantity=line.product_uom_qty or 1.0,
-                    uom=line.product_uom_id,
-                    date=line._get_order_date(),
+                    # No need for the price context, we're not considering the price here
+                    product=line.product_id,
+                    **line._get_pricelist_kwargs(),
                 )
 
     @api.depends('product_id', 'product_uom_id', 'product_uom_qty')
@@ -566,11 +599,10 @@ class SaleOrderLine(models.Model):
             else:
                 line = line.with_company(line.company_id)
                 price = line._get_display_price()
+                product_taxes = line.product_id.taxes_id._filter_taxes_by_company(line.company_id)
                 line.price_unit = line.product_id._get_tax_included_unit_price_from_price(
                     price,
-                    product_taxes=line.product_id.taxes_id.filtered(
-                        lambda tax: tax.company_id == line.env.company
-                    ),
+                    product_taxes=product_taxes,
                     fiscal_position=line.order_id.fiscal_position_id,
                 )
                 line.technical_price_unit = line.price_unit
@@ -625,15 +657,18 @@ class SaleOrderLine(models.Model):
         self.ensure_one()
         self.product_id.ensure_one()
 
-        price = self.pricelist_item_id._compute_price(
+        return self.pricelist_item_id._compute_price(
             product=self.product_id.with_context(**self._get_product_price_context()),
-            quantity=self.product_uom_qty or 1.0,
-            uom=self.product_uom_id,
-            date=self._get_order_date(),
-            currency=self.currency_id,
+            **self._get_pricelist_kwargs(),
         )
 
-        return price
+    def _get_pricelist_kwargs(self):
+        return {
+            'quantity': self.product_uom_qty or 1.0,
+            'uom': self.product_uom_id,
+            'date': self._get_order_date(),
+            'currency': self.currency_id,
+        }
 
     def _get_product_price_context(self):
         """Gives the context for product price computation.
@@ -666,10 +701,7 @@ class SaleOrderLine(models.Model):
 
         return self.pricelist_item_id._compute_price_before_discount(
             product=self.product_id.with_context(**self._get_product_price_context()),
-            quantity=self.product_uom_qty or 1.0,
-            uom=self.product_uom_id,
-            date=self.order_id.date_order,
-            currency=self.currency_id,
+            **self._get_pricelist_kwargs()
         )
 
     def _get_combo_item_display_price(self):
@@ -862,7 +894,7 @@ class SaleOrderLine(models.Model):
             return result
 
         # group analytic lines by product uom and so line
-        domain = expression.AND([[('so_line', 'in', self.ids)], additional_domain])
+        domain = Domain.AND([[('so_line', 'in', self.ids)], additional_domain])
         data = self.env['account.analytic.line']._read_group(
             domain,
             ['product_uom_id', 'so_line'],
@@ -920,9 +952,9 @@ class SaleOrderLine(models.Model):
 
     def _get_invoice_lines(self):
         self.ensure_one()
-        if self._context.get('accrual_entry_date'):
+        if self.env.context.get('accrual_entry_date'):
             return self.invoice_lines.filtered(
-                lambda l: l.move_id.invoice_date and l.move_id.invoice_date <= self._context['accrual_entry_date']
+                lambda l: l.move_id.invoice_date and l.move_id.invoice_date <= self.env.context['accrual_entry_date']
             )
         else:
             return self.invoice_lines
@@ -1124,6 +1156,48 @@ class SaleOrderLine(models.Model):
             # line.ids checks whether it's a new record not yet saved
             line.product_uom_readonly = line.ids and line.state in ['sale', 'cancel']
 
+    @api.depends('order_id.order_line.sequence')
+    def _compute_section_line_id(self):
+        for order, lines in self.grouped('order_id').items():
+            current_section_line = False
+            for line in lines.sorted('sequence'):
+                if line.display_type == 'line_section':
+                    current_section_line = line
+                    line.section_line_id = False
+                else:
+                    line.section_line_id = current_section_line
+
+    @api.depends('sequence', 'display_type', 'order_id')
+    def _compute_parent_id(self):
+        for _orders, lines in self.grouped('order_id').items():
+            current_section = None
+            current_subsection = None
+            for line in lines.sorted('sequence'):
+                if line.display_type == 'line_section':
+                    line.parent_id = None
+                    current_section = line
+                    current_subsection = None  # Reset subsection when entering a new section.
+                elif line.display_type == 'line_subsection':
+                    line.parent_id = current_section
+                    current_subsection = line
+                else:  # Product/Note lines
+                    # Link to the current subsection or fall back to the current section.
+                    line.parent_id = current_subsection or current_section
+
+    @api.depends('parent_id', 'display_type')
+    def _compute_section_visibility_fields(self):
+        for line in self:
+            if line.display_type == 'line_section':
+                continue  # Don't recompute when moving sections around.
+            elif line.display_type == 'line_subsection':
+                line.collapse_prices = line.collapse_prices or line.parent_id.collapse_prices
+                line.collapse_composition = (
+                    line.collapse_composition or line.parent_id.collapse_composition
+                )
+            else:  # Product/Note lines
+                line.collapse_prices = line.parent_id.collapse_prices
+                line.collapse_composition = line.parent_id.collapse_composition
+
     #=== CONSTRAINT METHODS ===#
 
     @api.constrains('combo_item_id')
@@ -1179,7 +1253,8 @@ class SaleOrderLine(models.Model):
             if 'price_unit' in vals and 'technical_price_unit' not in vals:
                 vals['technical_price_unit'] = vals['price_unit']
 
-    def write(self, values):
+    def write(self, vals):
+        values = vals
         if 'display_type' in values and self.filtered(lambda line: line.display_type != values.get('display_type')):
             raise UserError(_("You cannot change the type of a sale order line. Instead you should delete the current line and create a new line of the proper type."))
 
@@ -1345,7 +1420,6 @@ class SaleOrderLine(models.Model):
             'is_downpayment': self.is_downpayment,
             'extra_tax_data': self.extra_tax_data,
         }
-        self._set_analytic_distribution(res, **optional_values)
         downpayment_lines = self.invoice_lines.filtered('is_downpayment')
         if self.is_downpayment and downpayment_lines:
             res['account_id'] = downpayment_lines.account_id[:1].id
@@ -1380,6 +1454,41 @@ class SaleOrderLine(models.Model):
             for l in self.invoice_lines
             if l.move_id.state == 'posted' and l.move_id not in invoices  # don't recompute with the final invoice
         )
+
+    def _get_grouped_section_summary(self):
+        """Return a tax-wise summary of sales order lines linked to section.
+
+        Group lines by their tax IDs and computes subtotal and total for each group.
+        """
+        self.ensure_one()
+
+        def is_relevant_line(line_):
+            """Return whether the line is a direct or indirect child of the section."""
+            is_direct_child = line_.parent_id == self and not line_.display_type
+            is_indirect_child = (
+                self.display_type == 'line_section'
+                and line_.parent_id
+                and line_.parent_id.display_type == 'line_subsection'
+                and line_.parent_id.parent_id == self
+            )
+            return is_direct_child or is_indirect_child
+
+        section_lines = self.order_id.order_line.filtered(is_relevant_line)
+        result = []
+        for taxes, lines in groupby(section_lines, key=lambda l: l.tax_ids):
+            tax_labels = [tax.tax_label for tax in taxes if tax.tax_label]
+            subtotal = sum(l.price_subtotal for l in lines)
+            result.append({
+                'name': self.name,
+                'taxes': tax_labels,
+                'price_subtotal': subtotal,
+            })
+
+        return result or [{
+            'name': self.name,
+            'taxes': [],
+            'price_subtotal': 0.0,
+        }]
 
     #=== CORE METHODS OVERRIDES ===#
 
@@ -1536,12 +1645,9 @@ class SaleOrderLine(models.Model):
 
     def _sellable_lines_domain(self):
         discount_products_ids = self.env.companies.sale_discount_product_id.ids
-        domain = [('is_downpayment', '=', False)]
+        domain = Domain('is_downpayment', '=', False)
         if discount_products_ids:
-            domain = expression.AND([
-                domain,
-                [('product_id', 'not in', discount_products_ids)],
-            ])
+            domain &= Domain('product_id', 'not in', discount_products_ids)
         return domain
 
     def _get_lines_with_price(self):

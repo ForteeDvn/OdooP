@@ -14,6 +14,7 @@ class TestPurchaseToInvoiceCommon(AccountTestInvoicingCommon):
     def setUpClass(cls):
         super(TestPurchaseToInvoiceCommon, cls).setUpClass()
         cls.other_currency = cls.setup_other_currency('EUR')
+        cls.env.user.group_ids += cls.env.ref('uom.group_uom')
         uom_unit = cls.env.ref('uom.product_uom_unit')
         uom_hour = cls.env.ref('uom.product_uom_hour')
         cls.product_order = cls.env['product.product'].create({
@@ -444,7 +445,8 @@ class TestPurchaseToInvoice(TestPurchaseToInvoiceCommon):
         """
         Test whether, when an analytic plan is set within the scope (applicability) of purchase
         and with an account prefix set in the distribution model,
-        the default analytic account is correctly set during the conversion from po to invoice
+        the default analytic account is correctly set during the conversion from po to invoice.
+        An additional analytic account set manually in another plan is also passed to the invoice.
         """
         self.env.user.group_ids += self.env.ref('analytic.group_analytic_accounting')
         analytic_plan_default = self.env['account.analytic.plan'].create({
@@ -455,6 +457,10 @@ class TestPurchaseToInvoice(TestPurchaseToInvoiceCommon):
             })]
         })
         analytic_account_default = self.env['account.analytic.account'].create({'name': 'default', 'plan_id': analytic_plan_default.id})
+        # Create an additional analytic account in another plan
+        analytic_plan_2 = self.env['account.analytic.plan'].create({'name': 'Plan Test'})
+        analytic_account_2 = self.env['account.analytic.account'].create({'name': 'manual', 'plan_id': analytic_plan_2.id})
+        analytic_distribution_manual = {str(analytic_account_2.id): 100}
 
         analytic_distribution_model = self.env['account.analytic.distribution.model'].create({
             'account_prefix': '600',
@@ -469,11 +475,14 @@ class TestPurchaseToInvoice(TestPurchaseToInvoiceCommon):
             'product_id': self.product_a.id
         })
         self.assertFalse(po.order_line.analytic_distribution, "There should be no analytic set.")
+        # Add another analytic account to the line. It should be passed to the invoice
+        po.order_line.analytic_distribution = analytic_distribution_manual
         po.button_confirm()
         po.order_line.qty_received = 1
         po.action_create_invoice()
-        self.assertRecordValues(po.invoice_ids.invoice_line_ids,
-                                [{'analytic_distribution': analytic_distribution_model.analytic_distribution}])
+        self.assertRecordValues(po.invoice_ids.invoice_line_ids, [{
+            'analytic_distribution': analytic_distribution_model.analytic_distribution | analytic_distribution_manual
+        }])
 
     def test_sequence_invoice_lines_from_multiple_purchases(self):
         """Test if the invoice lines are sequenced by purchase order when creating an invoice
@@ -1155,3 +1164,41 @@ class TestInvoicePurchaseMatch(TestPurchaseToInvoiceCommon):
         move_form.purchase_vendor_bill_id = self.env['purchase.bill.union'].browse(-po2.id)
         invoice2 = move_form.save()
         self.assertFalse(invoice2.invoice_user_id)
+
+    def test_create_invoice_from_multiple_purchase_orders(self):
+        """ Test that invoices can be created from purchase orders with different
+        vendors without raising errors and with correct vendor mapping per invoice.
+        """
+        purchase_orders = self.env['purchase.order'].with_context(tracking_disable=True).create([
+            {
+                'partner_id': self.partner_a.id,
+                'order_line': [
+                    Command.create({
+                        'product_id': self.product_order.id,
+                        'product_qty': 1.0,
+                        'price_unit': self.product_order.list_price,
+                        'tax_ids': False,
+                    }),
+                ],
+            },
+            {
+                'partner_id': self.partner_b.id,
+                'order_line': [
+                    Command.create({
+                        'product_id': self.product_deliver.id,
+                        'product_qty': 2.0,
+                        'price_unit': self.product_deliver.list_price,
+                        'tax_ids': False,
+                    }),
+                ],
+            },
+        ])
+        purchase_orders.button_confirm()
+        purchase_orders.action_create_invoice()
+
+        self.assertEqual(len(purchase_orders.invoice_ids), 2, "Each PO should generate one invoice")
+        self.assertEqual(
+            set(purchase_orders.invoice_ids.partner_id.ids),
+            set(purchase_orders.partner_id.ids),
+            "Each invoice should be linked to the correct vendor"
+        )

@@ -88,7 +88,7 @@ export function getBasicServerData() {
  *
  * @returns { {definition: Object, columns: Array<Object>}}
  */
-export function generateListDefinition(model, columns) {
+export function generateListDefinition(model, columns, actionXmlId) {
     const cols = [];
     for (const name of columns) {
         const PyModel = Object.values(SpreadsheetModels).find((m) => m._name === model);
@@ -109,6 +109,7 @@ export function generateListDefinition(model, columns) {
                 orderBy: [],
             },
             name: "List",
+            actionXmlId,
         },
         columns: cols,
     };
@@ -172,8 +173,11 @@ export class IrModel extends webModels.IrModel {
         }));
     }
 
-    has_searchable_parent_relation() {
-        return false;
+    /**
+     * @param {string[]} modelNames
+     */
+    has_searchable_parent_relation(modelNames) {
+        return Object.fromEntries(modelNames.map((modelName) => [modelName, false]));
     }
 
     get_available_models() {
@@ -195,6 +199,16 @@ export class IrModel extends webModels.IrModel {
             id: 55,
             name: "Users",
             model: "res.users",
+        },
+        {
+            id: 56,
+            name: "Currency",
+            model: "res.currency",
+        },
+        {
+            id: 57,
+            name: "Tag",
+            model: "tag",
         },
     ];
 }
@@ -427,6 +441,7 @@ export class Partner extends models.Model {
             id: 1,
             foo: 12,
             bar: true,
+            name: "Raoul",
             date: "2016-04-14",
             create_date: "2016-04-03 00:00:00",
             product_id: 37,
@@ -440,6 +455,7 @@ export class Partner extends models.Model {
             id: 2,
             foo: 1,
             bar: true,
+            name: "Steven",
             date: "2016-10-26",
             create_date: "2014-04-03 00:05:32",
             product_id: 41,
@@ -453,6 +469,7 @@ export class Partner extends models.Model {
             id: 3,
             foo: 17,
             bar: true,
+            name: "Taylor",
             date: "2016-12-15",
             create_date: "2006-01-03 11:30:50",
             product_id: 41,
@@ -466,6 +483,7 @@ export class Partner extends models.Model {
             id: 4,
             foo: 2,
             bar: false,
+            name: "Zara",
             date: "2016-12-11",
             create_date: "2016-12-10 21:59:59",
             product_id: 41,

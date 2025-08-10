@@ -1,11 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 import re
-from operator import itemgetter
 
 from odoo import _, api, fields, models, tools
 from odoo.exceptions import ValidationError
-from odoo.osv import expression
+from odoo.fields import Domain
 from odoo.tools import float_compare, groupby
 from odoo.tools.image import is_image_size_above
 from odoo.tools.misc import unique
@@ -39,7 +38,7 @@ class ProductProduct(models.Model):
         help="If unchecked, it will allow you to hide the product without removing it.")
     product_tmpl_id = fields.Many2one(
         'product.template', 'Product Template',
-        auto_join=True, index=True, ondelete="cascade", required=True)
+        bypass_search_access=True, index=True, ondelete="cascade", required=True)
     barcode = fields.Char(
         'Barcode', copy=False, index='btree_not_null',
         help="International Article Number used for product identification.")
@@ -60,7 +59,13 @@ class ProductProduct(models.Model):
     volume = fields.Float('Volume', digits='Volume')
     weight = fields.Float('Weight', digits='Stock Weight')
 
-    pricelist_item_count = fields.Integer("Number of price rules", compute="_compute_variant_item_count")
+    pricelist_rule_ids = fields.One2many(
+        string="Pricelist Rules",
+        comodel_name='product.pricelist.item',
+        inverse_name='product_id',
+        compute='_compute_pricelist_rule_ids',
+        readonly=False,
+    )
 
     product_document_ids = fields.One2many(
         string="Documents",
@@ -106,6 +111,7 @@ class ProductProduct(models.Model):
 
     is_favorite = fields.Boolean(related='product_tmpl_id.is_favorite', readonly=False, store=True)
     _is_favorite_index = models.Index("(is_favorite) WHERE is_favorite IS TRUE")
+    is_in_selected_section_of_order = fields.Boolean(search='_search_is_in_selected_section_of_order')
 
     @api.depends('image_variant_1920', 'image_variant_1024')
     def _compute_can_image_variant_1024_be_zoomed(self):
@@ -131,6 +137,16 @@ class ProductProduct(models.Model):
                 record.product_tmpl_id[template_field] = record[template_field]
             else:
                 record[variant_field] = record[template_field]
+
+    @api.depends('product_tmpl_id')
+    def _compute_pricelist_rule_ids(self):
+        for product in self:
+            if not product.id:
+                product.pricelist_rule_ids = False
+                continue
+            product.pricelist_rule_ids = product.product_tmpl_id.pricelist_rule_ids.filtered(
+                lambda rule: not rule.product_id or rule.product_id == product.id
+            )
 
     @api.depends("product_tmpl_id.write_date")
     def _compute_write_date(self):
@@ -265,8 +281,8 @@ class ProductProduct(models.Model):
     @api.onchange('lst_price')
     def _set_product_lst_price(self):
         for product in self:
-            if self._context.get('uom'):
-                value = self.env['uom.uom'].browse(self._context['uom'])._compute_price(product.lst_price, product.uom_id)
+            if self.env.context.get('uom'):
+                value = self.env['uom.uom'].browse(self.env.context['uom'])._compute_price(product.lst_price, product.uom_id)
             else:
                 value = product.lst_price
             value -= product.price_extra
@@ -281,8 +297,8 @@ class ProductProduct(models.Model):
     @api.depends_context('uom')
     def _compute_product_lst_price(self):
         to_uom = None
-        if 'uom' in self._context:
-            to_uom = self.env['uom.uom'].browse(self._context['uom'])
+        if 'uom' in self.env.context:
+            to_uom = self.env['uom.uom'].browse(self.env.context['uom'])
 
         for product in self:
             if to_uom:
@@ -298,7 +314,7 @@ class ProductProduct(models.Model):
             product.code = product.default_code
             if read_access:
                 for supplier_info in product.seller_ids:
-                    if supplier_info.partner_id.id == product._context.get('partner_id'):
+                    if supplier_info.partner_id.id == product.env.context.get('partner_id'):
                         if supplier_info.product_id and supplier_info.product_id != product:
                             # Supplier info specific for another variant.
                             continue
@@ -311,23 +327,12 @@ class ProductProduct(models.Model):
     def _compute_partner_ref(self):
         for product in self:
             for supplier_info in product.seller_ids:
-                if supplier_info.partner_id.id == product._context.get('partner_id'):
+                if supplier_info.partner_id.id == product.env.context.get('partner_id'):
                     product_name = supplier_info.product_name or product.default_code or product.name
                     product.partner_ref = '%s%s' % (product.code and '[%s] ' % product.code or '', product_name)
                     break
             else:
                 product.partner_ref = product.display_name
-
-    def _compute_variant_item_count(self):
-        for product in self:
-            domain = [
-                ('pricelist_id.active', '=', True),
-                '|',
-                    '&', ('product_tmpl_id', 'in', product.product_tmpl_id.ids), ('applied_on', '=', '1_product'),
-                    '&', ('product_id', 'in', product.ids), ('applied_on', '=', '0_product_variant'),
-                ('compute_price', '=', 'fixed'),
-            ]
-            product.pricelist_item_count = self.env['product.pricelist.item'].search_count(domain)
 
     def _compute_product_document_count(self):
         for product in self:
@@ -344,9 +349,25 @@ class ProductProduct(models.Model):
             ).sorted('sequence')
 
     def _search_all_product_tag_ids(self, operator, operand):
-        if operator in expression.NEGATIVE_TERM_OPERATORS:
+        if Domain.is_negative_operator(operator):
             return NotImplemented
         return ['|', ('product_tag_ids', operator, operand), ('additional_product_tag_ids', operator, operand)]
+
+    def _search_is_in_selected_section_of_order(self, operator, value):
+        if operator != 'in':
+            return NotImplemented
+        ctx = self.env.context
+        order_id = ctx.get('order_id')
+        order_model = ctx.get('product_catalog_order_model')
+        line_field = ctx.get('child_field')
+        if not (order_id and order_model and line_field):
+            return []
+
+        product_ids = self.env[order_model].browse(order_id)[line_field].filtered_domain([
+            ('section_line_id', '=', ctx.get('selected_section_id')),
+        ]).mapped('product_id').ids
+
+        return [('id', 'in', product_ids)]
 
     @api.onchange('standard_price')
     def _onchange_standard_price(self):
@@ -393,12 +414,12 @@ class ProductProduct(models.Model):
         self.env.registry.clear_cache()
         return products
 
-    def write(self, values):
-        res = super(ProductProduct, self).write(values)
-        if 'product_template_attribute_value_ids' in values:
+    def write(self, vals):
+        res = super().write(vals)
+        if 'product_template_attribute_value_ids' in vals:
             # `_get_variant_id_for_combination` depends on `product_template_attribute_value_ids`
             self.env.registry.clear_cache()
-        elif 'active' in values:
+        elif 'active' in vals:
             # `_get_first_possible_variant_id` depends on variants active state
             self.env.registry.clear_cache()
         return res
@@ -512,23 +533,24 @@ class ProductProduct(models.Model):
         return new_products
 
     @api.model
-    def _search(self, domain, offset=0, limit=None, order=None):
+    def _search(self, domain, *args, **kwargs):
         # TDE FIXME: strange
-        if self._context.get('search_default_categ_id'):
-            domain = list(domain)
-            domain.append((('categ_id', 'child_of', self._context['search_default_categ_id'])))
-        return super()._search(domain, offset, limit, order)
+        if self.env.context.get('search_default_categ_id'):
+            domain = Domain(domain) & Domain('categ_id', 'child_of', self.env.context['search_default_categ_id'])
+        return super()._search(domain, *args, **kwargs)
 
     @api.depends('name', 'default_code', 'product_tmpl_id')
-    @api.depends_context('display_default_code', 'seller_id', 'company_id', 'partner_id')
+    @api.depends_context('display_default_code', 'seller_id', 'company_id', 'partner_id', 'formatted_display_name')
     def _compute_display_name(self):
 
         def get_display_name(name, code):
-            if self._context.get('display_default_code', True) and code:
+            if self.env.context.get('display_default_code', True) and code:
+                if self.env.context.get('formatted_display_name'):
+                    return f'{name}\t--{code}--'
                 return f'[{code}] {name}'
             return name
 
-        partner_id = self._context.get('partner_id')
+        partner_id = self.env.context.get('partner_id')
         if partner_id:
             partner_ids = [partner_id, self.env['res.partner'].browse(partner_id).commercial_partner_id.id]
         else:
@@ -582,8 +604,8 @@ class ProductProduct(models.Model):
 
     @api.model
     def _search_display_name(self, operator, value):
-        is_positive = operator not in expression.NEGATIVE_TERM_OPERATORS
-        combine = expression.OR if is_positive else expression.AND
+        is_positive = not Domain.is_negative_operator(operator)
+        combine = Domain.OR if is_positive else Domain.AND
         domains = [
             [('name', operator, value)],
             [('default_code', operator, value)],
@@ -611,47 +633,46 @@ class ProductProduct(models.Model):
             return super().name_search(name, domain, operator, limit)
         # search progressively by the most specific attributes
         positive_operators = ['=', 'ilike', '=ilike', 'like', '=like']
-        is_positive = operator not in expression.NEGATIVE_TERM_OPERATORS
+        is_positive = not Domain.is_negative_operator(operator)
         products = self.browse()
-        domain = domain or []
+        domain = Domain(domain or Domain.TRUE)
         if operator in positive_operators:
-            products = self.search_fetch(expression.AND([domain, [('default_code', '=', name)]]), ['display_name'], limit=limit) \
-                or self.search_fetch(expression.AND([domain, [('barcode', '=', name)]]), ['display_name'], limit=limit)
+            products = self.search_fetch(domain & Domain('default_code', '=', name), ['display_name'], limit=limit) \
+                or self.search_fetch(domain & Domain('barcode', '=', name), ['display_name'], limit=limit)
         if not products:
             if is_positive:
                 # Do not merge the 2 next lines into one single search, SQL search performance would be abysmal
                 # on a database with thousands of matching products, due to the huge merge+unique needed for the
                 # OR operator (and given the fact that the 'name' lookup results come from the ir.translation table
                 # Performing a quick memory merge of ids in Python will give much better performance
-                products = self.search_fetch(expression.AND([domain, [('default_code', operator, name)]]), ['display_name'], limit=limit)
+                products = self.search_fetch(domain & Domain('default_code', operator, name), ['display_name'], limit=limit)
                 limit_rest = limit and limit - len(products)
                 if limit_rest is None or limit_rest > 0:
-                    products_query = self._search(expression.AND([domain, [('default_code', operator, name)]]), limit=limit)
-                    products |= self.search_fetch(expression.AND([domain, [('id', 'not in', products_query)], [('name', operator, name)]]), ['display_name'], limit=limit_rest)
+                    products_query = self._search(domain & Domain('default_code', operator, name), limit=limit)
+                    products |= self.search_fetch(domain & Domain('id', 'not in', products_query) & Domain('name', operator, name), ['display_name'], limit=limit_rest)
             else:
-                domain_neg = [
-                    ('name', operator, name),
-                    '|', ('default_code', operator, name), ('default_code', '=', False),
-                ]
-                products = self.search_fetch(expression.AND([domain, domain_neg]), ['display_name'], limit=limit)
+                domain_neg = Domain('name', operator, name) & (
+                    Domain('default_code', operator, name) | Domain('default_code', '=', False)
+                )
+                products = self.search_fetch(domain & domain_neg, ['display_name'], limit=limit)
         if not products and operator in positive_operators and (m := re.search(r'(\[(.*?)\])', name)):
-            match_domain = [('default_code', '=', m.group(2))]
-            products = self.search_fetch(expression.AND([domain, match_domain]), ['display_name'], limit=limit)
+            match_domain = Domain('default_code', '=', m.group(2))
+            products = self.search_fetch(domain & match_domain, ['display_name'], limit=limit)
         if not products and (partner_id := self.env.context.get('partner_id')):
             # still no results, partner in context: search on supplier info as last hope to find something
-            supplier_domain = [
+            supplier_domain = Domain([
                 ('partner_id', '=', partner_id),
                 '|',
                 ('product_code', operator, name),
                 ('product_name', operator, name),
-            ]
-            match_domain = [('product_tmpl_id.seller_ids', 'any', supplier_domain)]
-            products = self.search_fetch(expression.AND([domain, match_domain]), ['display_name'], limit=limit)
+            ])
+            match_domain = Domain('product_tmpl_id.seller_ids', 'any', supplier_domain)
+            products = self.search_fetch(domain & match_domain, ['display_name'], limit=limit)
         return [(product.id, product.display_name) for product in products.sudo()]
 
     @api.model
     def view_header_get(self, view_id, view_type):
-        if self._context.get('categ_id'):
+        if self.env.context.get('categ_id'):
             return _(
                 'Products: %(category)s',
                 category=self.env['product.category'].browse(self.env.context['categ_id']).name,
@@ -667,28 +688,6 @@ class ProductProduct(models.Model):
         action = self.env['ir.actions.act_window']._for_xml_id('product.action_open_label_layout')
         action['context'] = {'default_product_ids': self.ids}
         return action
-
-    def open_pricelist_rules(self):
-        self.ensure_one()
-        domain = ['|',
-            '&', ('product_tmpl_id', '=', self.product_tmpl_id.id), ('applied_on', '=', '1_product'),
-            '&', ('product_id', '=', self.id), ('applied_on', '=', '0_product_variant'),
-            ('compute_price', '=', 'fixed'),
-        ]
-        return {
-            'name': _('Price Rules'),
-            'view_mode': 'list,form',
-            'views': [(self.env.ref('product.product_pricelist_item_tree_view_from_product').id, 'list')],
-            'res_model': 'product.pricelist.item',
-            'type': 'ir.actions.act_window',
-            'target': 'current',
-            'domain': domain,
-            'context': {
-                'default_product_id': self.id,
-                'default_applied_on': '0_product_variant',
-                'search_default_visible': True,
-            }
-        }
 
     def open_product_template(self):
         """ Utility method used to add an "Open Template" button in product views """
@@ -735,6 +734,8 @@ class ProductProduct(models.Model):
                 continue
             if seller.date_end and seller.date_end < date:
                 continue
+            if params and params.get('force_uom') and seller.product_uom_id != uom_id and seller.product_uom_id != self.uom_id:
+                continue
             if partner_id and seller.partner_id not in [partner_id, partner_id.parent_id]:
                 continue
             if quantity is not None and float_compare(quantity_uom_seller, seller.min_qty, precision_digits=precision) == -1:
@@ -752,7 +753,13 @@ class ProductProduct(models.Model):
 
         def sort_function(record):
             vals = {
-                'price_discounted': record.currency_id._convert(record.price_discounted, record.env.company.currency_id, record.env.company, date or fields.Date.context_today(self))
+                'price_discounted': record.currency_id._convert(
+                    record.price_discounted,
+                    record.env.company.currency_id,
+                    record.env.company,
+                    date or fields.Date.context_today(self),
+                    round=False,
+                ),
             }
             return [vals.get(key, record[key]) for key in sort_key]
         sellers = self._get_filtered_sellers(partner_id=partner_id, quantity=quantity, date=date, uom_id=uom_id, params=params)

@@ -3,7 +3,7 @@
 
 from datetime import datetime, timedelta
 
-from odoo import Command
+from odoo import Command, fields
 from odoo.tools import float_round
 
 from odoo.exceptions import UserError
@@ -42,7 +42,6 @@ class TestBatchPicking(TransactionCase):
         })
 
         cls.env['stock.move'].create({
-            'name': cls.productA.name,
             'product_id': cls.productA.id,
             'product_uom_qty': 10,
             'product_uom': cls.productA.uom_id.id,
@@ -61,7 +60,6 @@ class TestBatchPicking(TransactionCase):
         })
 
         cls.env['stock.move'].create({
-            'name': cls.productB.name,
             'product_id': cls.productB.id,
             'product_uom_qty': 10,
             'product_uom': cls.productA.uom_id.id,
@@ -78,7 +76,6 @@ class TestBatchPicking(TransactionCase):
         })
 
         cls.env['stock.move'].create({
-            'name': cls.productB.name,
             'product_id': cls.productB.id,
             'product_uom_qty': 10,
             'product_uom': cls.productA.uom_id.id,
@@ -411,7 +408,6 @@ class TestBatchPicking(TransactionCase):
             'partner_id': partner_1.id
         })
         self.env['stock.move'].create({
-            'name': self.productA.name,
             'product_id': self.productA.id,
             'product_uom_qty': 10,
             'product_uom': self.productA.uom_id.id,
@@ -428,7 +424,6 @@ class TestBatchPicking(TransactionCase):
             'partner_id': partner_2.id
         })
         self.env['stock.move'].create({
-            'name': self.productB.name,
             'product_id': self.productB.id,
             'product_uom_qty': 10,
             'product_uom': self.productB.uom_id.id,
@@ -445,7 +440,6 @@ class TestBatchPicking(TransactionCase):
             'partner_id': partner_1.id
         })
         self.env['stock.move'].create({
-            'name': self.productB.name,
             'product_id': self.productB.id,
             'product_uom_qty': 10,
             'product_uom': self.productB.uom_id.id,
@@ -627,7 +621,6 @@ class TestBatchPicking(TransactionCase):
             'location_id': from_loc.id,
             'location_dest_id': to_loc.id,
             'move_ids': [(0, 0, {
-                'name': '/',
                 'product_id': product.id,
                 'product_uom': product.uom_id.id,
                 'product_uom_qty': 1,
@@ -664,7 +657,6 @@ class TestBatchPicking(TransactionCase):
             'location_id': self.supplier_location.id,
             'location_dest_id': self.stock_location.id,
             'move_ids': [(0, 0, {
-                'name': '/',
                 'product_id': self.productA.id,
                 'product_uom': self.productA.uom_id.id,
                 'product_uom_qty': 1,
@@ -674,6 +666,39 @@ class TestBatchPicking(TransactionCase):
         })
         receipt03.action_confirm()
         self.assertEqual(batch.picking_ids, backorder | receipt02 | receipt03)
+
+    def test_batch_merge(self):
+        descriptions = ['Great batch', 'Amazing batch', 'Without scheduled date batch']
+        pickings = [self.picking_client_1, self.picking_client_2, self.picking_client_3]
+
+        batches = self.env['stock.picking.batch'].create([{
+            'company_id': self.env.company.id,
+            'picking_ids': [Command.link(picking.id)],
+            'description': description,
+            'user_id': self.env.user.id,
+        } for description, picking in zip(descriptions, pickings)])
+        batch_1, batch_2, batch_3 = batches
+
+        batch_1.action_confirm()
+        with self.assertRaises(UserError):
+            (batch_1 | batch_2).action_merge()
+        batch_2.action_confirm()
+        batch_3.action_confirm()
+        batch_3.scheduled_date = False
+
+        # Ensure that merging is only allowed when at least two batches are selected.
+        with self.assertRaises(UserError):
+            batch_1.action_merge()
+
+        early_date = fields.Datetime.now() - timedelta(days=1)
+        batch_2.scheduled_date = early_date
+
+        # Ensure that merging works correctly even when one of the batches has no scheduled_date.
+        (batch_1 | batch_2 | batch_3).action_merge()
+        self.assertEqual(batch_1.picking_ids, self.picking_client_1 | self.picking_client_2 | self.picking_client_3)
+        self.assertEqual(batch_1.description, 'Amazing batch', 'The description should be the one of the earliest batch')
+        self.assertEqual(batch_1.scheduled_date, early_date)
+
 
 @tagged('-at_install', 'post_install')
 class TestBatchPicking02(TransactionCase):
@@ -729,14 +754,12 @@ class TestBatchPicking02(TransactionCase):
             'location_dest_id': loc2.id,
             'picking_type_id': self.picking_type_internal.id,
             'move_ids': [(0, 0, {
-                'name': 'test_put_in_pack_from_multiple_pages',
                 'location_id': loc1.id,
                 'location_dest_id': loc2.id,
                 'product_id': self.productA.id,
                 'product_uom': self.productA.uom_id.id,
                 'product_uom_qty': qty,
             }), (0, 0, {
-                'name': 'test_put_in_pack_from_multiple_pages',
                 'location_id': loc1.id,
                 'location_dest_id': loc2.id,
                 'product_id': self.productB.id,
@@ -770,35 +793,6 @@ class TestBatchPicking02(TransactionCase):
         ])
         self.assertEqual(pickings.move_line_ids.result_package_id, package)
 
-    def test_add_batch_move_line(self):
-        """
-        Adding a stock move line in a batch form triggers a calculation of the
-        default dest location. This test checks if that calculation doesn't
-        raise any exceptions for a new, empty StockMoveLine object.
-        """
-        loc1, loc2 = self.stock_location.child_ids
-        picking = self.env['stock.picking'].create({
-            'location_id': loc1.id,
-            'location_dest_id': loc2.id,
-            'picking_type_id': self.picking_type_internal.id,
-            'state': 'draft',
-        })
-        batch_form = Form(self.env['stock.picking.batch'])
-        batch_form.picking_ids.add(picking)
-        batch = batch_form.save()
-        batch.action_confirm()
-        confirmed_form = Form(batch)
-        # Adding a new line should not raise an error
-        confirmed_form.move_line_ids.new()
-        # Adding a line should work also for users in multi_locations (former storage categories) group
-        self.env.user.group_ids += self.env.ref('stock.group_stock_multi_locations')
-        batch_form = Form(self.env['stock.picking.batch'])
-        batch_form.picking_ids.add(picking)
-        batch = batch_form.save()
-        batch.action_confirm()
-        confirmed_form = Form(batch)
-        confirmed_form.move_line_ids.new()
-
     def test_batch_validation_without_backorder(self):
         loc1, loc2 = self.stock_location.child_ids
         self.env['stock.quant']._update_available_quantity(self.productA, loc1, 10)
@@ -810,7 +804,6 @@ class TestBatchPicking02(TransactionCase):
             'company_id': self.env.company.id,
         })
         self.env['stock.move'].create({
-            'name': self.productA.name,
             'product_id': self.productA.id,
             'product_uom_qty': 1,
             'product_uom': self.productA.uom_id.id,
@@ -826,7 +819,6 @@ class TestBatchPicking02(TransactionCase):
             'company_id': self.env.company.id,
         })
         self.env['stock.move'].create({
-            'name': self.productB.name,
             'product_id': self.productB.id,
             'product_uom_qty': 5,
             'product_uom': self.productB.uom_id.id,
@@ -888,7 +880,6 @@ class TestBatchPicking02(TransactionCase):
         picking_1, picking_2 = pickings
         self.env['stock.move'].create([
             {
-                'name': productA.name,
                 'product_id': productA.id,
                 'product_uom_qty': 1.0,
                 'product_uom': productA.uom_id.id,
@@ -897,7 +888,6 @@ class TestBatchPicking02(TransactionCase):
                 'location_dest_id': picking_1.location_dest_id.id,
             },
             {
-                'name': productA.name,
                 'product_id': productA.id,
                 'product_uom_qty': 1.0,
                 'product_uom': productA.uom_id.id,
@@ -906,7 +896,6 @@ class TestBatchPicking02(TransactionCase):
                 'location_dest_id': picking_2.location_dest_id.id,
             },
             {
-                'name': productB.name,
                 'product_id': productB.id,
                 'product_uom_qty': 1.0,
                 'product_uom': productB.uom_id.id,
@@ -944,7 +933,6 @@ class TestBatchPicking02(TransactionCase):
         ])
         self.env['stock.move'].create([
             {
-                'name': productA.name,
                 'product_id': productA.id,
                 'product_uom_qty': 4.0,
                 'product_uom': productA.uom_id.id,
@@ -953,7 +941,6 @@ class TestBatchPicking02(TransactionCase):
                 'location_dest_id': pickings[0].location_dest_id.id,
             },
             {
-                'name': productB.name,
                 'product_id': productB.id,
                 'product_uom_qty': 4.0,
                 'product_uom': productB.uom_id.id,
@@ -962,7 +949,6 @@ class TestBatchPicking02(TransactionCase):
                 'location_dest_id': pickings[1].location_dest_id.id,
             },
             {
-                'name': productA.name,
                 'product_id': productA.id,
                 'product_uom_qty': 1.0,
                 'product_uom': productA.uom_id.id,
@@ -1044,7 +1030,6 @@ class TestBatchPicking02(TransactionCase):
         ])
         self.env['stock.move'].create([
             {
-                'name': productA.name,
                 'product_id': productA.id,
                 'product_uom_qty': 1.0,
                 'product_uom': productA.uom_id.id,
@@ -1053,7 +1038,6 @@ class TestBatchPicking02(TransactionCase):
                 'location_dest_id': pickings[0].location_dest_id.id,
             },
             {
-                'name': productB.name,
                 'product_id': productB.id,
                 'product_uom_qty': 4.0,
                 'product_uom': productB.uom_id.id,
@@ -1062,7 +1046,6 @@ class TestBatchPicking02(TransactionCase):
                 'location_dest_id': pickings[0].location_dest_id.id,
             },
             {
-                'name': productA.name,
                 'product_id': productA.id,
                 'product_uom_qty': 1.0,
                 'product_uom': productA.uom_id.id,
@@ -1108,7 +1091,6 @@ class TestBatchPicking02(TransactionCase):
         ])
         self.env['stock.move'].create([
             {
-                'name': productA.name,
                 'product_id': productA.id,
                 'product_uom_qty': 1.0,
                 'product_uom': productA.uom_id.id,
@@ -1117,7 +1099,6 @@ class TestBatchPicking02(TransactionCase):
                 'location_dest_id': pickings[0].location_dest_id.id,
             },
             {
-                'name': productB.name,
                 'product_id': productB.id,
                 'product_uom_qty': 4.0,
                 'product_uom': productB.uom_id.id,
@@ -1126,7 +1107,6 @@ class TestBatchPicking02(TransactionCase):
                 'location_dest_id': pickings[0].location_dest_id.id,
             },
             {
-                'name': productA.name,
                 'product_id': productA.id,
                 'product_uom_qty': 1.0,
                 'product_uom': productA.uom_id.id,
@@ -1186,7 +1166,6 @@ class TestBatchPickingSynchronization(HttpCase):
             'company_id': self.env.company.id,
         })
         self.env['stock.move'].create({
-            'name': productA.name,
             'product_id': productA.id,
             'product_uom_qty': 1,
             'product_uom': productA.uom_id.id,

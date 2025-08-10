@@ -1,4 +1,5 @@
 from . import sequence_mixin
+from . import account_document_import_mixin
 from . import partner
 from . import res_partner_bank
 from . import account_account_tag
@@ -37,6 +38,7 @@ from . import digest
 from . import res_users
 from . import ir_attachment
 from . import ir_actions_report
+from . import ir_http
 from . import ir_module
 from . import mail_message
 from . import mail_template

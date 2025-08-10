@@ -274,44 +274,45 @@
         />
     </record>
 
+    <record id="payment_method_aman" model="payment.method">
+        <field name="name">Aman</field>
+        <field name="code">aman</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/aman.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field name="supported_country_ids" eval="[Command.set([ref('base.eg')])]" />
+        <field name="supported_currency_ids" eval="[Command.set([ref('base.EGP')])]" />
+    </record>
+
     <record id="payment_method_amazon_pay" model="payment.method">
         <field name="name">Amazon Pay</field>
         <field name="code">amazon_pay</field>
         <field name="sequence">1000</field>
         <field name="active">False</field>
         <field name="image" type="base64" file="payment/static/img/amazon_pay.png"/>
-        <field name="support_tokenization">False</field>
+        <field name="support_tokenization">True</field>
         <field name="support_express_checkout">False</field>
         <field name="support_manual_capture">partial</field>
         <field name="support_refund">partial</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.be'),
-                         ref('base.cy'),
-                         ref('base.dk'),
-                         ref('base.fr'),
-                         ref('base.hu'),
-                         ref('base.ie'),
-                         ref('base.it'),
-                         ref('base.lu'),
-                         ref('base.pt'),
-                         ref('base.es'),
-                         ref('base.uk'),
-                         ref('base.us'),
-                     ])]"
-        />
+        <field name="supported_country_ids" eval="[Command.clear()]"/>
         <field name="supported_currency_ids"
                eval="[Command.set([
-                         ref('base.EUR'),
                          ref('base.AUD'),
-                         ref('base.GBP'),
+                         ref('base.CHF'),
                          ref('base.DKK'),
+                         ref('base.EUR'),
+                         ref('base.GBP'),
                          ref('base.HKD'),
                          ref('base.JPY'),
-                         ref('base.NZD'),
                          ref('base.NOK'),
-                         ref('base.ZAR'),
+                         ref('base.NZD'),
+                         ref('base.SEK'),
                          ref('base.USD'),
+                         ref('base.ZAR'),
                      ])]"
         />
     </record>
@@ -361,28 +362,6 @@
         />
     </record>
 
-    <record id="payment_method_axis" model="payment.method">
-        <field name="name">Axis</field>
-        <field name="code">axis</field>
-        <field name="sequence">1000</field>
-        <field name="active">False</field>
-        <field name="image" type="base64" file="payment/static/img/axis.png"/>
-        <field name="support_tokenization">False</field>
-        <field name="support_express_checkout">False</field>
-        <field name="support_manual_capture">none</field>
-        <field name="support_refund">none</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.fr'),
-                     ])]"
-        />
-        <field name="supported_currency_ids"
-               eval="[Command.set([
-                         ref('base.EUR'),
-                     ])]"
-        />
-    </record>
-
     <record id="payment_method_bacs_direct_debit" model="payment.method">
         <field name="name">BACS Direct Debit</field>
         <field name="code">bacs_direct_debit</field>
@@ -423,28 +402,6 @@
         <field name="supported_currency_ids"
                eval="[Command.set([
                          ref('base.PHP'),
-                     ])]"
-        />
-    </record>
-
-    <record id="payment_method_bancomat_pay" model="payment.method">
-        <field name="name">BANCOMAT Pay</field>
-        <field name="code">bancomat_pay</field>
-        <field name="sequence">1000</field>
-        <field name="active">False</field>
-        <field name="image" type="base64" file="payment/static/img/bancomat_pay.png"/>
-        <field name="support_tokenization">False</field>
-        <field name="support_express_checkout">False</field>
-        <field name="support_manual_capture">none</field>
-        <field name="support_refund">none</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.it'),
-                     ])]"
-        />
-        <field name="supported_currency_ids"
-               eval="[Command.set([
-                         ref('base.EUR'),
                      ])]"
         />
     </record>
@@ -844,50 +801,6 @@
         />
     </record>
 
-    <record id="payment_method_bpi" model="payment.method">
-       <field name="name">Bank of the Philippine Islands</field>
-       <field name="code">bpi</field>
-       <field name="sequence">1000</field>
-       <field name="active">False</field>
-       <field name="image" type="base64" file="payment/static/img/bank.png"/>
-       <field name="support_tokenization">False</field>
-       <field name="support_express_checkout">False</field>
-       <field name="support_manual_capture">none</field>
-       <field name="support_refund">none</field>
-       <field name="supported_country_ids"
-              eval="[Command.set([
-                        ref('base.ph'),
-                    ])]"
-       />
-       <field name="supported_currency_ids"
-              eval="[Command.set([
-                        ref('base.PHP'),
-                    ])]"
-       />
-    </record>
-
-    <record id="payment_method_brankas" model="payment.method">
-        <field name="name">BRANKAS</field>
-        <field name="code">brankas</field>
-        <field name="sequence">1000</field>
-        <field name="active">False</field>
-        <field name="image" type="base64" file="payment/static/img/brankas.png"/>
-        <field name="support_tokenization">False</field>
-        <field name="support_express_checkout">False</field>
-        <field name="support_manual_capture">none</field>
-        <field name="support_refund">none</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.id'),
-                     ])]"
-        />
-        <field name="supported_currency_ids"
-               eval="[Command.set([
-                         ref('base.IDR'),
-                     ])]"
-        />
-    </record>
-
     <record id="payment_method_bri" model="payment.method">
         <field name="name">BRI</field>
         <field name="code">bri</field>
@@ -1077,6 +990,20 @@
         />
     </record>
 
+    <record id="payment_method_contact" model="payment.method">
+        <field name="name">Contact</field>
+        <field name="code">contact</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/contact.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field name="supported_country_ids" eval="[Command.set([ref('base.eg')])]" />
+        <field name="supported_currency_ids" eval="[Command.set([ref('base.EGP')])]" />
+    </record>
+
     <record id="payment_method_dana" model="payment.method">
         <field name="name">Dana</field>
         <field name="code">dana</field>
@@ -1095,28 +1022,6 @@
         <field name="supported_currency_ids"
                eval="[Command.set([
                          ref('base.IDR'),
-                     ])]"
-        />
-    </record>
-
-    <record id="payment_method_dolfin" model="payment.method">
-        <field name="name">Dolfin</field>
-        <field name="code">dolfin</field>
-        <field name="sequence">1000</field>
-        <field name="active">False</field>
-        <field name="image" type="base64" file="payment/static/img/dolfin.png"/>
-        <field name="support_tokenization">False</field>
-        <field name="support_express_checkout">False</field>
-        <field name="support_manual_capture">none</field>
-        <field name="support_refund">none</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.th'),
-                     ])]"
-        />
-        <field name="supported_currency_ids"
-               eval="[Command.set([
-                         ref('base.THB'),
                      ])]"
         />
     </record>
@@ -1153,6 +1058,20 @@
                          ref('base.MYR'),
                      ])]"
         />
+    </record>
+
+    <record id="payment_method_easypaisa" model="payment.method">
+        <field name="name">EasyPaisa</field>
+        <field name="code">easypaisa</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/easypaisa.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field name="supported_country_ids" eval="[Command.set([ref('base.pk')])]" />
+        <field name="supported_currency_ids" eval="[Command.set([ref('base.PKR')])]" />
     </record>
 
     <record id="payment_method_emi_india" model="payment.method">
@@ -1247,6 +1166,20 @@
         />
     </record>
 
+    <record id="payment_method_forsa" model="payment.method">
+        <field name="name">Forsa</field>
+        <field name="code">forsa</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/forsa.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field name="supported_country_ids" eval="[Command.set([ref('base.eg')])]" />
+        <field name="supported_currency_ids" eval="[Command.set([ref('base.EGP')])]" />
+    </record>
+
     <record id="payment_method_fps" model="payment.method">
         <field name="name">FPS</field>
         <field name="code">fps</field>
@@ -1287,28 +1220,6 @@
         <field name="supported_currency_ids"
                eval="[Command.set([
                          ref('base.MYR'),
-                     ])]"
-        />
-    </record>
-
-    <record id="payment_method_frafinance" model="payment.method">
-        <field name="name">Frafinance</field>
-        <field name="code">frafinance</field>
-        <field name="sequence">1000</field>
-        <field name="active">False</field>
-        <field name="image" type="base64" file="payment/static/img/frafinance.png"/>
-        <field name="support_tokenization">False</field>
-        <field name="support_express_checkout">False</field>
-        <field name="support_manual_capture">none</field>
-        <field name="support_refund">none</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.be'),
-                     ])]"
-        />
-        <field name="supported_currency_ids"
-               eval="[Command.set([
-                         ref('base.EUR'),
                      ])]"
         />
     </record>
@@ -1383,26 +1294,18 @@
         />
     </record>
 
-    <record id="payment_method_gsb" model="payment.method">
-        <field name="name">Government Savings Bank</field>
-        <field name="code">gsb</field>
+    <record id="payment_method_halan" model="payment.method">
+        <field name="name">Halan</field>
+        <field name="code">halan</field>
         <field name="sequence">1000</field>
         <field name="active">False</field>
-        <field name="image" type="base64" file="payment/static/img/bank.png"/>
+        <field name="image" type="base64" file="payment/static/img/halan.png"/>
         <field name="support_tokenization">False</field>
         <field name="support_express_checkout">False</field>
         <field name="support_manual_capture">none</field>
         <field name="support_refund">none</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.th'),
-                     ])]"
-        />
-        <field name="supported_currency_ids"
-               eval="[Command.set([
-                         ref('base.THB'),
-                     ])]"
-        />
+        <field name="supported_country_ids" eval="[Command.set([ref('base.eg')])]" />
+        <field name="supported_currency_ids" eval="[Command.set([ref('base.EGP')])]" />
     </record>
 
     <record id="payment_method_hd" model="payment.method">
@@ -1505,6 +1408,20 @@
         />
     </record>
 
+    <record id="payment_method_installments_eg" model="payment.method">
+        <field name="name">Bank Installments</field>
+        <field name="code">installments_eg</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/bank.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field name="supported_country_ids" eval="[Command.set([ref('base.eg')])]" />
+        <field name="supported_currency_ids" eval="[Command.set([ref('base.EGP')])]" />
+    </record>
+
     <record id="payment_method_in3" model="payment.method">
         <field name="name">in3</field>
         <field name="code">in3</field>
@@ -1525,6 +1442,20 @@
                          ref('base.EUR'),
                      ])]"
         />
+    </record>
+
+    <record id="payment_method_jazzcash" model="payment.method">
+        <field name="name">JazzCash</field>
+        <field name="code">jazzcash</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/jazzcash.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field name="supported_country_ids" eval="[Command.set([ref('base.pk')])]" />
+        <field name="supported_currency_ids" eval="[Command.set([ref('base.PKR')])]" />
     </record>
 
     <record id="payment_method_jeniuspay" model="payment.method">
@@ -1635,6 +1566,20 @@
                          ref('base.EUR'),
                      ])]"
         />
+    </record>
+
+    <record id="payment_method_kiosk" model="payment.method">
+        <field name="name">Kiosk</field>
+        <field name="code">kiosk</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/kiosk.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field name="supported_country_ids" eval="[Command.set([ref('base.eg')])]" />
+        <field name="supported_currency_ids" eval="[Command.set([ref('base.EGP')])]" />
     </record>
 
     <record id="payment_method_klarna" model="payment.method">
@@ -1879,51 +1824,6 @@
         />
     </record>
 
-    <record id="payment_method_lydia" model="payment.method">
-        <field name="name">Lydia</field>
-        <field name="code">lydia</field>
-        <field name="sequence">1000</field>
-        <field name="active">False</field>
-        <field name="image" type="base64" file="payment/static/img/lydia.png"/>
-        <field name="support_tokenization">False</field>
-        <field name="support_express_checkout">False</field>
-        <field name="support_manual_capture">none</field>
-        <field name="support_refund">none</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.fr'),
-                     ])]"
-        />
-        <field name="supported_currency_ids"
-               eval="[Command.set([
-                         ref('base.EUR'),
-                         ref('base.GBP'),
-                     ])]"
-        />
-    </record>
-
-    <record id="payment_method_lyfpay" model="payment.method">
-        <field name="name">LyfPay</field>
-        <field name="code">lyfpay</field>
-        <field name="sequence">1000</field>
-        <field name="active">False</field>
-        <field name="image" type="base64" file="payment/static/img/lyfpay.png"/>
-        <field name="support_tokenization">False</field>
-        <field name="support_express_checkout">False</field>
-        <field name="support_manual_capture">none</field>
-        <field name="support_refund">none</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.fr'),
-                     ])]"
-        />
-        <field name="supported_currency_ids"
-               eval="[Command.set([
-                         ref('base.EUR'),
-                     ])]"
-        />
-    </record>
-
     <record id="payment_method_mada" model="payment.method">
         <field name="name">Mada</field>
         <field name="code">mada</field>
@@ -2095,6 +1995,20 @@
         />
     </record>
 
+    <record id="payment_method_mobile_wallet_eg" model="payment.method">
+        <field name="name">Mobile Wallets Egypt</field>
+        <field name="code">mobile_wallet_eg</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/wallet.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field name="supported_country_ids" eval="[Command.set([ref('base.eg')])]" />
+        <field name="supported_currency_ids" eval="[Command.set([ref('base.EGP')])]" />
+    </record>
+
     <record id="payment_method_momo" model="payment.method">
         <field name="name">MoMo</field>
         <field name="code">momo</field>
@@ -2227,28 +2141,6 @@
         />
     </record>
 
-    <record id="payment_method_naver_pay" model="payment.method">
-        <field name="name">Naver Pay</field>
-        <field name="code">naver_pay</field>
-        <field name="sequence">1000</field>
-        <field name="active">False</field>
-        <field name="image" type="base64" file="payment/static/img/naver_pay.png"/>
-        <field name="support_tokenization">False</field>
-        <field name="support_express_checkout">False</field>
-        <field name="support_manual_capture">none</field>
-        <field name="support_refund">none</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.kr'),
-                     ])]"
-        />
-        <field name="supported_currency_ids"
-               eval="[Command.set([
-                         ref('base.KRW'),
-                     ])]"
-        />
-    </record>
-
     <record id="payment_method_netbanking" model="payment.method">
         <field name="name">Netbanking</field>
         <field name="code">netbanking</field>
@@ -2291,6 +2183,20 @@
                          ref('base.HKD'),
                      ])]"
         />
+    </record>
+
+    <record id="payment_method_omannet" model="payment.method">
+        <field name="name">OmanNet</field>
+        <field name="code">omannet</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/omannet.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field name="supported_country_ids" eval="[Command.set([ref('base.om')])]" />
+        <field name="supported_currency_ids" eval="[Command.set([ref('base.OMR')])]" />
     </record>
 
     <record id="payment_method_online_banking_czech_republic" model="payment.method">
@@ -2524,28 +2430,6 @@
         />
     </record>
 
-    <record id="payment_method_pay_easy" model="payment.method">
-        <field name="name">Pay-easy</field>
-        <field name="code">pay_easy</field>
-        <field name="sequence">1000</field>
-        <field name="active">False</field>
-        <field name="image" type="base64" file="payment/static/img/pay_easy.png"/>
-        <field name="support_tokenization">False</field>
-        <field name="support_express_checkout">False</field>
-        <field name="support_manual_capture">none</field>
-        <field name="support_refund">none</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.jp'),
-                     ])]"
-        />
-        <field name="supported_currency_ids"
-               eval="[Command.set([
-                         ref('base.JPY'),
-                     ])]"
-        />
-    </record>
-
     <record id="payment_method_pay_id" model="payment.method">
         <field name="name">PayID</field>
         <field name="code">pay_id</field>
@@ -2566,28 +2450,6 @@
                eval="[Command.set([
                          ref('base.AUD'),
                          ref('base.NZD'),
-                     ])]"
-        />
-    </record>
-
-    <record id="payment_method_paylib" model="payment.method">
-        <field name="name">Paylib</field>
-        <field name="code">paylib</field>
-        <field name="sequence">1000</field>
-        <field name="active">False</field>
-        <field name="image" type="base64" file="payment/static/img/paylib.png"/>
-        <field name="support_tokenization">False</field>
-        <field name="support_express_checkout">False</field>
-        <field name="support_manual_capture">none</field>
-        <field name="support_refund">none</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.fr'),
-                     ])]"
-        />
-        <field name="supported_currency_ids"
-               eval="[Command.set([
-                         ref('base.EUR'),
                      ])]"
         />
     </record>
@@ -2646,28 +2508,6 @@
         <field name="support_express_checkout">False</field>
         <field name="support_manual_capture">partial</field>
         <field name="support_refund">partial</field>
-    </record>
-
-    <record id="payment_method_paypay" model="payment.method">
-        <field name="name">PayPay</field>
-        <field name="code">paypay</field>
-        <field name="sequence">1000</field>
-        <field name="active">False</field>
-        <field name="image" type="base64" file="payment/static/img/paypay.png"/>
-        <field name="support_tokenization">False</field>
-        <field name="support_express_checkout">False</field>
-        <field name="support_manual_capture">partial</field>
-        <field name="support_refund">none</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.jp'),
-                     ])]"
-        />
-        <field name="supported_currency_ids"
-               eval="[Command.set([
-                         ref('base.JPY'),
-                     ])]"
-        />
     </record>
 
     <record id="payment_method_paysafecard" model="payment.method">
@@ -2812,28 +2652,6 @@
         />
     </record>
 
-    <record id="payment_method_payu" model="payment.method">
-        <field name="name">PayU</field>
-        <field name="code">payu</field>
-        <field name="sequence">1000</field>
-        <field name="active">False</field>
-        <field name="image" type="base64" file="payment/static/img/payu.png"/>
-        <field name="support_tokenization">False</field>
-        <field name="support_express_checkout">False</field>
-        <field name="support_manual_capture">none</field>
-        <field name="support_refund">none</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.pl'),
-                     ])]"
-        />
-        <field name="supported_currency_ids"
-               eval="[Command.set([
-                         ref('base.PLN'),
-                     ])]"
-        />
-    </record>
-
     <record id="payment_method_pix" model="payment.method">
         <field name="name">Pix</field>
         <field name="code">pix</field>
@@ -2973,6 +2791,20 @@
                          ref('base.HKD'),
                      ])]"
         />
+    </record>
+
+    <record id="payment_method_premium_card" model="payment.method">
+        <field name="name">Premium Card</field>
+        <field name="code">premium_card</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/premiumcard.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field name="supported_country_ids" eval="[Command.set([ref('base.eg')])]" />
+        <field name="supported_currency_ids" eval="[Command.set([ref('base.EGP')])]" />
     </record>
 
     <record id="payment_method_promptpay" model="payment.method">
@@ -3296,6 +3128,20 @@
         />
     </record>
 
+    <record id="payment_method_souhoola" model="payment.method">
+        <field name="name">Souhoola</field>
+        <field name="code">souhoola</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/souhoola.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field name="supported_country_ids" eval="[Command.set([ref('base.eg')])]" />
+        <field name="supported_currency_ids" eval="[Command.set([ref('base.EGP')])]" />
+    </record>
+
     <record id="payment_method_spei" model="payment.method">
         <field name="name">SPEI</field>
         <field name="code">spei</field>
@@ -3318,6 +3164,20 @@
         />
     </record>
 
+    <record id="payment_method_stcpay" model="payment.method">
+        <field name="name">STCPay</field>
+        <field name="code">stcpay</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/stcpay.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field name="supported_country_ids" eval="[Command.set([ref('base.sa')])]" />
+        <field name="supported_currency_ids" eval="[Command.set([ref('base.SAR')])]" />
+    </record>
+
     <record id="payment_method_swish" model="payment.method">
         <field name="name">Swish</field>
         <field name="code">swish</field>
@@ -3337,6 +3197,76 @@
                eval="[Command.set([
                          ref('base.SEK'),
                      ])]"
+        />
+    </record>
+
+    <record id="payment_method_sympl" model="payment.method">
+        <field name="name">Sympl</field>
+        <field name="code">sympl</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/sympl.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field name="supported_country_ids" eval="[Command.set([ref('base.eg')])]" />
+        <field name="supported_currency_ids" eval="[Command.set([ref('base.EGP')])]" />
+    </record>
+
+    <record id="payment_method_tabby" model="payment.method">
+        <field name="name">Tabby</field>
+        <field name="code">tabby</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/tabby.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field
+            name="supported_country_ids"
+            eval="[
+                Command.set([
+                    ref('base.ae'),
+                    ref('base.sa'),
+            ])]"
+        />
+        <field
+            name="supported_currency_ids"
+            eval="[
+                Command.set([
+                    ref('base.AED'),
+                    ref('base.SAR'),
+            ])]"
+        />
+    </record>
+
+    <record id="payment_method_tamara" model="payment.method">
+        <field name="name">Tamara</field>
+        <field name="code">tamara</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/tamara.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field
+            name="supported_country_ids"
+            eval="[
+                Command.set([
+                    ref('base.ae'),
+                    ref('base.sa'),
+            ])]"
+        />
+        <field
+            name="supported_currency_ids"
+            eval="[
+                Command.set([
+                    ref('base.AED'),
+                    ref('base.SAR'),
+            ])]"
         />
     </record>
 
@@ -3468,28 +3398,6 @@
         <field name="supported_currency_ids"
                eval="[Command.set([
                          ref('base.THB'),
-                     ])]"
-        />
-    </record>
-
-    <record id="payment_method_toss_pay" model="payment.method">
-        <field name="name">Toss Pay</field>
-        <field name="code">toss_pay</field>
-        <field name="sequence">1000</field>
-        <field name="active">False</field>
-        <field name="image" type="base64" file="payment/static/img/toss_pay.png"/>
-        <field name="support_tokenization">False</field>
-        <field name="support_express_checkout">False</field>
-        <field name="support_manual_capture">none</field>
-        <field name="support_refund">none</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.kr'),
-                     ])]"
-        />
-        <field name="supported_currency_ids"
-               eval="[Command.set([
-                         ref('base.KRW'),
                      ])]"
         />
     </record>
@@ -3700,6 +3608,20 @@
         <field name="support_refund">none</field>
     </record>
 
+    <record id="payment_method_valu" model="payment.method">
+        <field name="name">ValU</field>
+        <field name="code">valu</field>
+        <field name="sequence">1000</field>
+        <field name="active">False</field>
+        <field name="image" type="base64" file="payment/static/img/valu.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_manual_capture">none</field>
+        <field name="support_refund">none</field>
+        <field name="supported_country_ids" eval="[Command.set([ref('base.eg')])]" />
+        <field name="supported_currency_ids" eval="[Command.set([ref('base.EGP')])]" />
+    </record>
+
     <record id="payment_method_venmo" model="payment.method">
         <field name="name">Venmo</field>
         <field name="code">venmo</field>
@@ -3907,28 +3829,6 @@
         <field name="supported_currency_ids"
                eval="[Command.set([
                          ref('base.HKD'),
-                     ])]"
-        />
-    </record>
-
-    <record id="payment_method_zalopay" model="payment.method">
-        <field name="name">Zalopay</field>
-        <field name="code">zalopay</field>
-        <field name="sequence">1000</field>
-        <field name="active">False</field>
-        <field name="image" type="base64" file="payment/static/img/zalopay.png"/>
-        <field name="support_tokenization">False</field>
-        <field name="support_express_checkout">False</field>
-        <field name="support_manual_capture">none</field>
-        <field name="support_refund">none</field>
-        <field name="supported_country_ids"
-               eval="[Command.set([
-                         ref('base.vn'),
-                     ])]"
-        />
-        <field name="supported_currency_ids"
-               eval="[Command.set([
-                         ref('base.VND'),
                      ])]"
         />
     </record>

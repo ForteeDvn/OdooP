@@ -1,4 +1,5 @@
-from odoo.fields import Command
+from odoo.addons.base.tests.test_expression import TransactionExpressionCase
+from odoo.fields import Command, Domain
 from odoo.tests import TransactionCase
 
 
@@ -81,8 +82,8 @@ class TestSubqueries(TransactionCase):
                     ('partner.phone', 'like', '01234'),
             ])
 
-    def test_or_autojoined_many2one_with_subfield(self):
-        self.patch(self.env['test_orm.multi']._fields['partner'], 'auto_join', True)
+    def test_or_bypass_access_many2one_with_subfield(self):
+        self.patch(self.env['test_orm.multi']._fields['partner'], 'bypass_search_access', True)
         with self.assertQueries(["""
             SELECT "test_orm_multi"."id"
             FROM "test_orm_multi"
@@ -100,8 +101,8 @@ class TestSubqueries(TransactionCase):
                     ('partner.phone', 'like', '01234'),
             ])
 
-    def test_not_or_autojoined_many2one_with_subfield(self):
-        self.patch(self.env['test_orm.multi']._fields['partner'], 'auto_join', True)
+    def test_not_or_bypass_access_many2one_with_subfield(self):
+        self.patch(self.env['test_orm.multi']._fields['partner'], 'bypass_search_access', True)
         with self.assertQueries(["""
             SELECT "test_orm_multi"."id"
             FROM "test_orm_multi"
@@ -193,21 +194,23 @@ class TestSubqueries(TransactionCase):
         with self.assertQueries(["""
             SELECT "test_orm_multi"."id"
             FROM "test_orm_multi"
-            WHERE ("test_orm_multi"."id" IN (
-                SELECT "test_orm_multi_line"."multi"
+            WHERE (EXISTS (SELECT FROM(
+                SELECT "test_orm_multi_line"."multi" AS __inverse
                 FROM "test_orm_multi_line"
                 WHERE (
                     "test_orm_multi_line"."multi" IS NOT NULL
                     AND "test_orm_multi_line"."name" LIKE %s
                 )
-            ) AND "test_orm_multi"."id" IN (
-                SELECT "test_orm_multi_line"."multi"
+            ) AS __sub WHERE __inverse = "test_orm_multi"."id")
+            AND EXISTS (SELECT FROM(
+                SELECT "test_orm_multi_line"."multi" AS __inverse
                 FROM "test_orm_multi_line"
                 WHERE (
                     "test_orm_multi_line"."multi" IS NOT NULL
                     AND "test_orm_multi_line"."name" LIKE %s
                 )
-            ))
+            ) AS __sub WHERE __inverse = "test_orm_multi"."id")
+            )
             ORDER BY "test_orm_multi"."id"
         """]):
             self.env['test_orm.multi'].search([
@@ -219,8 +222,8 @@ class TestSubqueries(TransactionCase):
         with self.assertQueries(["""
             SELECT "test_orm_multi"."id"
             FROM "test_orm_multi"
-            WHERE "test_orm_multi"."id" IN (
-                SELECT "test_orm_multi_line"."multi"
+            WHERE EXISTS (SELECT FROM(
+                SELECT "test_orm_multi_line"."multi" AS __inverse
                 FROM "test_orm_multi_line"
                 WHERE (
                     "test_orm_multi_line"."multi" IS NOT NULL
@@ -229,7 +232,7 @@ class TestSubqueries(TransactionCase):
                         OR "test_orm_multi_line"."name" LIKE %s
                     )
                 )
-            )
+            ) AS __sub WHERE __inverse = "test_orm_multi"."id")
             ORDER BY "test_orm_multi"."id"
         """]):
             self.env['test_orm.multi'].search([
@@ -242,15 +245,16 @@ class TestSubqueries(TransactionCase):
         with self.assertQueries(["""
             SELECT "test_orm_multi"."id"
             FROM "test_orm_multi"
-            WHERE ("test_orm_multi"."id" IN (
-                SELECT "test_orm_multi_line"."multi"
+            WHERE (EXISTS (SELECT FROM(
+                SELECT "test_orm_multi_line"."multi" AS __inverse
                 FROM "test_orm_multi_line"
                 WHERE (
                     "test_orm_multi_line"."multi" IS NOT NULL
                     AND "test_orm_multi_line"."name" LIKE %s
                 )
-            ) AND "test_orm_multi"."id" IN (
-                SELECT "test_orm_multi_line"."multi"
+            ) AS __sub WHERE __inverse = "test_orm_multi"."id")
+            AND EXISTS (SELECT FROM(
+                SELECT "test_orm_multi_line"."multi" AS __inverse
                 FROM "test_orm_multi_line"
                 WHERE (
                     "test_orm_multi_line"."multi" IS NOT NULL
@@ -259,7 +263,8 @@ class TestSubqueries(TransactionCase):
                         OR "test_orm_multi_line"."name" LIKE %s
                     )
                 )
-            ))
+            ) AS __sub WHERE __inverse = "test_orm_multi"."id")
+            )
             ORDER BY "test_orm_multi"."id"
         """]):
             self.env['test_orm.multi'].search([
@@ -378,6 +383,68 @@ class TestSubqueries(TransactionCase):
                     ('tags.name', 'like', 'z'),
             ])
 
+    def test_empty_many2many(self):
+        sub_query = self.env['test_orm.multi'].tags._as_query()
+        with self.assertQueries(["""
+            SELECT "test_orm_multi"."id"
+            FROM "test_orm_multi"
+            WHERE FALSE
+            ORDER BY "test_orm_multi"."id"
+        """]):
+            self.env['test_orm.multi'].search([('tags', 'any', sub_query)])
+
+    def test_hierarchy(self):
+        Head = self.env['test_orm.hierarchy.head']
+        Node = self.env['test_orm.hierarchy.node']
+
+        parent_node = Node.create({})
+        nodes = Node.create([{'parent_id': parent_node.id} for _ in range(3)])
+        Head.create({'node_id': parent_node.id})
+
+        with self.assertQueries(["""
+            SELECT "test_orm_hierarchy_node"."id"
+            FROM "test_orm_hierarchy_node"
+            WHERE "test_orm_hierarchy_node"."parent_id" IN %s
+        """, """
+            SELECT "test_orm_hierarchy_node"."id"
+            FROM "test_orm_hierarchy_node"
+            WHERE "test_orm_hierarchy_node"."parent_id" IN %s
+        """, """
+            SELECT "test_orm_hierarchy_head"."id"
+            FROM "test_orm_hierarchy_head"
+            WHERE "test_orm_hierarchy_head"."node_id" IN %s
+            ORDER BY "test_orm_hierarchy_head"."id"
+        """]):
+            # 2 queries to resolve the hierarchy, 1 for the search
+            Head.search([('node_id', 'child_of', parent_node.ids)])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_hierarchy_head"."id"
+            FROM "test_orm_hierarchy_head"
+            WHERE "test_orm_hierarchy_head"."node_id" IN %s
+            ORDER BY "test_orm_hierarchy_head"."id"
+        """]):
+            Head.search([('node_id', 'parent_of', nodes.ids)])
+
+
+class TestSearchRelated(TransactionCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.env['ir.rule'].create([{
+            'name': 'related',
+            'model_id': cls.env['ir.model']._get('test_orm.related').id,
+            'domain_force': "[('id', '<', 1000)]",
+        }, {
+            'name': 'related_foo',
+            'model_id': cls.env['ir.model']._get('test_orm.related_foo').id,
+            'domain_force': "[('id', '<', 1000)]",
+        }, {
+            'name': 'related_bar',
+            'model_id': cls.env['ir.model']._get('test_orm.related_bar').id,
+            'domain_force': "[('id', '<', 1000)]",
+        }])
+
     def test_related_simple(self):
         model = self.env['test_orm.related'].with_user(self.env.ref('base.user_admin'))
         self.env['ir.rule'].create({
@@ -393,11 +460,10 @@ class TestSubqueries(TransactionCase):
         with self.assertQueries(["""
             SELECT "test_orm_related"."id"
             FROM "test_orm_related"
-            WHERE "test_orm_related"."foo_id" IN (
-                SELECT "test_orm_related_foo"."id"
-                FROM "test_orm_related_foo"
-                WHERE "test_orm_related_foo"."name" IN %s
-            )
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            WHERE ("test_orm_related"."foo_id" IS NOT NULL AND "test_orm_related__foo_id"."name" IN %s)
+            AND "test_orm_related"."id" < %s
             ORDER BY "test_orm_related"."id"
         """]):
             model.search([('foo_name_sudo', '=', 'a')])
@@ -411,29 +477,33 @@ class TestSubqueries(TransactionCase):
                 WHERE "test_orm_related_foo"."name" IN %s
                 AND "test_orm_related_foo"."id" < %s
             )
+            AND "test_orm_related"."id" < %s
             ORDER BY "test_orm_related"."id"
         """]):
             model.search([('foo_name', '=', 'a')])
 
-    def test_related_multi(self):
+    def test_related_many2one(self):
         model = self.env['test_orm.related'].with_user(self.env.ref('base.user_admin'))
-        self.env['ir.rule'].create({
-            'name': 'related_foo',
-            'model_id': self.env['ir.model']._get('test_orm.related_foo').id,
-            'domain_force': "[('id', '<', 1000)]",
-        })
-        self.env['ir.rule'].create({
-            'name': 'related_bar',
-            'model_id': self.env['ir.model']._get('test_orm.related_bar').id,
-            'domain_force': "[('id', '<', 1000)]",
-        })
 
         # warmup
-        model.search([('foo_bar_name', '=', 'a')])
-        model.search([('foo_bar_name_sudo', '=', 'a')])
-        model.search([('foo_id_bar_name', '=', 'a')])
-        model.search([('foo_bar_id_name', '=', 'a')])
-        model.search([('foo_bar_sudo_id_name', '=', 'a')])
+        model.search([('foo_bar_id', '=', 42)])
+        model.search([('foo_bar_id.name', '=', 'a')])
+        model.search([('foo_bar_sudo_id', '=', 42)])
+        model.search([('foo_bar_sudo_id.name', '=', 'a')])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            WHERE "test_orm_related"."foo_id" IN (
+                SELECT "test_orm_related_foo"."id"
+                FROM "test_orm_related_foo"
+                WHERE "test_orm_related_foo"."bar_id" IN %s
+                AND "test_orm_related_foo"."id" < %s
+            )
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_bar_id', '=', 42)])
 
         with self.assertQueries(["""
             SELECT "test_orm_related"."id"
@@ -445,8 +515,313 @@ class TestSubqueries(TransactionCase):
                     SELECT "test_orm_related_bar"."id"
                     FROM "test_orm_related_bar"
                     WHERE "test_orm_related_bar"."name" IN %s
+                    AND "test_orm_related_bar"."id" < %s
+                )
+                AND "test_orm_related_foo"."id" < %s
+            )
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_bar_id.name', '=', 'a')])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            WHERE (
+                "test_orm_related"."foo_id" IS NOT NULL
+                AND "test_orm_related__foo_id"."bar_id" IN %s
+            )
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_bar_sudo_id', '=', 42)])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            WHERE ("test_orm_related"."foo_id" IS NOT NULL
+                AND "test_orm_related__foo_id"."bar_id" IN (
+                    SELECT "test_orm_related_bar"."id"
+                    FROM "test_orm_related_bar"
+                    WHERE "test_orm_related_bar"."name" IN %s
+                    AND "test_orm_related_bar"."id" < %s
                 )
             )
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_bar_sudo_id.name', '=', 'a')])
+
+    def test_related_many2many(self):
+        model = self.env['test_orm.related'].with_user(self.env.ref('base.user_admin'))
+
+        # warmup
+        model.search([('foo_bar_ids', '=', 42)])
+        model.search([('foo_bar_ids.name', '=', 'a')])
+        model.search([('foo_bar_sudo_ids', '=', 42)])
+        model.search([('foo_bar_sudo_ids.name', '=', 'a')])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            WHERE "test_orm_related"."foo_id" IN (
+                SELECT "test_orm_related_foo"."id"
+                FROM "test_orm_related_foo"
+                WHERE EXISTS (
+                    SELECT 1
+                    FROM "test_orm_related_bar_test_orm_related_foo_rel" AS "test_orm_related_foo__bar_ids"
+                    WHERE "test_orm_related_foo__bar_ids"."test_orm_related_foo_id" = "test_orm_related_foo"."id"
+                    AND "test_orm_related_foo__bar_ids"."test_orm_related_bar_id" IN %s
+                )
+                AND "test_orm_related_foo"."id" < %s
+            )
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_bar_ids', '=', 42)])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            WHERE "test_orm_related"."foo_id" IN (
+                SELECT "test_orm_related_foo"."id"
+                FROM "test_orm_related_foo"
+                WHERE EXISTS (
+                    SELECT 1
+                    FROM "test_orm_related_bar_test_orm_related_foo_rel" AS "test_orm_related_foo__bar_ids"
+                    WHERE "test_orm_related_foo__bar_ids"."test_orm_related_foo_id" = "test_orm_related_foo"."id"
+                    AND "test_orm_related_foo__bar_ids"."test_orm_related_bar_id" IN (
+                        SELECT "test_orm_related_bar"."id"
+                        FROM "test_orm_related_bar"
+                        WHERE ("test_orm_related_bar"."active" IS TRUE AND "test_orm_related_bar"."name" IN %s)
+                        AND "test_orm_related_bar"."id" < %s
+                    )
+                )
+                AND "test_orm_related_foo"."id" < %s
+            )
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_bar_ids.name', '=', 'a')])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            WHERE ("test_orm_related"."foo_id" IS NOT NULL AND EXISTS (
+                SELECT 1
+                FROM "test_orm_related_bar_test_orm_related_foo_rel" AS "test_orm_related__foo_id__bar_ids"
+                WHERE "test_orm_related__foo_id__bar_ids"."test_orm_related_foo_id" = "test_orm_related__foo_id"."id"
+                AND "test_orm_related__foo_id__bar_ids"."test_orm_related_bar_id" IN %s
+            ))
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_bar_sudo_ids', '=', 42)])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            WHERE ("test_orm_related"."foo_id" IS NOT NULL AND EXISTS (
+                SELECT 1
+                FROM "test_orm_related_bar_test_orm_related_foo_rel" AS "test_orm_related__foo_id__bar_ids"
+                WHERE "test_orm_related__foo_id__bar_ids"."test_orm_related_foo_id" = "test_orm_related__foo_id"."id"
+                AND "test_orm_related__foo_id__bar_ids"."test_orm_related_bar_id" IN (
+                    SELECT "test_orm_related_bar"."id"
+                    FROM "test_orm_related_bar"
+                    WHERE ("test_orm_related_bar"."active" IS TRUE AND "test_orm_related_bar"."name" IN %s)
+                    AND "test_orm_related_bar"."id" < %s
+                )
+            ))
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_bar_sudo_ids.name', '=', 'a')])
+
+    def test_related_one2many(self):
+        model = self.env['test_orm.related'].with_user(self.env.ref('base.user_admin'))
+
+        # warmup
+        model.search([('foo_foo_ids', '=', 42)])
+        model.search([('foo_foo_ids.name', '=', 'a')])
+        model.search([('foo_foo_sudo_ids', '=', 42)])
+        model.search([('foo_foo_sudo_ids.name', '=', 'a')])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            WHERE "test_orm_related"."foo_id" IN (
+                SELECT "test_orm_related_foo"."id"
+                FROM "test_orm_related_foo"
+                WHERE EXISTS(SELECT FROM (
+                    SELECT "test_orm_related"."foo_id" AS __inverse
+                    FROM "test_orm_related"
+                    WHERE "test_orm_related"."id" IN %s
+                    AND "test_orm_related"."foo_id" IS NOT NULL
+                ) AS __sub WHERE __inverse = "test_orm_related_foo"."id")
+                AND "test_orm_related_foo"."id" < %s
+            )
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_foo_ids', '=', 42)])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            WHERE "test_orm_related"."foo_id" IN (
+                SELECT "test_orm_related_foo"."id"
+                FROM "test_orm_related_foo"
+                WHERE EXISTS(SELECT FROM (
+                    SELECT "test_orm_related"."foo_id" AS __inverse
+                    FROM "test_orm_related"
+                    WHERE ("test_orm_related"."foo_id" IS NOT NULL AND "test_orm_related"."name" IN %s)
+                    AND "test_orm_related"."id" < %s
+                ) AS __sub WHERE __inverse = "test_orm_related_foo"."id")
+                AND "test_orm_related_foo"."id" < %s
+            )
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_foo_ids.name', '=', 'a')])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            WHERE ("test_orm_related"."foo_id" IS NOT NULL
+                AND EXISTS(SELECT FROM (
+                    SELECT "test_orm_related"."foo_id" AS __inverse
+                    FROM "test_orm_related"
+                    WHERE "test_orm_related"."id" IN %s
+                    AND "test_orm_related"."foo_id" IS NOT NULL
+                ) AS __sub WHERE __inverse = "test_orm_related__foo_id"."id")
+            )
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_foo_sudo_ids', '=', 42)])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            WHERE ("test_orm_related"."foo_id" IS NOT NULL
+                AND EXISTS(SELECT FROM (
+                    SELECT "test_orm_related"."foo_id" AS __inverse
+                    FROM "test_orm_related"
+                    WHERE (
+                        "test_orm_related"."foo_id" IS NOT NULL
+                        AND "test_orm_related"."name" IN %s
+                    )
+                    AND "test_orm_related"."id" < %s
+                ) AS __sub WHERE __inverse = "test_orm_related__foo_id"."id")
+            )
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_foo_sudo_ids.name', '=', 'a')])
+
+    def test_related_binary(self):
+        model = self.env['test_orm.related'].with_user(self.env.ref('base.user_admin'))
+
+        # warmup
+        model.search([('foo_binary_att', '!=', False)])
+        model.search([('foo_binary_bin', '!=', False)])
+        model.search([('foo_binary_att_sudo', '!=', False)])
+        model.search([('foo_binary_bin_sudo', '!=', False)])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            WHERE "test_orm_related"."foo_id" IN (
+                SELECT "test_orm_related_foo"."id"
+                FROM "test_orm_related_foo"
+                WHERE "test_orm_related_foo"."id" IN (
+                    SELECT res_id FROM ir_attachment WHERE res_model = %s AND res_field = %s
+                )
+                AND "test_orm_related_foo"."id" < %s
+            )
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_binary_att', '!=', False)])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            WHERE "test_orm_related"."foo_id" IN (
+                SELECT "test_orm_related_foo"."id"
+                FROM "test_orm_related_foo"
+                WHERE "test_orm_related_foo"."binary_bin" IS NOT NULL
+                AND "test_orm_related_foo"."id" < %s
+            )
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_binary_bin', '!=', False)])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            WHERE (
+                "test_orm_related"."foo_id" IS NOT NULL
+                AND "test_orm_related__foo_id"."id" IN (
+                    SELECT res_id FROM ir_attachment WHERE res_model = %s AND res_field = %s
+                )
+            )
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_binary_att_sudo', '!=', False)])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            WHERE (
+                "test_orm_related"."foo_id" IS NOT NULL
+                AND "test_orm_related__foo_id"."binary_bin" IS NOT NULL
+            )
+            AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_binary_bin_sudo', '!=', False)])
+
+    def test_related_multi(self):
+        model = self.env['test_orm.related'].with_user(self.env.ref('base.user_admin'))
+
+        # warmup
+        model.search([('foo_bar_name', '=', 'a')])
+        model.search([('foo_bar_name_sudo', '=', 'a')])
+        model.search([('foo_id_bar_name', '=', 'a')])
+        model.search([('foo_bar_id_name', '=', 'a')])
+        model.search([('foo_bar_sudo_id_name', '=', 'a')])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            LEFT JOIN "test_orm_related_bar" AS "test_orm_related__foo_id__bar_id"
+                ON ("test_orm_related__foo_id"."bar_id" = "test_orm_related__foo_id__bar_id"."id")
+            WHERE ("test_orm_related"."foo_id" IS NOT NULL AND (
+                "test_orm_related__foo_id"."bar_id" IS NOT NULL
+                AND "test_orm_related__foo_id__bar_id"."name" IN %s
+            ))
+            AND "test_orm_related"."id" < %s
             ORDER BY "test_orm_related"."id"
         """]):
             model.search([('foo_bar_name_sudo', '=', 'a')])
@@ -465,6 +840,7 @@ class TestSubqueries(TransactionCase):
                 )
                 AND "test_orm_related_foo"."id" < %s
             )
+            AND "test_orm_related"."id" < %s
             ORDER BY "test_orm_related"."id"
         """]):
             model.search([('foo_bar_name', '=', 'a')])
@@ -483,6 +859,7 @@ class TestSubqueries(TransactionCase):
                 )
                 AND "test_orm_related_foo"."id" < %s
             )
+            AND "test_orm_related"."id" < %s
             ORDER BY "test_orm_related"."id"
         """]):
             model.search([('foo_id_bar_name', '=', 'a')])
@@ -501,27 +878,110 @@ class TestSubqueries(TransactionCase):
                 )
                 AND "test_orm_related_foo"."id" < %s
             )
+            AND "test_orm_related"."id" < %s
             ORDER BY "test_orm_related"."id"
         """]):
             model.search([('foo_bar_id_name', '=', 'a')])
 
-        # bypass security for foo_id.bar_id, but not for name
         with self.assertQueries(["""
             SELECT "test_orm_related"."id"
             FROM "test_orm_related"
-            WHERE "test_orm_related"."foo_id" IN (
-                SELECT "test_orm_related_foo"."id"
-                FROM "test_orm_related_foo"
-                WHERE "test_orm_related_foo"."bar_id" IN (
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            WHERE (
+                "test_orm_related"."foo_id" IS NOT NULL
+                AND "test_orm_related__foo_id"."bar_id" IN (
                     SELECT "test_orm_related_bar"."id"
                     FROM "test_orm_related_bar"
                     WHERE "test_orm_related_bar"."name" IN %s
                     AND "test_orm_related_bar"."id" < %s
                 )
             )
+            AND "test_orm_related"."id" < %s
             ORDER BY "test_orm_related"."id"
         """]):
             model.search([('foo_bar_sudo_id_name', '=', 'a')])
+
+    def test_related_through_one2many(self):
+        model = self.env['test_orm.related_foo'].with_user(self.env.ref('base.user_admin'))
+
+        # warmup
+        model.search([('foo_names', '=', 'a')])
+        model.search([('foo_names_sudo', '=', 'a')])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related_foo"."id"
+            FROM "test_orm_related_foo"
+            WHERE EXISTS (SELECT FROM(
+                SELECT "test_orm_related"."foo_id" AS __inverse
+                FROM "test_orm_related"
+                WHERE (
+                    "test_orm_related"."foo_id" IS NOT NULL
+                    AND "test_orm_related"."name" IN %s
+                ) AND "test_orm_related"."id" < %s
+            ) AS __sub WHERE __inverse = "test_orm_related_foo"."id"
+            ) AND "test_orm_related_foo"."id" < %s
+            ORDER BY "test_orm_related_foo"."id"
+        """]):
+            model.search([('foo_names', '=', 'a')])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related_foo"."id"
+            FROM "test_orm_related_foo"
+            WHERE EXISTS (SELECT FROM(
+                SELECT "test_orm_related"."foo_id" AS __inverse
+                FROM "test_orm_related"
+                WHERE (
+                    "test_orm_related"."foo_id" IS NOT NULL
+                    AND "test_orm_related"."name" IN %s
+                )
+            ) AS __sub WHERE __inverse = "test_orm_related_foo"."id"
+            ) AND "test_orm_related_foo"."id" < %s
+            ORDER BY "test_orm_related_foo"."id"
+        """]):
+            model.search([('foo_names_sudo', '=', 'a')])
+
+    def test_related_through_many2many(self):
+        model = self.env['test_orm.related_foo'].with_user(self.env.ref('base.user_admin'))
+
+        # warmup
+        model.search([('bar_names', '=', 'a')])
+        model.search([('bar_names_sudo', '=', 'a')])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related_foo"."id"
+            FROM "test_orm_related_foo"
+            WHERE EXISTS (
+                SELECT 1
+                FROM "test_orm_related_bar_test_orm_related_foo_rel" AS "test_orm_related_foo__bar_ids"
+                WHERE "test_orm_related_foo__bar_ids"."test_orm_related_foo_id" = "test_orm_related_foo"."id"
+                AND "test_orm_related_foo__bar_ids"."test_orm_related_bar_id" IN (
+                    SELECT "test_orm_related_bar"."id"
+                    FROM "test_orm_related_bar"
+                    WHERE ("test_orm_related_bar"."active" IS TRUE AND "test_orm_related_bar"."name" IN %s)
+                    AND "test_orm_related_bar"."id" < %s
+                )
+            ) AND "test_orm_related_foo"."id" < %s
+            ORDER BY "test_orm_related_foo"."id"
+        """]):
+            model.search([('bar_names', '=', 'a')])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related_foo"."id"
+            FROM "test_orm_related_foo"
+            WHERE EXISTS (
+                SELECT 1
+                FROM "test_orm_related_bar_test_orm_related_foo_rel" AS "test_orm_related_foo__bar_ids"
+                WHERE "test_orm_related_foo__bar_ids"."test_orm_related_foo_id" = "test_orm_related_foo"."id"
+                AND "test_orm_related_foo__bar_ids"."test_orm_related_bar_id" IN (
+                    SELECT "test_orm_related_bar"."id"
+                    FROM "test_orm_related_bar"
+                    WHERE ("test_orm_related_bar"."active" IS TRUE AND "test_orm_related_bar"."name" IN %s)
+                )
+            ) AND "test_orm_related_foo"."id" < %s
+            ORDER BY "test_orm_related_foo"."id"
+        """]):
+            model.search([('bar_names_sudo', '=', 'a')])
 
     def test_related_null(self):
         model = self.env['test_orm.related']
@@ -535,8 +995,12 @@ class TestSubqueries(TransactionCase):
         model.search([('foo_name', 'not in', ['a', 'b'])])
         model.search([('foo_name', 'in', ['a', False])])
         model.search([('foo_name', 'not in', ['a', False])])
+        model.search([('foo_name_sudo', '!=', 'a')])
+        model.search([('foo_name_sudo', '=', False)])
         model.search([('foo_bar_name', '=', False)])
         model.search([('foo_bar_name', '!=', False)])
+        model.search([('foo_bar_name_sudo', '=', False)])
+        model.search([('foo_bar_name_sudo', '!=', False)])
 
         with self.assertQueries(["""
             SELECT "test_orm_related"."id"
@@ -650,6 +1114,34 @@ class TestSubqueries(TransactionCase):
         with self.assertQueries(["""
             SELECT "test_orm_related"."id"
             FROM "test_orm_related"
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            WHERE (
+                "test_orm_related"."foo_id" IS NULL
+                OR ("test_orm_related__foo_id"."name" IN %s) IS NOT TRUE
+            )
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_name_sudo', '!=', 'a')])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            WHERE ("test_orm_related"."foo_id" IS NULL OR (
+                "test_orm_related"."foo_id" IS NOT NULL AND (
+                    "test_orm_related__foo_id"."name" IN %s
+                    OR "test_orm_related__foo_id"."name" IS NULL
+                )
+            ))
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_name_sudo', '=', False)])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
             WHERE (
                 "test_orm_related"."foo_id" IS NULL
                 OR "test_orm_related"."foo_id" IN (
@@ -685,23 +1177,43 @@ class TestSubqueries(TransactionCase):
         """]):
             model.search([('foo_bar_name', '!=', False)])
 
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            LEFT JOIN "test_orm_related_bar" AS "test_orm_related__foo_id__bar_id"
+                ON ("test_orm_related__foo_id"."bar_id" = "test_orm_related__foo_id__bar_id"."id")
+            WHERE ("test_orm_related"."foo_id" IS NULL OR (
+                "test_orm_related"."foo_id" IS NOT NULL AND (
+                    "test_orm_related__foo_id"."bar_id" IS NULL
+                    OR ("test_orm_related__foo_id"."bar_id" IS NOT NULL AND (
+                        "test_orm_related__foo_id__bar_id"."name" IN %s
+                        OR "test_orm_related__foo_id__bar_id"."name" IS NULL
+                    ))
+                )
+            ))
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_bar_name_sudo', '=', False)])
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            LEFT JOIN "test_orm_related_bar" AS "test_orm_related__foo_id__bar_id"
+                ON ("test_orm_related__foo_id"."bar_id" = "test_orm_related__foo_id__bar_id"."id")
+            WHERE ("test_orm_related"."foo_id" IS NOT NULL AND (
+                "test_orm_related__foo_id"."bar_id" IS NOT NULL
+                AND "test_orm_related__foo_id__bar_id"."name" NOT IN %s
+            ))
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search([('foo_bar_name_sudo', '!=', False)])
+
     def test_related_inherited(self):
         model = self.env['test_orm.related_inherits'].with_user(self.env.ref('base.user_admin'))
-        self.env['ir.rule'].create({
-            'name': 'related',
-            'model_id': self.env['ir.model']._get('test_orm.related').id,
-            'domain_force': "[('id', '<', 1000)]",
-        })
-        self.env['ir.rule'].create({
-            'name': 'related_foo',
-            'model_id': self.env['ir.model']._get('test_orm.related_foo').id,
-            'domain_force': "[('id', '<', 1000)]",
-        })
-        self.env['ir.rule'].create({
-            'name': 'related_bar',
-            'model_id': self.env['ir.model']._get('test_orm.related_bar').id,
-            'domain_force': "[('id', '<', 1000)]",
-        })
 
         # warmup
         model.search([('name', '=', 'a')])
@@ -728,10 +1240,11 @@ class TestSubqueries(TransactionCase):
             FROM "test_orm_related_inherits"
             LEFT JOIN "test_orm_related" AS "test_orm_related_inherits__base_id"
                 ON ("test_orm_related_inherits"."base_id" = "test_orm_related_inherits__base_id"."id")
-            WHERE "test_orm_related_inherits__base_id"."foo_id" IN (
-                SELECT "test_orm_related_foo"."id"
-                FROM "test_orm_related_foo"
-                WHERE "test_orm_related_foo"."name" IN %s
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related_inherits__base_id__foo_id"
+                ON ("test_orm_related_inherits__base_id"."foo_id" = "test_orm_related_inherits__base_id__foo_id"."id")
+            WHERE (
+                "test_orm_related_inherits__base_id"."foo_id" IS NOT NULL
+                AND "test_orm_related_inherits__base_id__foo_id"."name" IN %s
             )
             AND "test_orm_related_inherits__base_id"."id" < %s
             ORDER BY "test_orm_related_inherits"."id"
@@ -759,13 +1272,14 @@ class TestSubqueries(TransactionCase):
             FROM "test_orm_related_inherits"
             LEFT JOIN "test_orm_related" AS "test_orm_related_inherits__base_id"
                 ON ("test_orm_related_inherits"."base_id" = "test_orm_related_inherits__base_id"."id")
-            WHERE "test_orm_related_inherits__base_id"."foo_id" IN (
-                SELECT "test_orm_related_foo"."id"
-                FROM "test_orm_related_foo"
-                WHERE "test_orm_related_foo"."bar_id" IN (
-                    SELECT "test_orm_related_bar"."id"
-                    FROM "test_orm_related_bar"
-                    WHERE "test_orm_related_bar"."name" IN %s
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related_inherits__base_id__foo_id"
+                ON ("test_orm_related_inherits__base_id"."foo_id" = "test_orm_related_inherits__base_id__foo_id"."id")
+            LEFT JOIN "test_orm_related_bar" AS "test_orm_related_inherits__base_id__foo_id__bar_id"
+                ON ("test_orm_related_inherits__base_id__foo_id"."bar_id" = "test_orm_related_inherits__base_id__foo_id__bar_id"."id")
+            WHERE (
+                "test_orm_related_inherits__base_id"."foo_id" IS NOT NULL AND (
+                    "test_orm_related_inherits__base_id__foo_id"."bar_id" IS NOT NULL
+                    AND "test_orm_related_inherits__base_id__foo_id__bar_id"."name" IN %s
                 )
             )
             AND "test_orm_related_inherits__base_id"."id" < %s
@@ -794,38 +1308,218 @@ class TestSubqueries(TransactionCase):
         """]):
             model.search([('foo_bar_name', '=', 'a')])
 
-    def test_hierarchy(self):
-        Head = self.env['test_orm.hierarchy.head']
-        Node = self.env['test_orm.hierarchy.node']
 
-        parent_node = Node.create({})
-        nodes = Node.create([{'parent_id': parent_node.id} for _ in range(3)])
-        Head.create({'node_id': parent_node.id})
+class TestSearchAny(TransactionCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.env['ir.rule'].create([{
+            'name': 'related',
+            'model_id': cls.env['ir.model']._get('test_orm.related').id,
+            'domain_force': "[('id', '<', 1000)]",
+        }, {
+            'name': 'related_foo',
+            'model_id': cls.env['ir.model']._get('test_orm.related_foo').id,
+            'domain_force': "[('id', '<', 1000)]",
+        }, {
+            'name': 'related_bar',
+            'model_id': cls.env['ir.model']._get('test_orm.related_bar').id,
+            'domain_force': "[('id', '<', 1000)]",
+        }])
+
+    def test_many2one_any(self):
+        model = self.env['test_orm.related'].with_user(self.env.ref('base.user_admin'))
+
+        # warmup
+        model.search(Domain('foo_id', 'any', Domain('bar_id', 'any', Domain('name', '=', 'a'))))
+        model.search(Domain('foo_id', 'any!', Domain('bar_id', 'any', Domain('name', '=', 'a'))))
 
         with self.assertQueries(["""
-            SELECT "test_orm_hierarchy_node"."id"
-            FROM "test_orm_hierarchy_node"
-            WHERE "test_orm_hierarchy_node"."parent_id" IN %s
-        """, """
-            SELECT "test_orm_hierarchy_node"."id"
-            FROM "test_orm_hierarchy_node"
-            WHERE "test_orm_hierarchy_node"."parent_id" IN %s
-        """, """
-            SELECT "test_orm_hierarchy_head"."id"
-            FROM "test_orm_hierarchy_head"
-            WHERE "test_orm_hierarchy_head"."node_id" IN %s
-            ORDER BY "test_orm_hierarchy_head"."id"
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            WHERE "test_orm_related"."foo_id" IN (
+                SELECT "test_orm_related_foo"."id"
+                FROM "test_orm_related_foo"
+                WHERE "test_orm_related_foo"."name" IN %s
+                AND "test_orm_related_foo"."id" < %s
+            ) AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
         """]):
-            # 2 queries to resolve the hierarchy, 1 for the search
-            Head.search([('node_id', 'child_of', parent_node.ids)])
+            model.search(Domain('foo_id', 'any', Domain('name', '=', 'a')))
 
         with self.assertQueries(["""
-            SELECT "test_orm_hierarchy_head"."id"
-            FROM "test_orm_hierarchy_head"
-            WHERE "test_orm_hierarchy_head"."node_id" IN %s
-            ORDER BY "test_orm_hierarchy_head"."id"
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            WHERE "test_orm_related"."foo_id" IN (
+                SELECT "test_orm_related_foo"."id"
+                FROM "test_orm_related_foo"
+                WHERE "test_orm_related_foo"."bar_id" IN (
+                    SELECT "test_orm_related_bar"."id"
+                    FROM "test_orm_related_bar"
+                    WHERE "test_orm_related_bar"."name" IN %s
+                    AND "test_orm_related_bar"."id" < %s
+                ) AND "test_orm_related_foo"."id" < %s
+            ) AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
         """]):
-            Head.search([('node_id', 'parent_of', nodes.ids)])
+            model.search(Domain('foo_id', 'any', Domain('bar_id', 'any', Domain('name', '=', 'a'))))
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            WHERE (
+                "test_orm_related"."foo_id" IS NOT NULL
+                AND "test_orm_related__foo_id"."name" IN %s
+            ) AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search(Domain('foo_id', 'any!', Domain('name', '=', 'a')))
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            LEFT JOIN "test_orm_related_foo" AS "test_orm_related__foo_id"
+                ON ("test_orm_related"."foo_id" = "test_orm_related__foo_id"."id")
+            WHERE (
+                "test_orm_related"."foo_id" IS NOT NULL
+                AND "test_orm_related__foo_id"."bar_id" IN (
+                    SELECT "test_orm_related_bar"."id"
+                    FROM "test_orm_related_bar"
+                    WHERE "test_orm_related_bar"."name" IN %s
+                    AND "test_orm_related_bar"."id" < %s
+                )
+            ) AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search(Domain('foo_id', 'any!', Domain('bar_id', 'any', Domain('name', '=', 'a'))))
+
+    def test_one2many_any(self):
+        model = self.env['test_orm.related_foo'].with_user(self.env.ref('base.user_admin'))
+
+        # warmup
+        model.search(Domain('foo_ids', 'any', Domain('foo_id', 'any', Domain('name', '=', 'a'))))
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related_foo"."id"
+            FROM "test_orm_related_foo"
+            WHERE EXISTS (SELECT FROM (
+                SELECT "test_orm_related"."foo_id" AS __inverse
+                FROM "test_orm_related"
+                WHERE (
+                    "test_orm_related"."foo_id" IS NOT NULL
+                    AND "test_orm_related"."name" IN %s
+                ) AND "test_orm_related"."id" < %s
+            ) AS __sub WHERE __inverse = "test_orm_related_foo"."id"
+            ) AND "test_orm_related_foo"."id" < %s
+            ORDER BY "test_orm_related_foo"."id"
+        """]):
+            model.search(Domain('foo_ids', 'any', Domain('name', '=', 'a')))
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related_foo"."id"
+            FROM "test_orm_related_foo"
+            WHERE EXISTS (SELECT FROM (
+                SELECT "test_orm_related"."foo_id" AS __inverse
+                FROM "test_orm_related"
+                WHERE (
+                    "test_orm_related"."foo_id" IS NOT NULL
+                    AND "test_orm_related"."foo_id" IN (
+                        SELECT "test_orm_related_foo"."id"
+                        FROM "test_orm_related_foo"
+                        WHERE "test_orm_related_foo"."name" IN %s
+                        AND "test_orm_related_foo"."id" < %s
+                    )
+                ) AND "test_orm_related"."id" < %s
+            ) AS __sub WHERE __inverse = "test_orm_related_foo"."id"
+            ) AND "test_orm_related_foo"."id" < %s
+            ORDER BY "test_orm_related_foo"."id"
+        """]):
+            model.search(Domain('foo_ids', 'any', Domain('foo_id', 'any', Domain('name', '=', 'a'))))
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related_foo"."id"
+            FROM "test_orm_related_foo"
+            WHERE EXISTS (SELECT FROM (
+                SELECT "test_orm_related"."foo_id" AS __inverse
+                FROM "test_orm_related"
+                WHERE (
+                    "test_orm_related"."foo_id" IS NOT NULL
+                    AND "test_orm_related"."name" IN %s
+                )
+            ) AS __sub WHERE __inverse = "test_orm_related_foo"."id"
+            ) AND "test_orm_related_foo"."id" < %s
+            ORDER BY "test_orm_related_foo"."id"
+        """]):
+            model.search(Domain('foo_ids', 'any!', Domain('name', '=', 'a')))
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related_foo"."id"
+            FROM "test_orm_related_foo"
+            WHERE EXISTS (SELECT FROM (
+                SELECT "test_orm_related"."foo_id" AS __inverse
+                FROM "test_orm_related"
+                WHERE (
+                    "test_orm_related"."foo_id" IS NOT NULL
+                    AND "test_orm_related"."foo_id" IN (
+                        SELECT "test_orm_related_foo"."id"
+                        FROM "test_orm_related_foo"
+                        WHERE "test_orm_related_foo"."name" IN %s
+                        AND "test_orm_related_foo"."id" < %s
+                    )
+                )
+            ) AS __sub WHERE __inverse = "test_orm_related_foo"."id"
+            ) AND "test_orm_related_foo"."id" < %s
+            ORDER BY "test_orm_related_foo"."id"
+        """]):
+            model.search(Domain('foo_ids', 'any!', Domain('foo_id', 'any', Domain('name', '=', 'a'))))
+
+    def test_many2many_any(self):
+        model = self.env['test_orm.related'].with_user(self.env.ref('base.user_admin'))
+
+        # warmup
+        model.search(Domain('foo_ids', 'any', Domain('bar_id', 'any', Domain('name', '=', 'a'))))
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            WHERE EXISTS (
+                SELECT 1
+                FROM "test_orm_related_test_orm_related_foo_rel" AS "test_orm_related__foo_ids"
+                WHERE "test_orm_related__foo_ids"."test_orm_related_id" = "test_orm_related"."id"
+                AND "test_orm_related__foo_ids"."test_orm_related_foo_id" IN (
+                    SELECT "test_orm_related_foo"."id"
+                    FROM "test_orm_related_foo"
+                    WHERE "test_orm_related_foo"."name" IN %s
+                    AND "test_orm_related_foo"."id" < %s
+                )
+            ) AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search(Domain('foo_ids', 'any', Domain('name', '=', 'a')))
+
+        with self.assertQueries(["""
+            SELECT "test_orm_related"."id"
+            FROM "test_orm_related"
+            WHERE EXISTS (
+                SELECT 1
+                FROM "test_orm_related_test_orm_related_foo_rel" AS "test_orm_related__foo_ids"
+                WHERE "test_orm_related__foo_ids"."test_orm_related_id" = "test_orm_related"."id"
+                AND "test_orm_related__foo_ids"."test_orm_related_foo_id" IN (
+                    SELECT "test_orm_related_foo"."id"
+                    FROM "test_orm_related_foo"
+                    WHERE "test_orm_related_foo"."bar_id" IN (
+                        SELECT "test_orm_related_bar"."id"
+                        FROM "test_orm_related_bar"
+                        WHERE "test_orm_related_bar"."name" IN %s
+                        AND "test_orm_related_bar"."id" < %s
+                    ) AND "test_orm_related_foo"."id" < %s
+                )
+            ) AND "test_orm_related"."id" < %s
+            ORDER BY "test_orm_related"."id"
+        """]):
+            model.search(Domain('foo_ids', 'any', Domain('bar_id', 'any', Domain('name', '=', 'a'))))
 
 
 class TestFlushSearch(TransactionCase):
@@ -900,8 +1594,8 @@ class TestFlushSearch(TransactionCase):
             self.belgium.name = "Belgique"
             self.model.search([('country_id.name', 'like', 'foo')], order='id')
 
-    def test_flush_auto_join_field_in_domain(self):
-        self.patch(self.env.registry['test_orm.city'].country_id, 'auto_join', True)
+    def test_flush_bypass_access_field_in_domain(self):
+        self.patch(self.env.registry['test_orm.city'].country_id, 'bypass_search_access', True)
 
         with self.assertQueries(['''
             UPDATE "test_orm_city"
@@ -1130,7 +1824,7 @@ class TestFlushSearch(TransactionCase):
         self.assertEqual(self.env['test_orm.custom.table_query_sql'].search([]).sum_quantity, 25)
 
 
-class TestDatePartNumber(TransactionCase):
+class TestDatePartNumber(TransactionExpressionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -1166,25 +1860,29 @@ class TestDatePartNumber(TransactionCase):
             result = Person.search([('birthday.iso_week_number', '=', '6')])
             self.assertEqual(result, self.person)
 
+    def test_datetime_filtered(self):
+        Person = self.env["test_orm.person"].with_context(active_test=False)
+        self.assertEqual(self._search(Person, [('birthday.month_number', '=', 2)]), self.person)
+
     def test_many2one(self):
-        result = self.env["test_orm.lesson"].search([('teacher_id.birthday.month_number', '=', 2)])
+        result = self._search(self.env["test_orm.lesson"], [('teacher_id.birthday.month_number', '=', 2)])
         self.assertEqual(result, self.lesson)
 
     def test_many2many(self):
-        result = self.env["test_orm.lesson"].search([('attendee_ids.birthday.month_number', '=', 2)])
+        result = self._search(self.env["test_orm.lesson"], [('attendee_ids.birthday.month_number', '=', 2)])
         self.assertEqual(result, self.lesson)
 
     def test_related_field(self):
-        result = self.env["test_orm.lesson"].search([('teacher_birthdate.month_number', '=', 2)])
+        result = self._search(self.env["test_orm.lesson"], [('teacher_birthdate.month_number', '=', 2)])
         self.assertEqual(result, self.lesson)
 
     def test_inherit(self):
         account = self.env["test_orm.person.account"].create({"person_id": self.person.id, "activation_date": "2020-03-09"})
 
-        result = self.env["test_orm.person.account"].search([('activation_date.quarter_number', '=', 1)])
+        result = self._search(self.env["test_orm.person.account"], [('activation_date.quarter_number', '=', 1)])
         self.assertEqual(result, account)
 
-        result = self.env["test_orm.person.account"].search([('person_id.birthday.month_number', '=', 2)])
+        result = self._search(self.env["test_orm.person.account"], [('person_id.birthday.month_number', '=', 2)])
         self.assertEqual(result, account)
 
 

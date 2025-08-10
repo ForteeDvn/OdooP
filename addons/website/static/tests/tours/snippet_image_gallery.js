@@ -1,4 +1,3 @@
-import { stepUtils } from "@web_tour/tour_service/tour_utils";
 import {
     addMedia,
     changeOption,
@@ -15,7 +14,6 @@ registerWebsitePreviewTour('snippet_image_gallery', {
 }, () => [
     ...insertSnippet({id: 's_images_wall', name: 'Images Wall', groupName: "Images"}),
     ...clickOnSave(),
-    stepUtils.waitIframeIsReady(),
     {
         content: 'Click on an image of the Image Wall',
         trigger: ':iframe .s_image_gallery img',
@@ -53,7 +51,7 @@ registerWebsitePreviewTour("snippet_image_gallery_remove", {
     run: "click",
 }, {
     content: "Click on the second new image",
-    trigger: ".o_select_media_dialog img[title='s_default_image2.jpg']",
+    trigger: ".o_select_media_dialog img[title='s_default_image2.webp']",
     run: "click",
 },
     addMedia(),
@@ -62,8 +60,8 @@ registerWebsitePreviewTour("snippet_image_gallery_remove", {
     trigger: ":iframe .s_image_gallery .carousel-item.active  img",
     run: "click",
 }, {
-    content: "Check that the Snippet Editor of the clicked image has been loaded",
-    trigger: ".o-tab-content [data-container-title='Image Gallery']",
+    content: "Check that the Snippet Editor of the clicked image has been loaded with its size",
+    trigger: ".o-tab-content [data-container-title='Image']:has([title='Size']:contains(/^.+ kB$/)",
 }, {
     content: "Click on Remove Block",
     trigger: ".o_customize_tab .options-container[data-container-title='Image Gallery'] .oe_snippet_remove",

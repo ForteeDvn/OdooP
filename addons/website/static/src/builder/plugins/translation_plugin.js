@@ -1,7 +1,6 @@
 import { Plugin } from "@html_editor/plugin";
 import { browser } from "@web/core/browser/browser";
 import { _t } from "@web/core/l10n/translation";
-import { registry } from "@web/core/registry";
 import { AttributeTranslateDialog } from "../translation_components/attributeTranslateDialog";
 import { SelectTranslateDialog } from "../translation_components/selectTranslateDialog";
 import {
@@ -57,19 +56,17 @@ export class TranslationPlugin extends Plugin {
         clean_for_save_handlers: this.cleanForSave.bind(this),
         get_dirty_els: this.getDirtyTranslations.bind(this),
         after_setup_editor_handlers: () => {
-            if (this.config.isTranslation) {
-                const translationSavableEls = getTranslationEditableEls(
-                    this.services.website.pageDocument
-                );
-                for (const translationSavableEl of translationSavableEls) {
-                    if (!translationSavableEl.hasAttribute("data-oe-readonly")) {
-                        translationSavableEl.classList.add("o_editable");
-                    }
+            const translationSavableEls = getTranslationEditableEls(
+                this.services.website.pageDocument
+            );
+            for (const translationSavableEl of translationSavableEls) {
+                if (!translationSavableEl.hasAttribute("data-oe-readonly")) {
+                    translationSavableEl.classList.add("o_editable");
                 }
-                this.setupServicesIfNotSet();
-                this.prepareTranslation();
-                return true;
             }
+            this.setupServicesIfNotSet();
+            this.prepareTranslation();
+            return true;
         },
     };
 
@@ -123,6 +120,12 @@ export class TranslationPlugin extends Plugin {
         }
 
         const showNotification = (ev) => {
+            // Prevent duplicate notifications for the same click but allow the
+            // event to bubble (i.e. for carousel sliding)
+            if (ev.__shownNotification) {
+                return;
+            }
+            ev.__shownNotification = true;
             let message = _t("This translation is not editable.");
             if (ev.target.closest(".s_table_of_content_navbar_wrap")) {
                 message = _t("Translate header in the text. Menu is generated automatically.");
@@ -356,5 +359,3 @@ export class TranslationPlugin extends Plugin {
         }
     }
 }
-
-registry.category("translation-plugins").add(TranslationPlugin.id, TranslationPlugin);

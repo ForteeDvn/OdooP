@@ -3,14 +3,15 @@ import { Plugin } from "@html_editor/plugin";
 import { withSequence } from "@html_editor/utils/resource";
 import { rpc } from "@web/core/network/rpc";
 import { after, SNIPPET_SPECIFIC_NEXT } from "@html_builder/utils/option_sequence";
+import { BuilderAction } from "@html_builder/core/builder_action";
 
 export const FOOTER_TEMPLATE = SNIPPET_SPECIFIC_NEXT;
 export const FOOTER_WIDTH = after(FOOTER_TEMPLATE);
-export const FOOTER_COLORS = after(FOOTER_WIDTH);
-export const FOOTER_SLIDEOUT = after(FOOTER_COLORS);
-export const FOOTER_COPYRIGHT = after(FOOTER_SLIDEOUT);
-export const FOOTER_BORDER = after(FOOTER_COPYRIGHT);
-export const FOOTER_SCROLL_TO = after(FOOTER_BORDER);
+export const FOOTER_SLIDEOUT = after(FOOTER_WIDTH);
+export const FOOTER_BORDER = after(FOOTER_SLIDEOUT);
+export const FOOTER_COLORS = after(FOOTER_BORDER);
+export const FOOTER_SCROLL_TO = after(FOOTER_COLORS);
+export const FOOTER_COPYRIGHT = after(FOOTER_SCROLL_TO);
 
 class FooterOptionPlugin extends Plugin {
     static id = "footerOption";
@@ -65,43 +66,10 @@ class FooterOptionPlugin extends Plugin {
             }),
         ],
         builder_actions: {
-            websiteConfigFooter: {
-                reload: {},
-                isApplied: ({ params: { vars } }) => {
-                    for (const [name, value] of Object.entries(vars)) {
-                        if (
-                            !this.dependencies.builderActions
-                                .getAction("customizeWebsiteVariable")
-                                .isApplied({ params: { mainParam: name }, value })
-                        ) {
-                            return false;
-                        }
-                    }
-                    return true;
-                },
-                apply: async ({ params: { vars, view }, selectableContext }) => {
-                    const possibleValues = new Set();
-                    for (const item of selectableContext.items) {
-                        for (const a of item.getActions()) {
-                            if (a.actionId === "websiteConfigFooter") {
-                                possibleValues.add(a.actionParam.view);
-                            }
-                        }
-                    }
-                    await Promise.all([
-                        this.dependencies.customizeWebsite.makeSCSSCusto(
-                            "/website/static/src/scss/options/user_values.scss",
-                            vars
-                        ),
-                        rpc("/website/update_footer_template", {
-                            template_key: view,
-                            possible_values: [...possibleValues],
-                        }),
-                    ]);
-                },
-            },
+            WebsiteConfigFooterAction,
         },
         on_prepare_drag_handlers: this.prepareDrag.bind(this),
+        unremovable_node_predicates: (node) => node.id === "o_footer_scrolltop",
     };
 
     prepareDrag() {
@@ -117,6 +85,46 @@ class FooterOptionPlugin extends Plugin {
             };
         }
         return restore;
+    }
+}
+
+export class WebsiteConfigFooterAction extends BuilderAction {
+    static id = "websiteConfigFooter";
+    static dependencies = ["builderActions", "customizeWebsite"];
+    setup() {
+        this.reload = {};
+    }
+    isApplied({ params: { vars } }) {
+        for (const [name, value] of Object.entries(vars)) {
+            if (
+                !this.dependencies.builderActions
+                    .getAction("customizeWebsiteVariable")
+                    .isApplied({ params: { mainParam: name }, value })
+            ) {
+                return false;
+            }
+        }
+        return true;
+    }
+    async apply({ params: { vars, view }, selectableContext }) {
+        const possibleValues = new Set();
+        for (const item of selectableContext.items) {
+            for (const a of item.getActions()) {
+                if (a.actionId === "websiteConfigFooter") {
+                    possibleValues.add(a.actionParam.view);
+                }
+            }
+        }
+        await Promise.all([
+            this.dependencies.customizeWebsite.makeSCSSCusto(
+                "/website/static/src/scss/options/user_values.scss",
+                vars
+            ),
+            rpc("/website/update_footer_template", {
+                template_key: view,
+                possible_values: [...possibleValues],
+            }),
+        ]);
     }
 }
 

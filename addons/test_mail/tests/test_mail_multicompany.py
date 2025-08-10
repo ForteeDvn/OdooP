@@ -145,8 +145,8 @@ class TestMultiCompanySetup(TestMailMCCommon, HttpCase):
             with self.assertRaises(AccessError):
                 test_records_mc_c1.message_post(
                     body='<p>Hello</p>',
+                    force_record_name='CustomName',  # avoid ACL on display_name
                     message_type='comment',
-                    record_name='CustomName',  # avoid ACL on display_name
                     reply_to='custom.reply.to@test.example.com',  # avoid ACL in notify_get_reply_to
                     subtype_xmlid='mail.mt_comment',
                 )
@@ -173,9 +173,9 @@ class TestMultiCompanySetup(TestMailMCCommon, HttpCase):
         # now able to post as was notified of parent message
         test_records_mc_c1.message_post(
             body='<p>Hello</p>',
+            force_record_name='CustomName',  # avoid ACL on display_name
             message_type='comment',
             parent_id=initial_message.id,
-            record_name='CustomName',  # avoid ACL on display_name
             reply_to='custom.reply.to@test.example.com',  # avoid ACL in notify_get_reply_to
             subtype_xmlid='mail.mt_comment',
         )
@@ -214,8 +214,8 @@ class TestMultiCompanySetup(TestMailMCCommon, HttpCase):
             attachments=attachments_data,
             attachment_ids=attachments.ids,
             body='<p>Hello</p>',
+            force_record_name='CustomName',  # avoid ACL on display_name
             message_type='comment',
-            record_name='CustomName',  # avoid ACL on display_name
             reply_to='custom.reply.to@test.example.com',  # avoid ACL in notify_get_reply_to
             subtype_xmlid='mail.mt_comment',
         )
@@ -248,8 +248,8 @@ class TestMultiCompanySetup(TestMailMCCommon, HttpCase):
                 attachments=attachments_data,
                 attachment_ids=attachments.ids,
                 body='<p>Hello</p>',
+                force_record_name='CustomName',  # avoid ACL on display_name
                 message_type='comment',
-                record_name='CustomName',  # avoid ACL on display_name
                 reply_to='custom.reply.to@test.example.com',  # avoid ACL in notify_get_reply_to
                 subtype_xmlid='mail.mt_comment',
             )
@@ -277,7 +277,10 @@ class TestMultiCompanySetup(TestMailMCCommon, HttpCase):
         company_1_all = user_admin.company_id
         company_2_admin_only = self.company_2
         test_model_name = 'mail.test.multi.company.with.activity'
-        activity_type_todo = 'test_mail.mail_act_test_todo'
+        activity_type_todo = 'test_mail.mail_act_test_todo_generic'
+
+        # remove potential demo data on admin, to make test deterministic
+        self.env['mail.activity'].search([('user_id', '=', user_admin.id)]).unlink()
 
         def _mock_check_access(records, operation):
             """ To avoid creating a new test model not accessible by employee user, we modify the access rules. """
@@ -362,6 +365,7 @@ class TestMultiCompanySetup(TestMailMCCommon, HttpCase):
                         {
                             "type": "activity",
                             "view_type": "list",
+                            "domain": [],
                             "overdue_count": 0,
                             "planned_count": 0,
                             "today_count": len(expected_other_activities),
@@ -383,6 +387,7 @@ class TestMultiCompanySetup(TestMailMCCommon, HttpCase):
                 self.assertIn(test_model_name, activity_groups_by_model)
                 self.assertDictEqual(
                     {
+                        "domain": [],
                         "type": "activity",
                         "view_type": "list",
                         "overdue_count": 0,
@@ -412,7 +417,7 @@ class TestMultiCompanySetup(TestMailMCCommon, HttpCase):
                     self.assertEqual(other_activity_group["total_count"], 5)
 
 
-@tagged('-at_install', 'post_install', 'multi_company')
+@tagged('-at_install', 'post_install', 'multi_company', 'mail_controller')
 class TestMultiCompanyRedirect(MailCommon, HttpCase):
 
     def test_redirect_to_records(self):
@@ -447,8 +452,7 @@ class TestMultiCompanyRedirect(MailCommon, HttpCase):
                 if not login:
                     path = url_parse(response.url).path
                     self.assertEqual(path, '/web/login')
-                    self.assertTrue('cids' in response.request._cookies)
-                    self.assertEqual(response.request._cookies.get('cids'), str(mc_record.company_id.id))
+                    self.assertNotIn('cids', response.request._cookies)
                 else:
                     user = self.env['res.users'].browse(self.session.uid)
                     self.assertEqual(user.login, login)
@@ -524,27 +528,22 @@ class TestMultiCompanyRedirect(MailCommon, HttpCase):
                     self.assertTrue('cids' in response.request._cookies)
                     self.assertEqual(response.request._cookies.get('cids'), str(user_company.id))
 
-        # when being not logged, cids should be added based on
-        # '_get_redirect_suggested_company'
+        # when being not logged, cids should not be added as redirection after
+        # logging will be 'mail/view' again
         for test_record in nothreads:
-            with self.subTest(record_name=test_record.name, user_company=user_company):
+            with self.subTest(record_name=test_record.name):
                 self.authenticate(None, None)
-                self.user_admin.write({'company_id': user_company.id})
                 response = self.url_open(
                     f'/mail/view?model={test_record._name}&res_id={test_record.id}',
                     timeout=15
                 )
                 self.assertEqual(response.status_code, 200)
-
-                if test_record.company_id:
-                    self.assertIn('cids', response.request._cookies)
-                    self.assertEqual(response.request._cookies.get('cids'), str(test_record.company_id.id))
-                else:
-                    self.assertNotIn('cids', response.request._cookies)
+                self.assertNotIn('cids', response.request._cookies)
 
 
-@tagged("-at_install", "post_install", "multi_company")
+@tagged("-at_install", "post_install", "multi_company", "mail_controller")
 class TestMultiCompanyThreadData(MailCommon, HttpCase):
+
     def test_mail_thread_data_follower(self):
         partner_portal = self.env["res.partner"].create(
             {"company_id": self.company_3.id, "name": "portal partner"}
@@ -569,4 +568,4 @@ class TestMultiCompanyThreadData(MailCommon, HttpCase):
             },
         )
         self.assertEqual(len(data["mail.followers"]), 1)
-        self.assertEqual(data["mail.followers"][0]["partner_id"]["id"], partner_portal.id)
+        self.assertEqual(data["mail.followers"][0]["partner_id"], partner_portal.id)

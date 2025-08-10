@@ -6,9 +6,13 @@ from odoo import api, models
 class Im_LivechatChannel(models.Model):
     _inherit = 'im_livechat.channel'
 
-    def _get_livechat_discuss_channel_vals(self, anonymous_name, previous_operator_id=None, chatbot_script=None, user_id=None, country_id=None, lang=None):
+    def _get_livechat_discuss_channel_vals(self, /, *, chatbot_script=None, agent=None, operator_partner, operator_model, **kwargs):
         discuss_channel_vals = super()._get_livechat_discuss_channel_vals(
-            anonymous_name, previous_operator_id, chatbot_script, user_id=user_id, country_id=country_id, lang=lang
+            agent=agent,
+            chatbot_script=chatbot_script,
+            operator_partner=operator_partner,
+            operator_model=operator_model,
+            **kwargs
         )
         if not discuss_channel_vals:
             return False
@@ -17,7 +21,16 @@ class Im_LivechatChannel(models.Model):
             discuss_channel_vals['livechat_visitor_id'] = visitor_sudo.id
             # As chat requested by the visitor, delete the chat requested by an operator if any to avoid conflicts between two flows
             # TODO DBE : Move this into the proper method (open or init mail channel)
-            chat_request_channel = self.env['discuss.channel'].sudo().search([('livechat_visitor_id', '=', visitor_sudo.id), ('livechat_active', '=', True)])
+            chat_request_channel = (
+                self.env["discuss.channel"]
+                .sudo()
+                .search(
+                    [
+                        ("livechat_visitor_id", "=", visitor_sudo.id),
+                        ("livechat_end_dt", "=", False),
+                    ]
+                )
+            )
             for discuss_channel in chat_request_channel:
                 operator = discuss_channel.livechat_operator_id
                 operator_name = operator.user_livechat_username or operator.name

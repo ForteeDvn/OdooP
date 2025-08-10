@@ -44,7 +44,10 @@ class DiscussChannelRtcSession(models.Model):
         for rtc_session in rtc_sessions:
             rtc_sessions_by_channel[rtc_session.channel_id] += rtc_session
         for channel, rtc_sessions in rtc_sessions_by_channel.items():
-            channel._bus_send_store(channel, {"rtc_session_ids": Store.Many(rtc_sessions, mode="ADD")})
+            Store(bus_channel=channel).add(
+                channel,
+                {"rtc_session_ids": Store.Many(rtc_sessions, mode="ADD")},
+            ).bus_send()
         for channel in rtc_sessions.channel_id.filtered(lambda c: len(c.rtc_session_ids) == 1):
             body = Markup('<div data-oe-type="call" class="o_mail_notification"></div>')
             message = channel.message_post(body=body, message_type="notification")
@@ -56,7 +59,7 @@ class DiscussChannelRtcSession(models.Model):
                     "start_call_message_id": message.id,
                 },
             )
-            channel._bus_send_store(message, [Store.Many("call_history_ids", [])])
+            Store(bus_channel=channel).add(message, [Store.Many("call_history_ids", [])]).bus_send()
         return rtc_sessions
 
     def unlink(self):
@@ -75,9 +78,10 @@ class DiscussChannelRtcSession(models.Model):
         for rtc_session in self:
             rtc_sessions_by_channel[rtc_session.channel_id] += rtc_session
         for channel, rtc_sessions in rtc_sessions_by_channel.items():
-            channel._bus_send_store(
-                channel, {"rtc_session_ids": Store.Many(rtc_sessions, [], mode="DELETE")}
-            )
+            Store(bus_channel=channel).add(
+                channel,
+                {"rtc_session_ids": Store.Many(rtc_sessions, [], mode="DELETE")},
+            ).bus_send()
         for rtc_session in self:
             rtc_session._bus_send(
                 "discuss.channel.rtc.session/ended", {"sessionId": rtc_session.id}
@@ -90,7 +94,10 @@ class DiscussChannelRtcSession(models.Model):
             .search([("channel_id", "in", call_ended_channels.ids), ("end_dt", "=", False)])
         ):
             history.end_dt = fields.Datetime.now()
-            history.channel_id._bus_send_store(history, ["duration_hour", "end_dt"])
+            Store(bus_channel=history.channel_id).add(
+                history,
+                ["duration_hour", "end_dt"],
+            ).bus_send()
         return super().unlink()
 
     def _bus_channel(self):
@@ -102,7 +109,7 @@ class DiscussChannelRtcSession(models.Model):
         """
         valid_values = {'is_screen_sharing_on', 'is_camera_on', 'is_muted', 'is_deaf'}
         self.write({key: values[key] for key in valid_values if key in values})
-        store = Store(self, extra=True)
+        store = Store().add(self, extra_fields=self._get_store_extra_fields())
         self.channel_id._bus_send(
             "discuss.channel.rtc.session/update_and_broadcast",
             {"data": store.get_result(), "channelId": self.channel_id.id},
@@ -157,7 +164,7 @@ class DiscussChannelRtcSession(models.Model):
         for target, payload in payload_by_target.items():
             target._bus_send("discuss.channel.rtc.session/peer_notification", payload)
 
-    def _to_store_defaults(self):
+    def _to_store_defaults(self, target):
         return Store.One(
             "channel_member_id",
             [
@@ -166,10 +173,8 @@ class DiscussChannelRtcSession(models.Model):
             ],
         )
 
-    def _to_store(self, store: Store, fields, *, extra=False):
-        if extra:
-            fields += ["is_camera_on", "is_deaf", "is_muted", "is_screen_sharing_on"]
-        store.add_records_fields(self, fields)
+    def _get_store_extra_fields(self):
+        return ["is_camera_on", "is_deaf", "is_muted", "is_screen_sharing_on"]
 
     @api.model
     def _inactive_rtc_session_domain(self):

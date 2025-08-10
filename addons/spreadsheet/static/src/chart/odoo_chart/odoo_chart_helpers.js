@@ -3,8 +3,8 @@ import { Domain } from "@web/core/domain";
 import { _t } from "@web/core/l10n/translation";
 
 export function onOdooChartItemClick(getters, chart) {
-    return navigateInOdooMenuOnClick(getters, chart, (chartJsItem) => {
-        const { datasets, labels } = chart.dataSource.getData();
+    return navigateInOdooMenuOnClick(getters, chart, (chartJsItem, chartData) => {
+        const { datasets, labels } = chartData;
         const { datasetIndex, index } = chartJsItem;
         const dataset = datasets[datasetIndex];
         let name = labels[index];
@@ -16,9 +16,9 @@ export function onOdooChartItemClick(getters, chart) {
 }
 
 export function onWaterfallOdooChartItemClick(getters, chart) {
-    return navigateInOdooMenuOnClick(getters, chart, (chartJsItem) => {
+    return navigateInOdooMenuOnClick(getters, chart, (chartJsItem, chartData) => {
         const showSubtotals = chart.showSubTotals;
-        const { datasets, labels } = chart.dataSource.getData();
+        const { datasets, labels } = chartData;
 
         // DataSource datasets are all merged in a single dataset in waterfall charts (with possibly subtotals)
         // We need to transform back the chartJS index to the DataSource index
@@ -67,10 +67,34 @@ export function onGeoOdooChartItemClick(getters, chart) {
     });
 }
 
+export function onSunburstOdooChartItemClick(getters, chart) {
+    return navigateInOdooMenuOnClick(getters, chart, (chartJsItem, chartData, chartJSChart) => {
+        const { datasetIndex, index } = chartJsItem;
+        const rawItem = chartJSChart.data.datasets[datasetIndex].data[index];
+        const domain = chart.dataSource.buildDomainFromGroupByLabels(rawItem.groups);
+        return { name: rawItem.groups.join(" / "), domain: domain };
+    });
+}
+
+export function onTreemapOdooChartItemClick(getters, chart) {
+    return navigateInOdooMenuOnClick(getters, chart, (chartJsItem, chartData, chartJSChart) => {
+        const { datasetIndex, index } = chartJsItem;
+        const rawItem = chartJSChart.data.datasets[datasetIndex].data[index];
+        const depth = rawItem.l;
+        const groups = [];
+        for (let i = 0; i <= depth; i++) {
+            groups.push(rawItem._data[i]);
+        }
+        const domain = chart.dataSource.buildDomainFromGroupByLabels(groups);
+        return { name: groups.join(" / "), domain: domain };
+    });
+}
+
 function navigateInOdooMenuOnClick(getters, chart, getDomainFromChartItem) {
-    return async (event, items) => {
+    return async (event, items, chartJSChart) => {
         const env = getters.getOdooEnv();
-        if (!items.length || !env) {
+        const { datasets, labels } = chart.dataSource.getData();
+        if (!items.length || !env || !datasets[items[0].datasetIndex]) {
             return;
         }
         if (event.type === "click" || isChartJSMiddleClick(event)) {
@@ -78,7 +102,11 @@ function navigateInOdooMenuOnClick(getters, chart, getDomainFromChartItem) {
         } else {
             return;
         }
-        const { name, domain } = getDomainFromChartItem(items[0]);
+        const { name, domain } = getDomainFromChartItem(
+            items[0],
+            { datasets, labels },
+            chartJSChart
+        );
         if (!domain || !name) {
             return;
         }

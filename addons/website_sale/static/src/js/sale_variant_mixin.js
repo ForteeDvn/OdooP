@@ -5,6 +5,7 @@ import { KeepLast } from "@web/core/utils/concurrency";
 import { memoize, uniqueId } from "@web/core/utils/functions";
 import { insertThousandsSep } from "@web/core/utils/numbers";
 import { throttleForAnimation } from "@web/core/utils/timing";
+import wSaleUtils from "@website_sale/js/website_sale_utils";
 
 var VariantMixin = {
     events: {
@@ -55,13 +56,14 @@ var VariantMixin = {
         if(!$parent.length){
             return Promise.resolve();
         }
-        const combination = this.getSelectedVariantValues($parent);
+        const combination = wSaleUtils.getSelectedAttributeValues($parent[0]);
 
         return rpc('/website_sale/get_combination_info', {
             'product_template_id': parseInt($parent.find('.product_template_id').val()),
             'product_id': this._getProductId($parent),
             'combination': combination,
             'add_qty': parseInt($parent.find('input[name="add_qty"]').val()),
+            'uom_id': this._getUoMId($parent[0]),
             'context': this.context,
             ...this._getOptionalCombinationInfoParam($parent),
         }).then((combinationData) => {
@@ -71,6 +73,10 @@ var VariantMixin = {
             this._onChangeCombination(ev, $parent, combinationData);
             this._checkExclusions($parent, combination);
         });
+    },
+
+    _getUoMId: function (element) {
+        return parseInt(element.querySelector('input[name="uom_id"]:checked')?.value)
     },
 
     /**
@@ -147,57 +153,6 @@ var VariantMixin = {
         });
     },
 
-    /**
-     * Will return the list of selected product.template.attribute.value ids
-     *
-     * @param {$.Element} $container the container to look into
-     */
-    getSelectedVariantValues: function ($container) {
-        var values = [];
-
-        var variantsValuesSelectors = [
-            'input.js_variant_change:checked',
-            'select.js_variant_change'
-        ];
-        $container.find(variantsValuesSelectors.join(', ')).toArray().forEach((el) => {
-            values.push(+$(el).val());
-        });
-
-        return values;
-    },
-
-    /**
-     * Will return a promise:
-     *
-     * - If the product already exists, immediately resolves it with the product_id
-     * - If the product does not exist yet ("dynamic" variant creation), this method will
-     *   create the product first and then resolve the promise with the created product's id
-     *
-     * @param {$.Element} $container the container to look into
-     * @param {integer} productId the product id
-     * @param {integer} productTemplateId the corresponding product template id
-     * @returns {Promise} the promise that will be resolved with a {integer} productId
-     */
-    selectOrCreateProduct: function ($container, productId, productTemplateId) {
-        productId = parseInt(productId);
-        productTemplateId = parseInt(productTemplateId);
-        var productReady = Promise.resolve();
-        if (productId) {
-            productReady = Promise.resolve(productId);
-        } else {
-            var params = {
-                product_template_id: productTemplateId,
-                product_template_attribute_value_ids:
-                    JSON.stringify(VariantMixin.getSelectedVariantValues($container)),
-            };
-
-            var route = '/sale/create_product_variant';
-            productReady = rpc(route, params);
-        }
-
-        return productReady;
-    },
-
     //--------------------------------------------------------------------------
     // Private
     //--------------------------------------------------------------------------
@@ -227,7 +182,10 @@ var VariantMixin = {
         $parent
             .find('option, input, label, .o_variant_pills')
             .removeClass('css_not_available')
-            .attr('title', function () { return $(this).data('value_name') || ''; })
+            .removeAttr('disabled')
+            .filter('option, input')
+            .closest('li')
+            .removeAttr('title')
             .data('excluded-by', '');
 
         // exclusion rules: array of ptav
@@ -326,15 +284,16 @@ var VariantMixin = {
     _disableInput: function ($parent, attributeValueId, excludedBy, attributeNames, productName) {
         var $input = $parent
             .find('option[value=' + attributeValueId + '], input[value=' + attributeValueId + ']');
-        $input.addClass('css_not_available');
+        $input.addClass('css_not_available').prop('disabled', true);
         $input.closest('label').addClass('css_not_available');
         $input.closest('.o_variant_pills').addClass('css_not_available');
 
+        const $li = $input.closest('li');
+
         if (excludedBy && attributeNames) {
-            var $target = $input.is('option') ? $input : $input.closest('label').add($input);
             var excludedByData = [];
-            if ($target.data('excluded-by')) {
-                excludedByData = JSON.parse($target.data('excluded-by'));
+            if ($li.data('excluded-by')) {
+                excludedByData = $li.data('excluded-by');
             }
 
             var excludedByName = attributeNames[excludedBy];
@@ -343,8 +302,8 @@ var VariantMixin = {
             }
             excludedByData.push(excludedByName);
 
-            $target.attr('title', _t('Not available with %s', excludedByData.join(', ')));
-            $target.data('excluded-by', JSON.stringify(excludedByData));
+            $li.attr('title', _t('Not available with %s', excludedByData.join(', ')));
+            $li.data('excluded-by', excludedByData);
         }
     },
     /**
@@ -373,9 +332,10 @@ var VariantMixin = {
         // Indeed, every time another variant is selected, a new view_item event
         // needs to be tracked by google analytics.
         if ('product_tracking_info' in combination) {
-            const $product = $('#product_detail');
-            $product.data('product-tracking-info', combination['product_tracking_info']);
-            $product.trigger('view_item_event', combination['product_tracking_info']);
+            const product = document.querySelector('#product_detail');
+            product.dispatchEvent(
+                new CustomEvent('view_item_event', {'detail': combination['product_tracking_info']})
+            );
         }
         const addToCart = $parent.find('#add_to_cart_wrap');
         const contactUsButton = $parent.parents('#product_details').find('#contact_us_wrapper');
@@ -433,19 +393,15 @@ var VariantMixin = {
                 combination.product_id,
                 combination.product_template_id,
                 combination.carousel,
-                isCombinationPossible
             );
             $parent
-                .find('.o_product_tags')
-                .first()
-                .html(combination.product_tags);
+                .find('.o_product_tags:first')
+                .replaceWith(combination.product_tags);
         }
 
-        $parent
-            .find('.product_id')
-            .first()
-            .val(combination.product_id || 0)
-            .trigger('change');
+        const productIdInput = $parent[0].querySelector('.product_id');
+        productIdInput.value = combination.product_id || 0;
+        productIdInput.dispatchEvent(new Event('change', { bubbles: true }));
 
         this.handleCustomValues($(ev.target));
     },
@@ -545,11 +501,16 @@ var VariantMixin = {
      * @param {MouseEvent} ev
      */
     _onChangeColorAttribute: function (ev) {
-        var $parent = $(ev.target).closest('.js_product');
+        let $eventTarget = $(ev.target);
+        var $parent = $eventTarget.closest('.js_product');
         $parent.find('.css_attribute_color')
             .removeClass("active")
             .filter(':has(input:checked)')
             .addClass("active");
+        let $attrValueEl = $eventTarget.closest('.variant_attribute').find('.attribute_value')[0];
+        if ($attrValueEl) {
+            $attrValueEl.innerText = $eventTarget.data('value_name');
+        }
     },
 
     _onChangePillsAttribute: function (ev) {
@@ -557,9 +518,9 @@ var VariantMixin = {
         radio.click();  // Trigger onChangeVariant.
         var $parent = $(ev.target).closest('.js_product');
         $parent.find('.o_variant_pills')
-            .removeClass("active")
+            .removeClass("active border-primary text-primary-emphasis bg-primary-subtle")
             .filter(':has(input:checked)')
-            .addClass("active");
+            .addClass("active border-primary text-primary-emphasis bg-primary-subtle");
     },
 
     /**

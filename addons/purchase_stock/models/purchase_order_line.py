@@ -42,8 +42,8 @@ class PurchaseOrderLine(models.Model):
     def _get_po_line_moves(self):
         self.ensure_one()
         moves = self.move_ids.filtered(lambda m: m.product_id == self.product_id)
-        if self._context.get('accrual_entry_date'):
-            moves = moves.filtered(lambda r: fields.Date.context_today(r, r.date) <= self._context['accrual_entry_date'])
+        if self.env.context.get('accrual_entry_date'):
+            moves = moves.filtered(lambda r: fields.Date.context_today(r, r.date) <= self.env.context['accrual_entry_date'])
         return moves
 
     @api.depends('move_ids.state', 'move_ids.product_uom', 'move_ids.quantity')
@@ -87,11 +87,12 @@ class PurchaseOrderLine(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        lines = super(PurchaseOrderLine, self).create(vals_list)
+        lines = super().create(vals_list)
         lines.filtered(lambda l: l.order_id.state == 'purchase')._create_or_update_picking()
         return lines
 
-    def write(self, values):
+    def write(self, vals):
+        values = vals
         if values.get('date_planned'):
             new_date = fields.Datetime.to_datetime(values['date_planned'])
             self.filtered(lambda l: not l.display_type)._update_move_date_deadline(new_date)
@@ -100,7 +101,7 @@ class PurchaseOrderLine(models.Model):
 
         previous_product_uom_qty = {line.id: line.product_uom_qty for line in lines}
         previous_product_qty = {line.id: line.product_qty for line in lines}
-        result = super(PurchaseOrderLine, self).write(values)
+        result = super().write(values)
         if 'price_unit' in values:
             for line in lines:
                 # Avoid updating kit components' stock.move
@@ -109,6 +110,9 @@ class PurchaseOrderLine(models.Model):
         if 'product_qty' in values:
             lines = lines.filtered(lambda l: l.product_uom_id.compare(previous_product_qty[l.id], l.product_qty) != 0)
             lines.with_context(previous_product_qty=previous_product_uom_qty)._create_or_update_picking()
+        valuation_trigger = ['price_unit', 'product_qty', 'product_uom']
+        if any(field in valuation_trigger for field in values):
+            self.move_ids.filtered(lambda m: m.is_valued)._set_value()
         return result
 
     def action_product_forecast_report(self):
@@ -192,30 +196,6 @@ class PurchaseOrderLine(models.Model):
                 moves = line._create_stock_moves(picking)
                 moves._action_confirm()._action_assign()
 
-    def _get_stock_move_price_unit(self):
-        self.ensure_one()
-        order = self.order_id
-        price_unit = self.price_unit
-        price_unit_prec = self.env['decimal.precision'].precision_get('Product Price')
-        if self.tax_ids:
-            qty = self.product_qty or 1
-            price_unit = self.tax_ids.compute_all(
-                price_unit,
-                currency=self.order_id.currency_id,
-                quantity=qty,
-                product=self.product_id,
-                partner=self.order_id.partner_id,
-                rounding_method="round_globally",
-            )['total_void']
-            price_unit = price_unit / qty
-        if self.product_uom_id.id != self.product_id.uom_id.id:
-            price_unit /= self.product_uom_id.factor
-            price_unit *= self.product_id.uom_id.factor
-        if order.currency_id != order.company_id.currency_id:
-            price_unit = order.currency_id._convert(
-                price_unit, order.company_id.currency_id, self.company_id, self.date_order or fields.Date.today(), round=False)
-        return float_round(price_unit, precision_digits=price_unit_prec)
-
     def _get_move_dests_initial_demand(self, move_dests):
         return self.product_id.uom_id._compute_quantity(
             sum(move_dests.filtered(lambda m: m.state != 'cancel' and m.location_dest_id.usage != 'supplier').mapped('product_qty')),
@@ -254,6 +234,30 @@ class PurchaseOrderLine(models.Model):
             res.append(extra_move_vals)
         return res
 
+    def _get_stock_move_price_unit(self):
+        self.ensure_one()
+        order = self.order_id
+        price_unit = self.price_unit
+        price_unit_prec = self.env['decimal.precision'].precision_get('Product Price')
+        if self.tax_ids:
+            qty = self.product_qty or 1
+            price_unit = self.tax_ids.compute_all(
+                price_unit,
+                currency=self.order_id.currency_id,
+                quantity=qty,
+                product=self.product_id,
+                partner=self.order_id.partner_id,
+                rounding_method="round_globally",
+            )['total_void']
+            price_unit = price_unit / qty
+        if self.product_uom_id.id != self.product_id.uom_id.id:
+            price_unit /= self.product_uom_id.factor
+            price_unit *= self.product_id.uom_id.factor
+        if order.currency_id != order.company_id.currency_id:
+            price_unit = order.currency_id._convert(
+                price_unit, order.company_id.currency_id, self.company_id, self.date_order or fields.Date.today(), round=False)
+        return float_round(price_unit, precision_digits=price_unit_prec)
+
     def _get_qty_procurement(self):
         self.ensure_one()
         qty = 0.0
@@ -283,9 +287,6 @@ class PurchaseOrderLine(models.Model):
             location_dest = location_final
         date_planned = self.date_planned or self.order_id.date_planned
         return {
-            # truncate to 2000 to avoid triggering index limit error
-            # TODO: remove index in master?
-            'name': (self.product_id.display_name or '')[:2000],
             'product_id': self.product_id.id,
             'date': date_planned,
             'date_deadline': date_planned,
@@ -302,7 +303,6 @@ class PurchaseOrderLine(models.Model):
             'picking_type_id': self.order_id.picking_type_id.id,
             'group_id': self.order_id.group_id.id,
             'origin': self.order_id.name,
-            'description_picking': product.description_pickingin or self.name,
             'propagate_cancel': self.propagate_cancel,
             'warehouse_id': self.order_id.picking_type_id.warehouse_id.id,
             'product_uom_qty': product_uom_qty,
@@ -314,7 +314,7 @@ class PurchaseOrderLine(models.Model):
         res = super()._prepare_account_move_line(move=move)
         if 'balance' not in res:
             res['balance'] = self.currency_id._convert(
-                self.price_unit_discounted * (self.qty_received or 1),
+                self.price_unit_discounted * self.qty_to_invoice,
                 self.company_id.currency_id,
                 round=False,
             )
@@ -326,12 +326,15 @@ class PurchaseOrderLine(models.Model):
         if values.get('product_description_variants'):
             line_description = values['product_description_variants']
         supplier = values.get('supplier')
-        res = self._prepare_purchase_order_line(product_id, product_qty, product_uom, company_id, supplier, po)
+        if not values.get('force_uom') and supplier.product_uom_id != product_uom:
+            product_qty = product_uom._compute_quantity(product_qty, supplier.product_uom_id)
+            product_uom = supplier.product_uom_id
+        res = self.with_context(procurement_values=values)._prepare_purchase_order_line(product_id, product_qty, product_uom, company_id, supplier, po)
         # We need to keep the vendor name set in _prepare_purchase_order_line. To avoid redundancy
         # in the line name, we add the line_description only if different from the product name.
         # This way, we shoud not lose any valuable information.
         if line_description and product_id.name != line_description:
-            res['name'] += '\n' + line_description
+            res['name'] = (res['name'] + '\n' + line_description).strip()
         res['date_planned'] = values.get('date_planned')
         res['move_dest_ids'] = [(4, x.id) for x in values.get('move_dest_ids', [])]
         res['location_final_id'] = location_dest_id.id
@@ -366,6 +369,7 @@ class PurchaseOrderLine(models.Model):
         lines = self.filtered(
             lambda l: l.propagate_cancel == values['propagate_cancel']
             and (l.orderpoint_id == values['orderpoint_id'] if values['orderpoint_id'] and not values['move_dest_ids'] else True)
+            and (l.product_uom_id == product_uom if values.get('force_uom') else True)
         )
 
         # In case 'product_description_variants' is in the values, we also filter on the PO line

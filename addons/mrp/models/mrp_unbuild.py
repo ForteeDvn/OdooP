@@ -219,9 +219,10 @@ class MrpUnbuild(models.Model):
                 taken_quantity = move.product_uom.round(taken_quantity)
                 if taken_quantity:
                     move_line_vals = self._prepare_move_line_vals(move, move_line, taken_quantity)
-                    self.env["stock.move.line"].create(move_line_vals)
+                    unbuild_move_line = self.env["stock.move.line"].create(move_line_vals)
                     needed_quantity -= taken_quantity
                     qty_already_used[move_line] += taken_quantity
+                    unbuild_move_line._apply_putaway_strategy()
 
         (finished_moves | consume_moves | produce_moves).picked = True
         finished_moves._action_done()
@@ -276,7 +277,6 @@ class MrpUnbuild(models.Model):
 
     def _generate_move_from_existing_move(self, move, factor, location_id, location_dest_id):
         return self.env['stock.move'].create({
-            'name': self.name,
             'date': self.create_date,
             'product_id': move.product_id.id,
             'product_uom_qty': move.quantity * factor,
@@ -296,7 +296,6 @@ class MrpUnbuild(models.Model):
         location_dest_id = bom_line_id and self.location_dest_id or product_prod_location
         warehouse = location_dest_id.warehouse_id
         return self.env['stock.move'].create({
-            'name': self.name,
             'date': self.create_date,
             'bom_line_id': bom_line_id,
             'byproduct_id': byproduct_id,

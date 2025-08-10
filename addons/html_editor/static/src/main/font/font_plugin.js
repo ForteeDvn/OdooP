@@ -27,10 +27,15 @@ import {
 import { DIRECTIONS } from "@html_editor/utils/position";
 import { _t } from "@web/core/l10n/translation";
 import { FontSelector } from "./font_selector";
-import { getBaseContainerSelector } from "@html_editor/utils/base_container";
+import {
+    getBaseContainerSelector,
+    SUPPORTED_BASE_CONTAINER_NAMES,
+} from "@html_editor/utils/base_container";
 import { withSequence } from "@html_editor/utils/resource";
 import { reactive } from "@odoo/owl";
 import { FontSizeSelector } from "./font_size_selector";
+import { isHtmlContentSupported } from "@html_editor/core/selection_plugin";
+import { weakMemoize } from "@html_editor/utils/functions";
 
 export const fontItems = [
     {
@@ -90,10 +95,7 @@ export const fontItems = [
 ];
 
 export const fontSizeItems = [
-    {
-        variableName: "display-1-font-size",
-        className: "display-1-fs",
-    },
+    { variableName: "display-1-font-size", className: "display-1-fs" },
     { variableName: "display-2-font-size", className: "display-2-fs" },
     { variableName: "display-3-font-size", className: "display-3-fs" },
     { variableName: "display-4-font-size", className: "display-4-fs" },
@@ -127,6 +129,7 @@ export class FontPlugin extends Plugin {
                 description: _t("Big section heading"),
                 icon: "fa-header",
                 run: () => this.dependencies.dom.setTag({ tagName: "H1" }),
+                isAvailable: this.blockFormatIsAvailable.bind(this),
             },
             {
                 id: "setTagHeading2",
@@ -134,6 +137,7 @@ export class FontPlugin extends Plugin {
                 description: _t("Medium section heading"),
                 icon: "fa-header",
                 run: () => this.dependencies.dom.setTag({ tagName: "H2" }),
+                isAvailable: this.blockFormatIsAvailable.bind(this),
             },
             {
                 id: "setTagHeading3",
@@ -141,6 +145,7 @@ export class FontPlugin extends Plugin {
                 description: _t("Small section heading"),
                 icon: "fa-header",
                 run: () => this.dependencies.dom.setTag({ tagName: "H3" }),
+                isAvailable: this.blockFormatIsAvailable.bind(this),
             },
             {
                 id: "setTagParagraph",
@@ -152,6 +157,7 @@ export class FontPlugin extends Plugin {
                         tagName: this.dependencies.baseContainer.getDefaultNodeName(),
                     });
                 },
+                isAvailable: this.blockFormatIsAvailable.bind(this),
             },
             {
                 id: "setTagQuote",
@@ -159,6 +165,7 @@ export class FontPlugin extends Plugin {
                 description: _t("Add a blockquote section"),
                 icon: "fa-quote-right",
                 run: () => this.dependencies.dom.setTag({ tagName: "blockquote" }),
+                isAvailable: this.blockFormatIsAvailable.bind(this),
             },
             {
                 id: "setTagPre",
@@ -166,6 +173,7 @@ export class FontPlugin extends Plugin {
                 description: _t("Add a code section"),
                 icon: "fa-code",
                 run: () => this.dependencies.dom.setTag({ tagName: "pre" }),
+                isAvailable: this.blockFormatIsAvailable.bind(this),
             },
         ],
         toolbar_groups: [
@@ -181,7 +189,7 @@ export class FontPlugin extends Plugin {
                 description: _t("Select font style"),
                 Component: FontSelector,
                 props: {
-                    getItems: () => fontItems,
+                    getItems: () => this.availableFontItems,
                     getDisplay: () => this.font,
                     onSelected: (item) => {
                         this.dependencies.dom.setTag({
@@ -191,6 +199,7 @@ export class FontPlugin extends Plugin {
                         this.updateFontSelectorParams();
                     },
                 },
+                isAvailable: this.blockFormatIsAvailable.bind(this),
             }),
             withSequence(20, {
                 id: "font-size",
@@ -215,7 +224,9 @@ export class FontPlugin extends Plugin {
                         });
                         this.updateFontSizeSelectorParams();
                     },
+                    document: this.document,
                 },
+                isAvailable: isHtmlContentSupported,
             }),
         ],
         powerbox_categories: withSequence(5, { id: "format", name: _t("Format") }),
@@ -283,13 +294,18 @@ export class FontPlugin extends Plugin {
 
         /** Processors */
         clipboard_content_processors: this.processContentForClipboard.bind(this),
+        before_insert_processors: this.handleInsertWithinPre.bind(this),
 
-        format_splittable_class: (className) => FONT_SIZE_CLASSES.includes(className),
+        format_class_predicates: (className) =>
+            [...FONT_SIZE_CLASSES, "o_default_font_size"].includes(className),
     };
 
     setup() {
         this.fontSize = reactive({ displayName: "" });
         this.font = reactive({ displayName: "" });
+        this.blockFormatIsAvailableMemoized = weakMemoize(
+            (selection) => isHtmlContentSupported(selection) && this.dependencies.dom.canSetTag()
+        );
     }
 
     normalize(root) {
@@ -298,6 +314,14 @@ export class FontPlugin extends Plugin {
                 unwrapContents(el);
             }
         }
+    }
+
+    get availableFontItems() {
+        return fontItems.filter(
+            ({ tagName }) =>
+                !SUPPORTED_BASE_CONTAINER_NAMES.includes(tagName.toUpperCase()) ||
+                this.config.baseContainers.includes(tagName.toUpperCase())
+        );
     }
 
     get fontName() {
@@ -309,7 +333,7 @@ export class FontPlugin extends Plugin {
         const block = closestBlock(anchorNode);
         const tagName = block.tagName.toLowerCase();
 
-        const matchingItems = fontItems.filter((item) =>
+        const matchingItems = this.availableFontItems.filter((item) =>
             item.selector ? block.matches(item.selector) : item.tagName === tagName
         );
 
@@ -336,21 +360,27 @@ export class FontPlugin extends Plugin {
     get fontSizeItems() {
         const style = getHtmlStyle(this.document);
         const nameAlreadyUsed = new Set();
-        return fontSizeItems.flatMap((item) => {
-            const strValue = getCSSVariableValue(item.variableName, style);
-            if (!strValue) {
-                return [];
-            }
-            const remValue = parseFloat(strValue);
-            const pxValue = convertNumericToUnit(remValue, "rem", "px", style);
-            const roundedValue = Math.round(pxValue);
-            if (nameAlreadyUsed.has(roundedValue)) {
-                return [];
-            }
-            nameAlreadyUsed.add(roundedValue);
+        return fontSizeItems
+            .flatMap((item) => {
+                const strValue = getCSSVariableValue(item.variableName, style);
+                if (!strValue) {
+                    return [];
+                }
+                const remValue = parseFloat(strValue);
+                const pxValue = convertNumericToUnit(remValue, "rem", "px", style);
+                const roundedValue = Math.round(pxValue);
+                if (nameAlreadyUsed.has(roundedValue)) {
+                    return [];
+                }
+                nameAlreadyUsed.add(roundedValue);
 
-            return [{ ...item, tagName: "span", name: roundedValue }];
-        });
+                return [{ ...item, tagName: "span", name: roundedValue }];
+            })
+            .sort((a, b) => a.name - b.name);
+    }
+
+    blockFormatIsAvailable(selection) {
+        return this.blockFormatIsAvailableMemoized(selection);
     }
 
     // @todo @phoenix: Move this to a specific Pre/CodeBlock plugin?
@@ -580,5 +610,34 @@ export class FontPlugin extends Plugin {
             }
         }
         return clonedContents;
+    }
+
+    handleInsertWithinPre(insertContainer, block) {
+        if (block.nodeName !== "PRE") {
+            return insertContainer;
+        }
+        for (const cb of this.getResource("before_insert_within_pre_processors")) {
+            insertContainer = cb(insertContainer);
+        }
+        const isDeepestBlock = (node) =>
+            isBlock(node) && ![...node.querySelectorAll("*")].some(isBlock);
+        let linebreak;
+        const processNode = (node) => {
+            const children = childNodes(node);
+            if (isDeepestBlock(node) && node.nextSibling) {
+                linebreak = this.document.createTextNode("\n");
+                node.append(linebreak);
+            }
+            if (node.nodeType === Node.ELEMENT_NODE) {
+                unwrapContents(node);
+            }
+            for (const child of children) {
+                processNode(child);
+            }
+        };
+        for (const node of childNodes(insertContainer)) {
+            processNode(node);
+        }
+        return insertContainer;
     }
 }

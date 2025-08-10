@@ -255,8 +255,12 @@
                             <t t-set="current_subtotal" t-value="current_subtotal + line.price_subtotal"/>
                             <t t-set="current_total" t-value="current_subtotal + line.price_total" t-if="o.tax_calculation_rounding_method == 'round_per_line'"/>
 
-                            <tr t-att-class="'fw-bold o_line_section' if line.display_type == 'line_section' else 'fst-italic o_line_note' if line.display_type == 'line_note' else ''">
-                                <t t-if="line.display_type not in ('line_note', 'line_section')" name="account_invoice_line_accountable">
+                            <tr t-att-class="{
+                                'fw-bolder': line.display_type == 'line_section',
+                                'fw-bold': line.display_type == 'line_subsection',
+                                'fst-italic': line.display_type == 'line_note',
+                            }" >
+                                <t t-if="line.display_type not in ('line_section', 'line_subsection', 'line_note')" name="account_invoice_line_accountable">
                                     <td class="text-end o_price_total">
                                         <span class="text-nowrap" t-field="line.price_total"/>
                                     </td>
@@ -268,8 +272,7 @@
                                     </td>
 
                                     <td class="text-end">
-                                        <span t-out="', '.join(map(lambda x: (x.invoice_label or x.name), line.tax_ids))"
-                                              id="line_tax_ids"/>
+                                        <span t-out="', '.join(tax.tax_label for tax in line.tax_ids if tax.tax_label)" id="line_tax_ids"/>
                                     </td>
                                     <td t-if="display_discount"
                                         class="text-end">
@@ -278,8 +281,8 @@
                                     <td class="text-end">
                                         <span class="text-nowrap" t-field="line.price_unit"/>
                                     </td>
-                                    <td class="text-end">
-                                        <span t-field="line.quantity"/>
+                                    <td class="o_td_quantity text-end">
+                                        <span t-field="line.quantity" class="text-nowrap"/>
                                         <span t-field="line.product_uom_id" groups="uom.group_uom"/>
                                     </td>
                                     <td name="account_invoice_line_name">
@@ -294,7 +297,7 @@
                                     </td>
 
                                 </t>
-                                <t t-if="line.display_type == 'line_section'">
+                                <t t-if="line.display_type in ('line_section', 'line_subsection')">
                                     <td colspan="99">
                                         <span t-field="line.name" t-options="{'widget': 'text'}"/>
                                     </td>
@@ -307,8 +310,7 @@
                                     </td>
                                 </t>
                             </tr>
-
-                            <t t-if="current_section and (line_last or lines[line_index+1].display_type == 'line_section')">
+                            <t t-if="current_section and (line_last or lines[line_index+1].display_type in ('line_section', 'line_subsection'))">
                                 <tr class="is-subtotal text-end">
                                     <td colspan="99">
                                         <strong class="mr16" style="display: inline-block">Subtotal/الإجمالي الفرعي</strong>
@@ -501,10 +503,10 @@
 
                 <p t-if="o.invoice_payment_term_id" name="payment_term">
                     <div class="row">
-                        <div class="col-4 text-start">
+                        <div class="col-3 text-start">
                             <span t-out="o.invoice_payment_term_id.note"/>
                         </div>
-                        <div class="col-4 text-start">
+                        <div class="col-3 text-end">
                             <span t-if="o.invoice_payment_term_id.note != o_sec.invoice_payment_term_id.note" dir="rtl" t-out="o_sec.invoice_payment_term_id.note"/>
                         </div>
                     </div>
@@ -544,24 +546,24 @@
                 <p t-if="o.narration" name="comment">
                     <div class="row">
                         <div class="col-6 text-start">
-                            <span t-if="o.narration != o_sec.narration" t-out="o.narration"/>
+                            <span t-out="o.narration"/>
                         </div>
                         <div class="col-6 text-end">
-                            <span dir="rtl" t-out="o_sec.narration"/>
+                            <span t-if="o.narration != o_sec.narration" dir="rtl" t-out="o_sec.narration"/>
                         </div>
                     </div>
                 </p>
                 <p t-if="o.fiscal_position_id.note" name="note">
                     <div class="row">
                         <div class="col-6 text-start">
-                            <span t-if="o.fiscal_position_id.note != o_sec.fiscal_position_id.note" t-out="o.fiscal_position_id.note"/>
+                            <span t-out="o.fiscal_position_id.note"/>
                         </div>
                         <div class="col-6 text-end">
-                            <span dir="rtl" t-out="o_sec.fiscal_position_id.note"/>
+                            <span t-if="o.fiscal_position_id.note != o_sec.fiscal_position_id.note" dir="rtl" t-out="o_sec.fiscal_position_id.note"/>
                         </div>
                     </div>
                 </p>
-                
+
                 <p name="incoterm" t-if="0"></p>
                 <div class="row" t-if="o.invoice_incoterm_id" name="incoterm">
                     <div class="col-2 offset-6">

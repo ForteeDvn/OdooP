@@ -379,7 +379,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
 
         record.write({'name': 'Dupe write'})
 
-        with self.assertQueryCount(admin=10, employee=9):  # tm: 7 / 7
+        with self.assertQueryCount(admin=11, employee=10):  # tm: 8 / 8
             record.action_close('Dupe feedback')
 
         self.assertEqual(record.activity_ids, self.env['mail.activity'])
@@ -405,7 +405,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
 
         record.write({'name': 'Dupe write'})
 
-        with self.assertQueryCount(admin=12, employee=11):  # tm: 9 / 9
+        with self.assertQueryCount(admin=13, employee=12):  # tm 10 / 10
             record.action_close('Dupe feedback', attachment_ids=attachments.ids)
 
         # notifications
@@ -431,7 +431,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
                 'partner_ids': [(4, customer_id)],
             })
 
-        with self.assertQueryCount(admin=33, employee=33):
+        with self.assertQueryCount(admin=34, employee=34):
             composer._action_send_mail()
 
     @users('admin', 'employee')
@@ -452,7 +452,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
                 'partner_ids': [(4, customer.id)],
             })
 
-        with self.assertQueryCount(admin=35, employee=35):
+        with self.assertQueryCount(admin=36, employee=36):
             composer._action_send_mail()
 
     @users('admin', 'employee')
@@ -476,7 +476,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
                 composer_form.attachment_ids.add(attachment)
             composer = composer_form.save()
 
-        with self.assertQueryCount(admin=51, employee=51):  # tm 50/50
+        with self.assertQueryCount(admin=52, employee=52):  # tm 51/51
             composer._action_send_mail()
 
         # notifications
@@ -521,7 +521,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
                 'partner_ids': [(4, customer_id)],
             })
 
-        with self.assertQueryCount(admin=33, employee=33):
+        with self.assertQueryCount(admin=34, employee=34):
             composer._action_send_mail()
 
     @users('admin', 'employee')
@@ -531,7 +531,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
         test_record, test_template = self._create_test_records()
         test_template.write({'attachment_ids': [(5, 0)]})
 
-        with self.assertQueryCount(admin=28, employee=28):  # tm: 22/22
+        with self.assertQueryCount(admin=29, employee=29):  # tm: 23/23
             composer = self.env['mail.compose.message'].with_context({
                 'default_composition_mode': 'comment',
                 'default_model': test_record._name,
@@ -539,7 +539,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
                 'default_template_id': test_template.id,
             }).create({})
 
-        with self.assertQueryCount(admin=34, employee=34):
+        with self.assertQueryCount(admin=35, employee=35):
             composer._action_send_mail()
 
         # notifications
@@ -558,7 +558,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
     def test_mail_composer_w_template_attachments(self):
         test_record, test_template = self._create_test_records()
 
-        with self.assertQueryCount(admin=29, employee=29):  # tm: 23/23
+        with self.assertQueryCount(admin=30, employee=30):  # tm: 24/24
             composer = self.env['mail.compose.message'].with_context({
                 'default_composition_mode': 'comment',
                 'default_model': test_record._name,
@@ -566,7 +566,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
                 'default_template_id': test_template.id,
             }).create({})
 
-        with self.assertQueryCount(admin=44, employee=44):
+        with self.assertQueryCount(admin=45, employee=45):
             composer._action_send_mail()
 
         # notifications
@@ -587,7 +587,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
         test_template.write({'attachment_ids': [(5, 0)]})
 
         customer = self.env['res.partner'].browse(self.customer.ids)
-        with self.assertQueryCount(admin=42, employee=42):  # tm 35/35
+        with self.assertQueryCount(admin=42, employee=42):  # tm 36/36
             composer_form = Form(
                 self.env['mail.compose.message'].with_context({
                     'default_composition_mode': 'comment',
@@ -598,7 +598,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
             )
             composer = composer_form.save()
 
-        with self.assertQueryCount(admin=47, employee=47):
+        with self.assertQueryCount(admin=48, employee=48):
             composer._action_send_mail()
 
         # notifications
@@ -617,7 +617,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
         test_record, test_template = self._create_test_records()
 
         customer = self.env['res.partner'].browse(self.customer.ids)
-        with self.assertQueryCount(admin=43, employee=43):  # tm 36/36
+        with self.assertQueryCount(admin=44, employee=44):  # tm 37/37
             composer_form = Form(
                 self.env['mail.compose.message'].with_context({
                     'default_composition_mode': 'comment',
@@ -628,7 +628,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
             )
             composer = composer_form.save()
 
-        with self.assertQueryCount(admin=67, employee=67):
+        with self.assertQueryCount(admin=68, employee=68):
             composer._action_send_mail()
 
         # notifications
@@ -655,7 +655,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
         # use another user already pre-defined with the email notification type,
         # so the ormcache is preserved.
         record = self.env['mail.test.track'].create({'name': 'Test'})
-        with self.assertQueryCount(admin=39, employee=38):
+        with self.assertQueryCount(admin=40, employee=39):
             record.write({
                 'user_id': self.user_emp_email.id,
             })
@@ -738,7 +738,7 @@ class TestBaseAPIPerformance(BaseMailPerformance):
     def test_message_post_one_email_notification(self):
         record = self.env['mail.test.simple'].create({'name': 'Test'})
 
-        with self.assertQueryCount(admin=29, employee=29):
+        with self.assertQueryCount(admin=30, employee=30):
             record.message_post(
                 body=Markup('<p>Test Post Performances with an email ping</p>'),
                 partner_ids=self.customer.ids,
@@ -993,7 +993,7 @@ class TestMailAPIPerformance(BaseMailPerformance):
     @warmup
     def test_message_get_suggested_recipients(self):
         record = self.test_records_recipients[0].with_env(self.env)
-        with self.assertQueryCount(employee=21):  # tm: 15
+        with self.assertQueryCount(employee=22):  # tm: 16
             recipients = record._message_get_suggested_recipients(no_create=False)
         new_partner = self.env['res.partner'].search([('email_normalized', '=', 'only.email.1@test.example.com')])
         self.assertEqual(len(new_partner), 1)
@@ -1008,7 +1008,7 @@ class TestMailAPIPerformance(BaseMailPerformance):
     @warmup
     def test_message_get_suggested_recipients_batch(self):
         records = self.test_records_recipients.with_env(self.env)
-        with self.assertQueryCount(employee=30):  # tm: 24
+        with self.assertQueryCount(employee=31):  # tm: 25
             _recipients = records._message_get_suggested_recipients_batch(no_create=False)
 
     @mute_logger('odoo.tests', 'odoo.addons.mail.models.mail_mail', 'odoo.models.unlink')
@@ -1019,7 +1019,7 @@ class TestMailAPIPerformance(BaseMailPerformance):
         record = self.container.with_user(self.env.user)
 
         # about 20 (19?) queries per additional customer group
-        with self.assertQueryCount(admin=52, employee=51):
+        with self.assertQueryCount(admin=54, employee=53):
             record.message_post(
                 body=Markup('<p>Test Post Performances</p>'),
                 message_type='comment',
@@ -1037,7 +1037,7 @@ class TestMailAPIPerformance(BaseMailPerformance):
         template = self.env.ref('test_mail.mail_test_container_tpl')
 
         # about 20 (19 ?) queries per additional customer group
-        with self.assertQueryCount(admin=66, employee=65):
+        with self.assertQueryCount(admin=68, employee=67):
             record.message_post_with_source(
                 template,
                 message_type='comment',
@@ -1120,7 +1120,7 @@ class TestMailAPIPerformance(BaseMailPerformance):
     def test_partner_find_from_emails(self):
         """ Test '_partner_find_from_emails', notably to check batch optimization """
         records = self.test_records_recipients.with_user(self.env.user)
-        with self.assertQueryCount(employee=26):  # tm: 19
+        with self.assertQueryCount(employee=27):  # tm: 20
             partners = records._partner_find_from_emails(
                 {record: [record.email_from, record.partner_id.email, record.user_id.email] for record in records},
                 avoid_alias=True,
@@ -1152,7 +1152,7 @@ class TestMailAPIPerformance(BaseMailPerformance):
         rec1 = rec.with_context(active_test=False)      # to see inactive records
         self.assertEqual(rec1.message_partner_ids, self.partners | self.env.user.partner_id)
 
-        with self.assertQueryCount(admin=41, employee=41):
+        with self.assertQueryCount(admin=42, employee=42):
             rec.write({'user_id': self.user_portal.id})
         self.assertEqual(rec1.message_partner_ids, self.partners | self.env.user.partner_id | self.user_portal.partner_id)
         # write tracking message
@@ -1172,7 +1172,7 @@ class TestMailAPIPerformance(BaseMailPerformance):
         customer_id = self.customer.id
         user_id = self.user_portal.id
 
-        with self.assertQueryCount(admin=90, employee=90):
+        with self.assertQueryCount(admin=93, employee=93):
             rec = self.env['mail.test.ticket'].create({
                 'name': 'Test',
                 'container_id': container_id,
@@ -1202,7 +1202,7 @@ class TestMailAPIPerformance(BaseMailPerformance):
         self.assertEqual(rec1.message_partner_ids, self.user_portal.partner_id | self.env.user.partner_id)
         self.assertEqual(len(rec1.message_ids), 1)
 
-        with self.assertQueryCount(admin=56, employee=56):
+        with self.assertQueryCount(admin=58, employee=58):
             rec.write({
                 'name': 'Test2',
                 'container_id': self.container.id,
@@ -1239,7 +1239,7 @@ class TestMailAPIPerformance(BaseMailPerformance):
         rec1 = rec.with_context(active_test=False)      # to see inactive records
         self.assertEqual(rec1.message_partner_ids, self.user_portal.partner_id | self.env.user.partner_id)
 
-        with self.assertQueryCount(admin=62, employee=62):
+        with self.assertQueryCount(admin=64, employee=64):
             rec.write({
                 'name': 'Test2',
                 'container_id': container_id,
@@ -1272,7 +1272,7 @@ class TestMailAPIPerformance(BaseMailPerformance):
         rec1 = rec.with_context(active_test=False)      # to see inactive records
         self.assertEqual(rec1.message_partner_ids, self.partners | self.env.user.partner_id | self.user_portal.partner_id)
 
-        with self.assertQueryCount(admin=30, employee=30):
+        with self.assertQueryCount(admin=31, employee=31):
             rec.write({
                 'name': 'Test2',
                 'customer_id': customer_id,
@@ -1435,7 +1435,7 @@ class TestMessageToStorePerformance(BaseMailPerformance):
         messages_all = self.messages_all.with_env(self.env)
 
         with self.assertQueryCount(employee=23):  # tm 22
-            res = Store(messages_all, for_current_user=True).get_result()
+            res = Store().add(messages_all).get_result()
 
         self.assertEqual(len(res["mail.message"]), 2 * 2)
         for message in res["mail.message"]:
@@ -1448,7 +1448,7 @@ class TestMessageToStorePerformance(BaseMailPerformance):
         message = self.messages_all[0].with_env(self.env)
 
         with self.assertQueryCount(employee=23):  # tm 22
-            res = Store(message, for_current_user=True).get_result()
+            res = Store().add(message).get_result()
 
         self.assertEqual(len(res["mail.message"]), 1)
         self.assertEqual(len(res["mail.message"][0]["attachment_ids"]), 2)
@@ -1469,14 +1469,14 @@ class TestMessageToStorePerformance(BaseMailPerformance):
         } for record in records])
 
         with self.assertQueryCount(employee=4):
-            res = Store(messages, for_current_user=True).get_result()
+            res = Store().add(messages).get_result()
             self.assertEqual(len(res["mail.message"]), 6)
 
         self.env.flush_all()
         self.env.invalidate_all()
 
         with self.assertQueryCount(employee=14):  # tm: 13
-            res = Store(messages, for_current_user=True).get_result()
+            res = Store().add(messages).get_result()
             self.assertEqual(len(res["mail.message"]), 6)
 
     @warmup
@@ -1513,20 +1513,14 @@ class TestMessageToStorePerformance(BaseMailPerformance):
                                 {
                                     "id": follower_1.id,
                                     "is_active": True,
-                                    "partner_id": {
-                                        "id": self.user_emp_inbox.partner_id.id,
-                                        "type": "partner",
-                                    },
+                                    "partner_id": self.user_emp_inbox.partner_id.id,
                                 },
                             ],
                             "mail.message": self._filter_messages_fields(
                                 {
                                     "attachment_ids": [],
                                     "author_guest_id": False,
-                                    "author_id": {
-                                        "id": self.env.user.partner_id.id,
-                                        "type": "partner",
-                                    },
+                                    "author_id": self.env.user.partner_id.id,
                                     "body": [
                                         "markup",
                                         "<p>Test Post Performances with multiple inbox ping!</p>",
@@ -1549,7 +1543,7 @@ class TestMessageToStorePerformance(BaseMailPerformance):
                                     "reactions": [],
                                     "record_name": "Test",
                                     "res_id": record.id,
-                                    "scheduledDatetime": None,
+                                    "scheduledDatetime": False,
                                     "starred": False,
                                     "subject": False,
                                     "subtype_id": self.env.ref("mail.mt_comment").id,
@@ -1568,10 +1562,7 @@ class TestMessageToStorePerformance(BaseMailPerformance):
                                     "mail_message_id": message.id,
                                     "notification_status": "sent",
                                     "notification_type": "inbox",
-                                    "res_partner_id": {
-                                        "id": self.user_emp_inbox.partner_id.id,
-                                        "type": "partner",
-                                    },
+                                    "res_partner_id": self.user_emp_inbox.partner_id.id,
                                 },
                                 {
                                     "failure_type": False,
@@ -1579,10 +1570,7 @@ class TestMessageToStorePerformance(BaseMailPerformance):
                                     "mail_message_id": message.id,
                                     "notification_status": "sent",
                                     "notification_type": "inbox",
-                                    "res_partner_id": {
-                                        "id": self.user_follower_emp_inbox.partner_id.id,
-                                        "type": "partner",
-                                    },
+                                    "res_partner_id": self.user_follower_emp_inbox.partner_id.id,
                                 },
                             ],
                             "mail.thread": self._filter_threads_fields(
@@ -1598,10 +1586,9 @@ class TestMessageToStorePerformance(BaseMailPerformance):
                                 {
                                     "avatar_128_access_token": self.env.user.partner_id._get_avatar_128_access_token(),
                                     "id": self.env.user.partner_id.id,
-                                    "isInternalUser": True,
                                     "is_company": False,
+                                    "main_user_id": self.env.user.id,
                                     "name": "OdooBot",
-                                    "userId": self.env.user.id,
                                     "write_date": fields.Datetime.to_string(
                                         self.env.user.partner_id.write_date
                                     ),
@@ -1617,6 +1604,9 @@ class TestMessageToStorePerformance(BaseMailPerformance):
                                     "name": "Isabelle Follower Inbox",
                                 },
                             ),
+                            "res.users": self._filter_users_fields(
+                                {"id": self.env.user.id, "share": False},
+                            ),
                         },
                     },
                     {
@@ -1626,20 +1616,14 @@ class TestMessageToStorePerformance(BaseMailPerformance):
                                 {
                                     "id": follower_2.id,
                                     "is_active": True,
-                                    "partner_id": {
-                                        "id": self.user_follower_emp_inbox.partner_id.id,
-                                        "type": "partner",
-                                    },
+                                    "partner_id": self.user_follower_emp_inbox.partner_id.id,
                                 },
                             ],
                             "mail.message": self._filter_messages_fields(
                                 {
                                     "attachment_ids": [],
                                     "author_guest_id": False,
-                                    "author_id": {
-                                        "id": self.env.user.partner_id.id,
-                                        "type": "partner",
-                                    },
+                                    "author_id": self.env.user.partner_id.id,
                                     "body": [
                                         "markup",
                                         "<p>Test Post Performances with multiple inbox ping!</p>",
@@ -1662,7 +1646,7 @@ class TestMessageToStorePerformance(BaseMailPerformance):
                                     "reactions": [],
                                     "record_name": "Test",
                                     "res_id": record.id,
-                                    "scheduledDatetime": None,
+                                    "scheduledDatetime": False,
                                     "starred": False,
                                     "subject": False,
                                     "subtype_id": self.env.ref("mail.mt_comment").id,
@@ -1681,10 +1665,7 @@ class TestMessageToStorePerformance(BaseMailPerformance):
                                     "mail_message_id": message.id,
                                     "notification_status": "sent",
                                     "notification_type": "inbox",
-                                    "res_partner_id": {
-                                        "id": self.user_emp_inbox.partner_id.id,
-                                        "type": "partner",
-                                    },
+                                    "res_partner_id": self.user_emp_inbox.partner_id.id,
                                 },
                                 {
                                     "failure_type": False,
@@ -1692,10 +1673,7 @@ class TestMessageToStorePerformance(BaseMailPerformance):
                                     "mail_message_id": message.id,
                                     "notification_status": "sent",
                                     "notification_type": "inbox",
-                                    "res_partner_id": {
-                                        "id": self.user_follower_emp_inbox.partner_id.id,
-                                        "type": "partner",
-                                    },
+                                    "res_partner_id": self.user_follower_emp_inbox.partner_id.id,
                                 },
                             ],
                             "mail.thread": self._filter_threads_fields(
@@ -1711,10 +1689,9 @@ class TestMessageToStorePerformance(BaseMailPerformance):
                                 {
                                     "avatar_128_access_token": self.env.user.partner_id._get_avatar_128_access_token(),
                                     "id": self.env.user.partner_id.id,
-                                    "isInternalUser": True,
                                     "is_company": False,
+                                    "main_user_id": self.env.user.id,
                                     "name": "OdooBot",
-                                    "userId": self.env.user.id,
                                     "write_date": fields.Datetime.to_string(
                                         self.env.user.partner_id.write_date
                                     ),
@@ -1729,6 +1706,9 @@ class TestMessageToStorePerformance(BaseMailPerformance):
                                     "id": self.user_follower_emp_inbox.partner_id.id,
                                     "name": "Isabelle Follower Inbox",
                                 },
+                            ),
+                            "res.users": self._filter_users_fields(
+                                {"id": self.env.user.id, "share": False},
                             ),
                         },
                     },
@@ -1831,7 +1811,7 @@ class TestPerformance(BaseMailPostPerformance):
         self.push_to_end_point_mocked.reset_mock()  # reset as executed twice
         self.flush_tracking()
 
-        with self.assertQueryCount(employee=77):  # tm: 77
+        with self.assertQueryCount(employee=80):  # tm: 80
             ticket.message_post(
                 attachments=attachments_vals,
                 attachment_ids=attachments.ids,
@@ -1876,7 +1856,7 @@ class TestPerformance(BaseMailPostPerformance):
         self.push_to_end_point_mocked.reset_mock()  # reset as executed twice
         self.flush_tracking()
 
-        with self.assertQueryCount(employee=770):  # tm: 761
+        with self.assertQueryCount(employee=800):  # tm: 791
             for ticket, attachments in zip(tickets, attachments_all, strict=True):
                 ticket.message_post(
                     attachments=attachments_vals,

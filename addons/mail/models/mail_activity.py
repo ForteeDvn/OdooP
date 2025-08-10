@@ -73,6 +73,7 @@ class MailActivity(models.Model):
     note = fields.Html('Note', sanitize_style=True)
     date_deadline = fields.Date('Due Date', index=True, required=True, default=fields.Date.context_today)
     date_done = fields.Date('Done Date', compute='_compute_date_done', store=True)
+    feedback = fields.Text('Feedback')
     automated = fields.Boolean(
         'Automated activity', readonly=True,
         help='Indicates this activity has been created automatically and not by any user.')
@@ -295,53 +296,73 @@ class MailActivity(models.Model):
 
         # subscribe (batch by model and user to speedup)
         for model, activity_data in activities.filtered('res_model')._classify_by_model().items():
-            per_user = dict()
+            per_user = defaultdict(set)
             for activity in activity_data['activities'].filtered(lambda act: act.user_id):
-                if activity.user_id not in per_user:
-                    per_user[activity.user_id] = [activity.res_id]
-                else:
-                    per_user[activity.user_id].append(activity.res_id)
+                per_user[activity.user_id].add(activity.res_id)
             for user, res_ids in per_user.items():
                 pids = user.partner_id.ids if user.partner_id in readable_user_partners else user.sudo().partner_id.ids
                 self.env[model].browse(res_ids).message_subscribe(partner_ids=pids)
 
         # send notifications about activity creation
-        todo_activities = activities.filtered(lambda act: act.date_deadline <= fields.Date.today())
+        todo_activities = activities.filtered(lambda act: act.active and act.date_deadline <= fields.Date.today() and act.user_id)
         if todo_activities:
-            todo_activities.user_id._bus_send("mail.activity/updated", {"activity_created": True})
+            for user, user_activities in todo_activities.grouped('user_id').items():
+                user._bus_send("mail.activity/updated", {"activity_created": True, "count_diff": len(user_activities)})
         return activities
 
-    def write(self, values):
-        if values.get('user_id'):
-            user_changes = self.filtered(lambda activity: activity.user_id.id != values.get('user_id'))
-            pre_responsibles = user_changes.user_id
-        res = super(MailActivity, self).write(values)
+    def write(self, vals):
+        today = fields.Date.today()
 
-        if values.get('user_id'):
-            if values['user_id'] != self.env.uid:
+        def get_user_todo_activity_count(activities):
+            return {
+                user: len(user_activities.filtered(lambda a: a.active and a.date_deadline <= today))
+                for user, user_activities in activities.grouped('user_id').items()
+                if user
+            }
+
+        original_user_todo_activity_count = None
+        if 'date_deadline' in vals or 'active' in vals or 'user_id' in vals:
+            original_user_todo_activity_count = get_user_todo_activity_count(self)
+
+        new_user_activities = self.env['mail.activity']
+        if vals.get('user_id'):
+            new_user_activities = self.filtered(lambda activity: activity.user_id.id != vals.get('user_id'))
+
+        res = super().write(vals)
+
+        # notify new responsibles
+        if vals.get('user_id'):
+            if vals['user_id'] != self.env.uid:
                 if not self.env.context.get('mail_activity_quick_update', False):
-                    user_changes.action_notify()
-            for activity in user_changes:
-                if activity.res_model:
-                    self.env[activity.res_model].browse(activity.res_id).message_subscribe(partner_ids=[activity.user_id.partner_id.id])
+                    new_user_activities.action_notify()
+            new_user = self.env['res.users'].browse(vals['user_id'])
+            for res_model, model_activities in new_user_activities.filtered(
+                lambda activity: activity.res_model and activity.res_id
+            ).grouped('res_model').items():
+                res_ids = list(set(model_activities.mapped('res_id')))
+                self.env[res_model].browse(res_ids).message_subscribe(partner_ids=new_user.partner_id.ids)
 
-            # send bus notifications
-            todo_activities = user_changes.filtered(lambda act: act.date_deadline <= fields.Date.today())
-            if todo_activities:
-                todo_activities.user_id._bus_send(
-                    "mail.activity/updated", {"activity_created": True}
-                )
-                pre_responsibles._bus_send("mail.activity/updated", {"activity_deleted": True})
+        # update activity counter
+        if original_user_todo_activity_count is not None:
+            new_user_todo_activity_count = get_user_todo_activity_count(self)
+            for user in new_user_todo_activity_count.keys() | original_user_todo_activity_count.keys():
+                count_diff = new_user_todo_activity_count.get(user, 0) - original_user_todo_activity_count.get(user, 0)
+                if count_diff > 0:
+                    user._bus_send("mail.activity/updated", {"activity_created": True, "count_diff": count_diff})
+                elif count_diff < 0:
+                    user._bus_send("mail.activity/updated", {"activity_deleted": True, "count_diff": count_diff})
+
         return res
 
     def unlink(self):
-        todo_activities = self.filtered(lambda act: act.date_deadline <= fields.Date.today())
+        todo_activities = self.filtered(lambda act: act.active and act.date_deadline <= fields.Date.today() and act.user_id)
         if todo_activities:
-            todo_activities.user_id._bus_send("mail.activity/updated", {"activity_deleted": True})
+            for user, user_activities in todo_activities.grouped('user_id').items():
+                user._bus_send("mail.activity/updated", {"activity_deleted": True, "count_diff": -len(user_activities)})
         return super().unlink()
 
     @api.model
-    def _search(self, domain, offset=0, limit=None, order=None):
+    def _search(self, domain, offset=0, limit=None, order=None, *, bypass_access=False, **kwargs):
         """ Override that adds specific access rights of mail.activity, to remove
         ids uid could not see according to our custom rules. Please refer to
         :meth:`_check_access` for more details about those rules.
@@ -349,12 +370,12 @@ class MailActivity(models.Model):
         The method is inspired by what has been done on mail.message. """
 
         # Rules do not apply to administrator
-        if self.env.is_superuser():
-            return super()._search(domain, offset, limit, order)
+        if self.env.is_superuser() or bypass_access:
+            return super()._search(domain, offset, limit, order, bypass_access=True, **kwargs)
 
         # retrieve activities and their corresponding res_model, res_id
         # Don't use the ORM to avoid cache pollution
-        query = super()._search(domain, offset, limit, order)
+        query = super()._search(domain, offset, limit, order, **kwargs)
         fnames_to_read = ['id', 'res_model', 'res_id', 'user_id']
         rows = self.env.execute_query(query.select(
             *[self._field_to_sql(self._table, fname) for fname in fnames_to_read],
@@ -413,14 +434,13 @@ class MailActivity(models.Model):
                 record.message_notify(
                     partner_ids=activity.user_id.partner_id.ids,
                     body=body,
-                    record_name=activity.res_name,
                     model_description=model_description,
                     email_layout_xmlid='mail.mail_notification_layout',
                     subject=_('"%(activity_name)s: %(summary)s" assigned to you',
                               activity_name=activity.res_name,
                               summary=activity.summary or activity.activity_type_id.name or ''),
                     subtitles=[_('Activity: %s', activity.activity_type_id.name or _('Todo')),
-                               _('Deadline: %s', activity.date_deadline.strftime(get_lang(activity.env).date_format))]
+                               _('Deadline: %s', activity.date_deadline.strftime(get_lang(activity.env).date_format))],
                 )
 
     def action_done(self):
@@ -557,6 +577,8 @@ class MailActivity(models.Model):
 
         # once done, archive to keep history without keeping them alive
         self.action_archive()
+        if feedback:
+            self.feedback = feedback
         return messages, next_activities
 
     @api.readonly
@@ -585,13 +607,6 @@ class MailActivity(models.Model):
             'views': [(False, 'form')],
         }
 
-    # Deprecated in 18.3 onwards
-    def action_snooze(self):
-        today = date.today()
-        for activity in self:
-            if activity.active:
-                activity.date_deadline = max(activity.date_deadline, today) + timedelta(days=7)
-
     def action_reschedule_today(self):
         self.filtered('active').date_deadline = date.today()
 
@@ -608,9 +623,9 @@ class MailActivity(models.Model):
 
     @api.readonly
     def activity_format(self):
-        return Store(self).get_result()
+        return Store().add(self).get_result()
 
-    def _to_store_defaults(self):
+    def _to_store_defaults(self, target):
         return [
             "activity_category",
             Store.One("activity_type_id", "name"),

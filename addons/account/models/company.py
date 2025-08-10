@@ -45,8 +45,8 @@ PEPPOL_MAILING_COUNTRIES = [
 
 # List of countries where Peppol is accessible.
 PEPPOL_LIST = PEPPOL_DEFAULT_COUNTRIES + [
-    'AD', 'AL',  'BA', 'BG', 'GB', 'HR', 'HU', 'LI', 'MC', 'ME',
-    'MK', 'RS', 'SK', 'SM', 'TR', 'VA',
+    'AD', 'AL', 'BA', 'BG', 'BL', 'GB', 'GF', 'GP', 'HR', 'HU', 'LI', 'MC', 'ME', 'MF',
+    'MK', 'MQ', 'NC', 'PF', 'PM', 'RE', 'RS', 'SK', 'SM', 'TF', 'TR', 'VA', 'WF', 'YT',
 ]
 
 INTEGRITY_HASH_BATCH_SIZE = 1000
@@ -122,6 +122,8 @@ class ResCompany(models.Model):
     transfer_account_code_prefix = fields.Char(string='Prefix of the transfer accounts')
     account_sale_tax_id = fields.Many2one('account.tax', string="Default Sale Tax", check_company=True)
     account_purchase_tax_id = fields.Many2one('account.tax', string="Default Purchase Tax", check_company=True)
+    account_sale_receipt_tax_id = fields.Many2one('account.tax', string="Default Sale Receipt Tax", check_company=True)
+    account_purchase_receipt_tax_id = fields.Many2one('account.tax', string="Default Purchase Receipt Tax", check_company=True)
     tax_calculation_rounding_method = fields.Selection([
         ('round_per_line', 'Round per Line'),
         ('round_globally', 'Round Globally'),
@@ -295,6 +297,12 @@ class ResCompany(models.Model):
              " accounting with perpetual inventory valuation in which case the expense (Cost of"
              " Goods Sold account) is recognized at the customer invoice validation.",
     )
+    price_difference_account_id = fields.Many2one(
+        comodel_name='account.account',
+        string="Price Difference Account",
+        domain=ACCOUNT_DOMAIN,
+        help="During perpetual valuation, this account will hold the price difference between the standard price and the bill price.",
+    )
 
     def get_next_batch_payment_communication(self):
         '''
@@ -450,6 +458,7 @@ class ResCompany(models.Model):
                         install_demo=False,
                     )
                 self.env.cr.precommit.add(try_loading)
+        companies._set_category_defaults()
         return companies
 
     def get_new_account_code(self, current_code, old_prefix, new_prefix):
@@ -690,30 +699,31 @@ class ResCompany(models.Model):
         locks.sort()
         return locks
 
-    def write(self, values):
-        self._validate_locks(values)
+    def write(self, vals):
+        self._validate_locks(vals)
 
-        self.env['res.company'].invalidate_model(fnames=[f'user_{field}' for field in LOCK_DATE_FIELDS if field in values])
+        self.env['res.company'].invalidate_model(fnames=[f'user_{field}' for field in LOCK_DATE_FIELDS if field in vals])
 
         # Reflect the change on accounts
         for company in self:
-            if values.get('bank_account_code_prefix'):
-                new_bank_code = values.get('bank_account_code_prefix') or company.bank_account_code_prefix
+            if vals.get('bank_account_code_prefix'):
+                new_bank_code = vals.get('bank_account_code_prefix') or company.bank_account_code_prefix
                 company.reflect_code_prefix_change(company.bank_account_code_prefix, new_bank_code)
 
-            if values.get('cash_account_code_prefix'):
-                new_cash_code = values.get('cash_account_code_prefix') or company.cash_account_code_prefix
+            if vals.get('cash_account_code_prefix'):
+                new_cash_code = vals.get('cash_account_code_prefix') or company.cash_account_code_prefix
                 company.reflect_code_prefix_change(company.cash_account_code_prefix, new_cash_code)
 
-            #forbid the change of currency_id if there are already some accounting entries existing
-            if 'currency_id' in values and values['currency_id'] != company.currency_id.id:
+            # forbid the change of currency_id if there are already some accounting entries existing
+            if 'currency_id' in vals and vals['currency_id'] != company.currency_id.id:
                 if company.root_id._existing_accounting():
                     raise UserError(_('You cannot change the currency of the company since some journal items already exist'))
 
-        companies = super().write(values)
+        companies = super().write(vals)
 
+        self._set_category_defaults()
         # We revoke all active exceptions affecting the changed lock dates and recreate them (with the updated lock dates)
-        changed_soft_lock_fields = [field for field in SOFT_LOCK_DATE_FIELDS if field in values]
+        changed_soft_lock_fields = [field for field in SOFT_LOCK_DATE_FIELDS if field in vals]
         for company in self:
             active_exceptions = self.env['account.lock_exception'].search(
                 self.env['account.lock_exception']._get_active_exceptions_domain(company, changed_soft_lock_fields),
@@ -943,7 +953,7 @@ class ResCompany(models.Model):
     def _existing_accounting(self) -> bool:
         """Return True iff some accounting entries have already been made for the current company."""
         self.ensure_one()
-        return bool(self.env['account.move.line'].search([('company_id', 'child_of', self.id)], limit=1))
+        return bool(self.env['account.move.line'].sudo().search_count([('company_id', 'child_of', self.id)], limit=1))
 
     def _chart_template_selection(self):
         return self.env['account.chart.template']._select_chart_template(self.country_id)
@@ -1093,3 +1103,8 @@ class ResCompany(models.Model):
         for company in self:
             country_code = (company.account_fiscal_country_id or company.country_id).code or ''
             company.company_registry_placeholder = _ref_company_registry.get(country_code.lower(), '')
+
+    def _set_category_defaults(self):
+        for company in self:
+            self.env['ir.default'].set('product.category', 'property_account_expense_categ_id', company.expense_account_id.id, company_id=company.id)
+            self.env['ir.default'].set('product.category', 'property_account_income_categ_id', company.income_account_id.id, company_id=company.id)

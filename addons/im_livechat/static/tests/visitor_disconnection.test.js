@@ -9,14 +9,14 @@ import {
 } from "@mail/../tests/mail_test_helpers";
 import { describe, test } from "@odoo/hoot";
 import { mockDate } from "@odoo/hoot-mock";
-import { Persona } from "@mail/core/common/persona_model";
+import { Store } from "@mail/core/common/store_service";
 import { Thread } from "@mail/core/common/thread";
 
 describe.current.tags("desktop");
 defineLivechatModels();
 
 test("Visitor going offline shows disconnection banner to operator", async () => {
-    patchWithCleanup(Persona, { IM_STATUS_DEBOUNCE_DELAY: 0 });
+    patchWithCleanup(Store, { IM_STATUS_DEBOUNCE_DELAY: 0 });
     patchWithCleanup(Thread.prototype, {
         setup() {
             super.setup();
@@ -37,10 +37,9 @@ test("Visitor going offline shows disconnection banner to operator", async () =>
     const channel_id = pyEnv["discuss.channel"].create({
         channel_type: "livechat",
         channel_member_ids: [
-            Command.create({ partner_id: serverState.partnerId }),
-            Command.create({ guest_id: guestId }),
+            Command.create({ partner_id: serverState.partnerId, livechat_member_type: "agent" }),
+            Command.create({ guest_id: guestId, livechat_member_type: "visitor" }),
         ],
-        livechat_active: true,
         livechat_channel_id: livechatChannelId,
         livechat_operator_id: serverState.partnerId,
         create_uid: serverState.publicUserId,

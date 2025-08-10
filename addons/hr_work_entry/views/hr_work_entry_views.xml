@@ -33,7 +33,6 @@
         <field name="arch" type="xml">
             <form>
                 <group>
-                    <field name="name" invisible="1"/>
                     <field name="work_entry_type_id"/>
                 </group>
             </form>
@@ -149,8 +148,8 @@
                 <separator/>
                 <filter name="date_filter" string="Date" date="date_start"/>
                 <filter name="current_month" string="Current Month" domain="[
-                    ('date_stop', '&gt;=', (context_today()).strftime('%Y-%m-01')),
-                    ('date_start', '&lt;', (context_today() + relativedelta(months=1)).strftime('%Y-%m-01'))]"/>
+                    ('date_stop', '&gt;=', '=1d'),
+                    ('date_start', '&lt;', '=1d +1m')]"/>
                 <separator/>
                 <filter name="group_employee" string="Employee" context="{'group_by': 'employee_id'}"/>
                 <filter name="group_department" string="Department" context="{'group_by': 'department_id'}"/>
@@ -223,6 +222,11 @@
                         </group>
                         <group>
                             <field name="country_id" options="{'no_create': True, 'no_open': True}"/>
+                            <label for="amount_rate"/>
+                            <div class="o_row mw-25" name="amount_rate">
+                                <field name="amount_rate" widget="percentage"/>
+                            </div>
+                            <field name="is_extra_hours"/>
                         </group>
                     </group>
                     <group name="other">

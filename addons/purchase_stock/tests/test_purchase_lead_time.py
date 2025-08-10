@@ -107,7 +107,6 @@ class TestPurchaseLeadTime(PurchaseTestCommon):
         # create a move for product_1 from stock to output and reserve to trigger the
         # rule
         move_1 = self.env['stock.move'].create({
-            'name': 'move_1',
             'product_id': product_1.id,
             'product_uom': self.uom_unit.id,
             'location_id': self.stock_location.id,
@@ -124,7 +123,6 @@ class TestPurchaseLeadTime(PurchaseTestCommon):
         self.assertEqual(po_line.product_qty, 10, 'the purchase order line has a wrong quantity')
 
         move_2 = self.env['stock.move'].create({
-            'name': 'move_2',
             'product_id': product_1.id,
             'product_uom': self.uom_unit.id,
             'location_id': self.stock_location.id,
@@ -155,6 +153,7 @@ class TestPurchaseLeadTime(PurchaseTestCommon):
             lang=partner.lang,
             partner_id=partner.id,
         )
+        t_shirt.description_pickingin = 'Receive with care'
 
         # Create procurement order of product_1
         ProcurementGroup = self.env['procurement.group']
@@ -173,7 +172,6 @@ class TestPurchaseLeadTime(PurchaseTestCommon):
             self.t_shirt.name, '/', self.env.company, order_1_values)
         ])
         purchase_order = self.env['purchase.order.line'].search([('product_id', '=', self.t_shirt.id)], limit=1).order_id
-        order_line_description = purchase_order.order_line.product_id.description_pickingin or ''
         self.assertEqual(len(purchase_order.order_line), 1, 'wrong number of order line is created')
         self.assertEqual(purchase_order.order_line.name, t_shirt.display_name + "\n" + "Color (Red)", 'wrong description in po lines')
 
@@ -199,8 +197,8 @@ class TestPurchaseLeadTime(PurchaseTestCommon):
         self.assertEqual(purchase_order.order_line.filtered(lambda x: x.product_qty == 10).name, t_shirt.display_name + "\n" + "Color (Green)", 'wrong description in po lines')
 
         purchase_order.button_confirm()
-        self.assertEqual(purchase_order.picking_ids[0].move_ids_without_package.filtered(lambda x: x.product_uom_qty == 15).description_picking, t_shirt.display_name + "\n" + order_line_description + "Color (Red)", 'wrong description in picking')
-        self.assertEqual(purchase_order.picking_ids[0].move_ids_without_package.filtered(lambda x: x.product_uom_qty == 10).description_picking, t_shirt.display_name + "\n" + order_line_description + "Color (Green)", 'wrong description in picking')
+        self.assertEqual(purchase_order.picking_ids[0].move_ids_without_package.filtered(lambda x: x.product_uom_qty == 15).description_picking, t_shirt.display_name + "\n" + "Receive with care", 'wrong description in picking')
+        self.assertEqual(purchase_order.picking_ids[0].move_ids_without_package.filtered(lambda x: x.product_uom_qty == 10).description_picking, t_shirt.display_name + "\n" + "Receive with care", 'wrong description in picking')
 
     def test_reordering_days_to_purchase(self):
         company = self.env.ref('base.main_company')
@@ -231,7 +229,6 @@ class TestPurchaseLeadTime(PurchaseTestCommon):
 
         warehouse = self.env['stock.warehouse'].search([], limit=1)
         self.env['stock.move'].create({
-            'name': 'Delivery',
             'date': datetime.today() + timedelta(days=3),
             'product_id': prod.id,
             'product_uom': prod.uom_id.id,
@@ -258,17 +255,16 @@ class TestPurchaseLeadTime(PurchaseTestCommon):
         orderpoint_form.product_id = product
         orderpoint_form.product_min_qty = 0.0
         orderpoint_form.visibility_days = 1.0
-        orderpoint = orderpoint_form.save()
+        orderpoint_form.save()
 
         orderpoint_form = Form(self.env['stock.warehouse.orderpoint'].with_company(company2))
         orderpoint_form.product_id = product
         orderpoint_form.product_min_qty = 0.0
-        orderpoint = orderpoint_form.save()
+        orderpoint_form.save()
 
         delivery_moves = self.env['stock.move']
         for i in range(0, 6):
             delivery_moves |= self.env['stock.move'].create({
-                'name': 'Delivery',
                 'date': datetime.today() + timedelta(days=i),
                 'product_id': product.id,
                 'product_uom': product.uom_id.id,
@@ -284,11 +280,9 @@ class TestPurchaseLeadTime(PurchaseTestCommon):
         self.assertEqual(len(po_line), 1)
         self.assertEqual(po_line.product_uom_qty, 25.0)
         self.assertEqual(len(po_line.order_id), 1)
-        orderpoint_form = Form(orderpoint)
-        orderpoint_form.save()
 
         self.mock_date.today.return_value = fields.Date.today() + timedelta(days=2)
-        orderpoint._compute_qty()
+        self.env.invalidate_all()
         self.env['procurement.group'].run_scheduler()
         po_line02 = self.env['purchase.order.line'].search([('product_id', '=', product.id)])
         self.assertEqual(po_line02, po_line, 'The orderpoint execution should not create a new POL')

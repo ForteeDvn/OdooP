@@ -1,14 +1,15 @@
+import { Plugin } from "@html_editor/plugin";
+import { MAIN_PLUGINS } from "@html_editor/plugin_sets";
+import { closestElement } from "@html_editor/utils/dom_traversal";
 import { describe, expect, test } from "@odoo/hoot";
 import { click, press, tick, waitFor } from "@odoo/hoot-dom";
 import { animationFrame } from "@odoo/hoot-mock";
+import { onRpc } from "@web/../tests/web_test_helpers";
+import { PowerboxPlugin } from "../src/main/powerbox/powerbox_plugin";
 import { setupEditor } from "./_helpers/editor";
 import { getContent, setSelection } from "./_helpers/selection";
+import { expectElementCount } from "./_helpers/ui_expectations";
 import { insertText } from "./_helpers/user_actions";
-import { onRpc } from "@web/../tests/web_test_helpers";
-import { Plugin } from "@html_editor/plugin";
-import { closestElement } from "@html_editor/utils/dom_traversal";
-import { MAIN_PLUGINS } from "@html_editor/plugin_sets";
-import { PowerboxPlugin } from "../src/main/powerbox/powerbox_plugin";
 
 describe.tags("desktop");
 describe("visibility", () => {
@@ -57,6 +58,11 @@ describe("visibility", () => {
 
     test("should not show power buttons on non empty block P tag", async () => {
         await setupEditor("<p>[]<br><br></p>");
+        expect(".o_we_power_buttons").not.toBeVisible();
+    });
+
+    test("should not show power buttons withing a nested list", async () => {
+        await setupEditor("<ul><li><p>[]<br></p><ul><li>abc</li></ul></li></ul>");
         expect(".o_we_power_buttons").not.toBeVisible();
     });
 
@@ -112,7 +118,7 @@ describe("buttons", () => {
     });
 
     test("should open image selector using power buttons", async () => {
-        onRpc("/web/dataset/call_kw/ir.attachment/search_read", () => [
+        onRpc("ir.attachment", "search_read", () => [
             {
                 id: 1,
                 name: "logo",
@@ -132,14 +138,14 @@ describe("buttons", () => {
         await setupEditor("<p>[]<br></p>");
         click(".o_we_power_buttons .power_button.fa-square");
         await animationFrame();
-        expect(".o-we-linkpopover").toHaveCount(1);
+        await expectElementCount(".o-we-linkpopover", 1);
     });
 
     test("should open powerbox using power buttons", async () => {
         await setupEditor("<p>[]<br></p>");
         click(".o_we_power_buttons .power_button.oi-ellipsis-v");
         await animationFrame();
-        expect(".o-we-powerbox").toHaveCount(1);
+        await expectElementCount(".o-we-powerbox", 1);
     });
 });
 

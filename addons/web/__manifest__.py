@@ -15,6 +15,7 @@ This module provides the core of the Odoo Web Client.
     'auto_install': True,
     'data': [
         'security/ir.model.access.csv',
+        'security/web_security.xml',
         'views/webclient_templates.xml',
         'views/report_templates.xml',
         'views/base_document_layout_views.xml',
@@ -231,6 +232,7 @@ This module provides the core of the Odoo Web Client.
             'web/static/src/core/commands/default_providers.js',
             'web/static/src/core/commands/command_palette.js',
             'web/static/src/public/**/*.js',
+            'web/static/src/public/**/*.xml',
             ('remove', 'web/static/src/public/database_manager.js'),
 
             'web/static/src/legacy/js/public/public_root.js',
@@ -319,6 +321,7 @@ This module provides the core of the Odoo Web Client.
             "web/static/lib/ace/mode-qweb.js",
             "web/static/lib/ace/mode-python.js",
             "web/static/lib/ace/mode-scss.js",
+            "web/static/lib/ace/mode-json.js",
             "web/static/lib/ace/theme-monokai.js",
         ],
 
@@ -448,10 +451,10 @@ This module provides the core of the Odoo Web Client.
             ('include', 'web.assets_backend_lazy'),
 
             'web/static/src/public/**/*.js',
+            'web/static/src/public/**/*.xml',
             'web/static/tests/public/**/*.xml',
             ('remove', 'web/static/src/public/database_manager.js'),
             ('remove', 'web/static/src/public/error_notifications.js'),
-            'web/static/src/public/public_component_service.js',
             'web/static/src/webclient/clickbot/clickbot.js',
         ],
         # Unit test files
@@ -465,7 +468,6 @@ This module provides the core of the Odoo Web Client.
             ('include', 'web.assets_backend'),
             ('include', 'web.assets_backend_lazy'),
 
-            'web/static/src/public/public_component_service.js',
             'web/static/tests/legacy/patch_translations.js',
             'web/static/lib/qunit/qunit-2.9.1.css',
             'web/static/lib/qunit/qunit-2.9.1.js',

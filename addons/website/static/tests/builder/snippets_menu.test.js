@@ -1,4 +1,4 @@
-import { WebsiteBuilder } from "@website/client_actions/website_preview/website_builder_action";
+import { WebsiteBuilderClientAction } from "@website/client_actions/website_preview/website_builder_action";
 import { setContent } from "@html_editor/../tests/_helpers/selection";
 import { insertText } from "@html_editor/../tests/_helpers/user_actions";
 import { expect, test } from "@odoo/hoot";
@@ -14,7 +14,7 @@ defineWebsiteModels();
 
 test("open BuilderSidebar and discard", async () => {
     let websiteBuilder;
-    patchWithCleanup(WebsiteBuilder.prototype, {
+    patchWithCleanup(WebsiteBuilderClientAction.prototype, {
         setup() {
             websiteBuilder = this;
             super.setup();
@@ -28,7 +28,7 @@ test("open BuilderSidebar and discard", async () => {
     expect(".o_menu_systray .o-website-btn-custo-primary").toHaveCount(0);
     await click(".o-snippets-top-actions button:contains(Discard)");
     await websiteBuilder.iframeLoaded;
-    await animationFrame(); // WebsiteBuilder out of edit mode
+    await animationFrame(); // WebsiteBuilderClientAction out of edit mode
     await animationFrame(); // Navbar systray items updated
     expect(".o_menu_systray .o-website-btn-custo-primary").toHaveCount(1);
 });
@@ -38,26 +38,22 @@ test("navigate between builder tab don't fetch snippet description again", async
         expect.step("render_public_asset");
     });
     await setupWebsiteBuilder(`<h1> Homepage </h1>`);
-    expect(queryAllTexts(".o-website-builder_sidebar .o-snippets-tabs span")).toEqual([
-        "BLOCKS",
-        "CUSTOMIZE",
-        "THEME",
+    expect(queryAllTexts(".o-website-builder_sidebar .o-snippets-tabs button")).toEqual([
+        "Add",
+        "Edit",
+        "Theme",
     ]);
-    expect(queryOne(".o-website-builder_sidebar .o-snippets-tabs button.active")).toHaveText(
-        "BLOCKS"
-    );
+    expect(queryOne(".o-website-builder_sidebar .o-snippets-tabs button.active")).toHaveText("Add");
     expect.verifySteps(["render_public_asset"]);
 
-    await contains(".o-website-builder_sidebar .o-snippets-tabs span:contains(THEME)").click();
+    await contains(".o-website-builder_sidebar .o-snippets-tabs button:contains(Theme)").click();
     await animationFrame();
     expect(queryOne(".o-website-builder_sidebar .o-snippets-tabs button.active")).toHaveText(
-        "THEME"
+        "Theme"
     );
 
-    await contains(".o-website-builder_sidebar .o-snippets-tabs span:contains(BLOCK)").click();
-    expect(queryOne(".o-website-builder_sidebar .o-snippets-tabs button.active")).toHaveText(
-        "BLOCKS"
-    );
+    await contains(".o-website-builder_sidebar .o-snippets-tabs button:contains(Add)").click();
+    expect(queryOne(".o-website-builder_sidebar .o-snippets-tabs button.active")).toHaveText("Add");
     expect.verifySteps([]);
 });
 
@@ -93,42 +89,38 @@ test("undo and redo buttons", async () => {
 
 test("activate customize tab without any selection", async () => {
     await setupWebsiteBuilder("<h1> Homepage </h1>");
+    expect(queryOne(".o-website-builder_sidebar .o-snippets-tabs button.active")).toHaveText("Add");
+    await contains(".o-website-builder_sidebar .o-snippets-tabs button:contains(Edit)").click();
     expect(queryOne(".o-website-builder_sidebar .o-snippets-tabs button.active")).toHaveText(
-        "BLOCKS"
-    );
-    await contains(
-        ".o-website-builder_sidebar .o-snippets-tabs button:contains(CUSTOMIZE)"
-    ).click();
-    expect(queryOne(".o-website-builder_sidebar .o-snippets-tabs button.active")).toHaveText(
-        "CUSTOMIZE"
+        "Edit"
     );
 });
 
-test("Clicking on the 'BLOCKS' or 'THEME' tab should deactivate the options", async () => {
+test("Clicking on the 'Add' or 'Theme' tab should deactivate the options", async () => {
     await setupWebsiteBuilderWithSnippet("s_banner");
 
     await contains(":iframe .s_banner").click();
     await animationFrame();
     expect(".oe_overlay").toHaveCount(1);
-    expect(".o-snippets-tabs button:contains('CUSTOMIZE')").toHaveClass("active");
+    expect(".o-snippets-tabs button:contains('Edit')").toHaveClass("active");
     expect(".o_customize_tab .options-container").toHaveCount(1);
 
-    await contains(".o-snippets-tabs button:contains('BLOCKS')").click();
+    await contains(".o-snippets-tabs button:contains('Add')").click();
     expect(".oe_overlay").toHaveCount(0);
-    await contains(".o-snippets-tabs button:contains('CUSTOMIZE')").click();
-    expect(".o-snippets-tabs button:contains('CUSTOMIZE')").toHaveClass("active");
+    await contains(".o-snippets-tabs button:contains('Edit')").click();
+    expect(".o-snippets-tabs button:contains('Edit')").toHaveClass("active");
     expect(".o_customize_tab .options-container").toHaveCount(0);
 
     await contains(":iframe .s_banner").click();
     await waitFor(".o_customize_tab .options-container");
     expect(".oe_overlay").toHaveCount(1);
-    expect(".o-snippets-tabs button:contains('CUSTOMIZE')").toHaveClass("active");
+    expect(".o-snippets-tabs button:contains('Edit')").toHaveClass("active");
     expect(".o_customize_tab .options-container").toHaveCount(1);
 
-    await contains(".o-snippets-tabs button:contains('THEME')").click();
+    await contains(".o-snippets-tabs button:contains('Theme')").click();
     expect(".oe_overlay").toHaveCount(0);
-    await contains(".o-snippets-tabs button:contains('CUSTOMIZE')").click();
-    expect(".o-snippets-tabs button:contains('CUSTOMIZE')").toHaveClass("active");
+    await contains(".o-snippets-tabs button:contains('Edit')").click();
+    expect(".o-snippets-tabs button:contains('Edit')").toHaveClass("active");
     expect(".o_customize_tab .options-container").toHaveCount(0);
 });
 

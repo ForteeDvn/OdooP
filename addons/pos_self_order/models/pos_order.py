@@ -37,7 +37,7 @@ class PosOrder(models.Model):
     table_stand_number = fields.Char(string="Table Stand Number")
 
     @api.model
-    def _load_pos_self_data_domain(self, data):
+    def _load_pos_self_data_domain(self, data, config):
         return [('id', '=', False)]
 
     @api.model
@@ -54,11 +54,19 @@ class PosOrder(models.Model):
         self._send_notification(order_ids)
         return result
 
+    def action_pos_order_cancel(self):
+        orders = super().action_pos_order_cancel()
+        success_orders_ids = [o['id'] for o in orders['pos.order'] if o['state'] == 'cancel']
+        orders_ids = self.browse(success_orders_ids)
+        self._send_notification(orders_ids)
+        return orders
+
     def _send_notification(self, order_ids):
         config_ids = order_ids.config_id
         for config in config_ids:
+            config.notify_synchronisation(config.current_session_id.id, self.env.context.get('login_number', 0))
             config._notify('ORDER_STATE_CHANGED', {})
-    
+
     def action_send_self_order_receipt(self, email, mail_template_id, ticket_image, basic_image):
         self.ensure_one()
         self.email = email
@@ -69,3 +77,15 @@ class PosOrder(models.Model):
         if self.state == 'paid':
             email_values['attachment_ids'] = self._get_mail_attachments(self.name, ticket_image, basic_image)
         mail_template.send_mail(self.id, force_send=True, email_values=email_values)
+
+    def _send_payment_result(self, payment_result):
+        self.ensure_one()
+        self.config_id._notify('PAYMENT_STATUS', {
+            'payment_result': payment_result,
+            'data': {
+                'pos.order': self.read(self._load_pos_self_data_fields(self.config_id), load=False),
+                'pos.order.line': self.lines.read(self._load_pos_self_data_fields(self.config_id), load=False),
+            }
+        })
+        if payment_result == 'Success':
+            self._send_order()

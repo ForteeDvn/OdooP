@@ -7,7 +7,7 @@ defineWebsiteModels();
 
 const websiteContent = `
     <div class="s_rating pt16 pb16" data-icon="fa-star" data-snippet="s_rating" data-name="Rating">
-        <h4 class="s_rating_title">Quality</h4>
+        <strong class="s_rating_title">Quality</strong>
         <div class="s_rating_icons o_not_editable">
             <span class="s_rating_active_icons">
                 <i class="fa fa-star"></i>
@@ -37,7 +37,7 @@ test("change rating score", async () => {
     await animationFrame();
     expect(":iframe .s_rating .s_rating_inactive_icons i").toHaveCount(3);
     expect(":iframe .s_rating").toHaveInnerHTML(
-        `<h4 class="s_rating_title">Quality</h4>
+        `<strong class="s_rating_title">Quality</strong>
         <div class="s_rating_icons o_not_editable" contenteditable="false">
             <span class="s_rating_active_icons">
                 <i class="fa fa-star" contenteditable="false">
@@ -62,7 +62,7 @@ test("Ensure order of operations when clicking very fast on two options", async 
     await setupWebsiteBuilder(websiteContent);
     await contains(":iframe .s_rating").click();
     await waitFor("[data-label='Icon']");
-    expect("[data-label='Icon'] .btn-primary.dropdown-toggle").toHaveText("Stars");
+    expect("[data-label='Icon'] .dropdown-toggle").toHaveText("Stars");
     expect(":iframe .s_rating").not.toHaveAttribute("data-active-custom-icon");
     await click(".options-container [data-action-id='customIcon']");
     await click(".options-container [data-class-action='fa-2x']");
@@ -70,14 +70,14 @@ test("Ensure order of operations when clicking very fast on two options", async 
     expect(":iframe .s_rating_icons").not.toHaveClass("fa-2x");
     await contains(".modal-dialog .fa-glass").click();
     expect(":iframe .s_rating").toHaveAttribute("data-active-custom-icon", "fa fa-glass");
-    expect("[data-label='Icon'] .btn-primary.dropdown-toggle").toHaveText("Custom");
+    expect("[data-label='Icon'] .dropdown-toggle").toHaveText("Custom");
     expect(":iframe .s_rating_icons").toHaveClass("fa-2x");
     await contains(".o-snippets-top-actions .fa-undo").click();
-    expect("[data-label='Icon'] .btn-primary.dropdown-toggle").toHaveText("Custom");
+    expect("[data-label='Icon'] .dropdown-toggle").toHaveText("Custom");
     expect(":iframe .s_rating").toHaveAttribute("data-active-custom-icon", "fa fa-glass");
     expect(":iframe .s_rating_icons").not.toHaveClass("fa-2x");
     await contains(".o-snippets-top-actions .fa-undo").click();
-    expect("[data-label='Icon'] .btn-primary.dropdown-toggle").toHaveText("Stars");
+    expect("[data-label='Icon'] .dropdown-toggle").toHaveText("Stars");
     expect(":iframe .s_rating").not.toHaveAttribute("data-active-custom-icon");
     expect(":iframe .s_rating_icons").not.toHaveClass("fa-2x");
 });

@@ -21,7 +21,7 @@ export const IMAGE_MIMETYPES = [
 export const IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".jpe", ".png", ".svg", ".gif", ".webp"];
 
 class RemoveButton extends Component {
-    static template = xml`<i class="fa fa-trash o_existing_attachment_remove position-absolute top-0 end-0 p-2 bg-white-25 cursor-pointer opacity-0 opacity-100-hover z-index-1 transition-base" t-att-title="removeTitle" role="img" t-att-aria-label="removeTitle" t-on-click="this.remove"/>`;
+    static template = xml`<i class="fa fa-trash o_existing_attachment_remove position-absolute top-0 end-0 p-2 bg-white-25 cursor-pointer opacity-0 opacity-100-hover z-1 transition-base" t-att-title="removeTitle" role="img" t-att-aria-label="removeTitle" t-on-click="this.remove"/>`;
     static props = ["model?", "remove"];
     setup() {
         this.removeTitle = _t("This file is attached to the current record.");
@@ -38,25 +38,7 @@ class RemoveButton extends Component {
 
 export class AttachmentError extends Component {
     static components = { Dialog };
-    static template = xml`
-        <Dialog title="title">
-            <div class="form-text">
-                <p>The image could not be deleted because it is used in the
-                    following pages or views:</p>
-                <ul t-foreach="props.views"  t-as="view" t-key="view.id">
-                    <li>
-                        <a t-att-href="'/odoo/ir.ui.view/' + window.encodeURIComponent(view.id)">
-                            <t t-esc="view.name"/>
-                        </a>
-                    </li>
-                </ul>
-            </div>
-            <t t-set-slot="footer">
-                <button class="btn btn-primary" t-on-click="() => this.props.close()">
-                    Ok
-                </button>
-            </t>
-        </Dialog>`;
+    static template = "html_editor.AttachmentError";
     static props = ["views", "close"];
     setup() {
         this.title = _t("Alert");

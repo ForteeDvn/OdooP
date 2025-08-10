@@ -45,6 +45,10 @@ class AccountJournal(models.Model):
     _check_company_domain = models.check_company_domain_parent_of
     _rec_names_search = ['name', 'code']
 
+    def _default_display_invoice_template_pdf_report_id(self):
+        """ Show PDF template selection if there are more than 1 template available for invoices. """
+        return len(self.available_invoice_template_pdf_report_ids) > 1
+
     def _default_inbound_payment_methods(self):
         return self.env.ref('account.account_payment_method_manual_in')
 
@@ -106,7 +110,6 @@ class AccountJournal(models.Model):
         Select 'Cash', 'Bank' or 'Credit Card' for journals that are used in customer or vendor payments.
         Select 'General' for miscellaneous operations journals.
         """)
-    autocheck_on_post = fields.Boolean(string="Auto-Check on Post", default=True)
     default_account_type = fields.Char(string='Default Account Type', compute="_compute_default_account_type")
     default_account_id = fields.Many2one(
         comodel_name='account.account', check_company=True, copy=False, ondelete='restrict',
@@ -122,7 +125,7 @@ class AccountJournal(models.Model):
     non_deductible_account_id = fields.Many2one(
         comodel_name='account.account',
         check_company=True,
-        string='Private Part Account',
+        string='Private Share Account',
         readonly=False,
         store=True,
         help="Account used to register the private part of mixed expenses.",
@@ -169,6 +172,17 @@ class AccountJournal(models.Model):
         compute='_compute_payment_sequence', readonly=False, store=True, precompute=True,
         help="Check this box if you don't want to share the same sequence on payments and bank transactions posted on this journal",
     )
+    invoice_template_pdf_report_id = fields.Many2one(
+        string="Invoice report",
+        comodel_name='ir.actions.report',
+        domain="[('id', 'in', available_invoice_template_pdf_report_ids)]",
+        readonly=False,
+    )
+    available_invoice_template_pdf_report_ids = fields.One2many(
+        comodel_name='ir.actions.report',
+        compute='_compute_available_invoice_template_pdf_report_ids',
+    )
+    display_invoice_template_pdf_report_id = fields.Boolean(default=_default_display_invoice_template_pdf_report_id, store=False)
     sequence_override_regex = fields.Text(help="Technical field used to enforce complex sequence composition that the system would normally misunderstand.\n"\
                                           "This is a regex that can include all the following capture groups: prefix1, year, prefix2, month, prefix3, seq, suffix.\n"\
                                           "The prefix* groups are the separators between the year, month and the actual increasing sequence number (seq).\n"\
@@ -324,7 +338,7 @@ class AccountJournal(models.Model):
                 fnames.append('payment_provider_id')
             self.env['account.payment.method.line'].flush_model(fnames=fnames)
 
-            self._cr.execute(
+            self.env.cr.execute(
                 f'''
                     SELECT
                         apm.id,
@@ -338,7 +352,7 @@ class AccountJournal(models.Model):
                 ''',
                 [tuple(unique_electronic_ids)],
             )
-            for pay_method_id, company_id, journal_id, provider_id in self._cr.fetchall():
+            for pay_method_id, company_id, journal_id, provider_id in self.env.cr.fetchall():
                 values = method_information_mapping[pay_method_id]
                 is_electronic = manage_providers and values['mode'] == 'electronic'
                 if is_electronic:
@@ -664,6 +678,10 @@ class AccountJournal(models.Model):
         for journal in self:
             journal.payment_sequence = journal.type in ('bank', 'cash', 'credit')
 
+    def _compute_available_invoice_template_pdf_report_ids(self):
+        for journal in self:
+            journal.available_invoice_template_pdf_report_ids = self.env['account.move']._get_available_invoice_template_pdf_report_ids()
+
     def unlink(self):
         bank_accounts = self.env['res.partner.bank'].browse()
         for bank_account in self.mapped('bank_account_id'):
@@ -744,7 +762,7 @@ class AccountJournal(models.Model):
         result = super(AccountJournal, self).write(vals)
 
         # Ensure alias coherency when changing type
-        if 'type' in vals and not self._context.get('account_journal_skip_alias_sync'):
+        if 'type' in vals and not self.env.context.get('account_journal_skip_alias_sync'):
             for journal in self:
                 alias_vals = journal._alias_get_creation_values()
                 alias_vals = {
@@ -996,7 +1014,7 @@ class AccountJournal(models.Model):
     def _compute_display_name(self):
         for journal in self:
             name = journal.name
-            if journal.currency_id and journal.currency_id != journal.company_id.currency_id:
+            if journal.currency_id and journal.currency_id != journal.company_id.sudo().currency_id:
                 name = f"{name} ({journal.currency_id.name})"
             journal.display_name = name
 
@@ -1010,8 +1028,8 @@ class AccountJournal(models.Model):
     def _create_document_from_attachment(self, attachment_ids):
         """ Create the invoices from files."""
         if not self:
-            self = self.env['account.journal'].browse(self._context.get("default_journal_id"))
-        move_type = self._context.get("default_move_type", "entry")
+            self = self.env['account.journal'].browse(self.env.context.get("default_journal_id"))  # noqa: PLW0642
+        move_type = self.env.context.get("default_move_type", "entry")
         if not self:
             if move_type in self.env['account.move'].get_sale_types(include_receipts=True):
                 journal_type = "sale"
@@ -1019,7 +1037,7 @@ class AccountJournal(models.Model):
                 journal_type = "purchase"
             else:
                 raise UserError(_("The journal in which to upload the invoice is not specified. "))
-            self = self.env['account.journal'].search([
+            self = self.env['account.journal'].search([  # noqa: PLW0642
                 *self.env['account.journal']._check_company_domain(self.env.company),
                 ('type', '=', journal_type),
             ], limit=1)
@@ -1031,28 +1049,18 @@ class AccountJournal(models.Model):
         if not self:
             raise UserError(self.env['account.journal']._build_no_journal_error_msg(self.env.company.display_name, [journal_type]))
 
-        # As we are coming from the journal, we assume that each attachments
-        # will create an invoice with a tentative to enhance with EDI / OCR..
-        all_invoices = self.env['account.move']
-        for attachment in attachments:
-            invoice = self.env['account.move'].with_context(skip_is_manually_modified=True).create({
-                'journal_id': self.id,
-                'move_type': move_type,
-            })
+        # Create one invoice per group.
+        invoices = self.env['account.move'] \
+            .with_context(
+                default_journal_id=self.id,
+                skip_is_manually_modified=True,
+            ) \
+            ._create_records_from_attachments(attachments)
 
-            invoice.with_context(skip_is_manually_modified=True)._extend_with_attachments(attachment, new=True)
-
-            all_invoices |= invoice
-
-            invoice.with_context(
-                account_predictive_bills_disable_prediction=True,
-                no_new_invoice=True,
-            ).message_post(attachment_ids=attachment.ids)
-
-            attachment.write({'res_model': 'account.move', 'res_id': invoice.id})
+        for invoice in invoices:
             invoice._autopost_bill()
 
-        return all_invoices
+        return invoices
 
     def create_document_from_attachment(self, attachment_ids):
         """ Create the invoices from files.
@@ -1064,7 +1072,7 @@ class AccountJournal(models.Model):
             'domain': [('id', 'in', invoices.ids)],
             'res_model': 'account.move',
             'type': 'ir.actions.act_window',
-            'context': self._context
+            'context': self.env.context
         }
         if len(invoices) == 1:
             action_vals.update({
@@ -1098,7 +1106,7 @@ class AccountJournal(models.Model):
         nb_lines, balance, amount_currency = self.env['account.move.line']._read_group(
             domain=([
                 ('account_id', 'in', tuple(self.default_account_id.ids)),
-                ('display_type', 'not in', ('line_section', 'line_note')),
+                ('display_type', 'not in', ('line_section', 'line_subsection', 'line_note')),
                 ('parent_state', '!=', 'cancel'),
             ] + (domain or [])),
             aggregates=('__count', 'balance:sum', 'amount_currency:sum'),

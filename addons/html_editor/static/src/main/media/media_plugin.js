@@ -7,6 +7,7 @@ import {
     isMediaElement,
     isProtected,
     isProtecting,
+    paragraphRelatedElementsSelector,
 } from "@html_editor/utils/dom_info";
 import {
     backgroundImageCssToParts,
@@ -16,6 +17,7 @@ import {
 import { _t } from "@web/core/l10n/translation";
 import { rpc } from "@web/core/network/rpc";
 import { MediaDialog } from "./media_dialog/media_dialog";
+import { isHtmlContentSupported } from "@html_editor/core/selection_plugin";
 import { rightPos } from "@html_editor/utils/position";
 import { withSequence } from "@html_editor/utils/resource";
 import { closestElement } from "@html_editor/utils/dom_traversal";
@@ -32,6 +34,7 @@ export class MediaPlugin extends Plugin {
     static defaultConfig = {
         allowImage: true,
         allowMediaDialogVideo: true,
+        allowMediaDocuments: true,
     };
     resources = {
         user_commands: [
@@ -40,6 +43,7 @@ export class MediaPlugin extends Plugin {
                 description: _t("Replace media"),
                 icon: "fa-exchange",
                 run: this.replaceImage.bind(this),
+                isAvailable: isHtmlContentSupported,
             },
             {
                 id: "insertMedia",
@@ -48,6 +52,7 @@ export class MediaPlugin extends Plugin {
                 keywords: [_t("Image"), _t("Icon")],
                 icon: "fa-file-image-o",
                 run: this.openMediaDialog.bind(this),
+                isAvailable: isHtmlContentSupported,
             },
         ],
         toolbar_groups: withSequence(31, { id: "replace_image", namespaces: ["image"] }),
@@ -73,8 +78,10 @@ export class MediaPlugin extends Plugin {
         is_node_editable_predicates: this.isEditableMediaElement.bind(this),
         clipboard_content_processors: this.clean.bind(this),
         clipboard_text_processors: (text) => text.replace(/\u200B/g, ""),
+        functional_empty_node_predicates: isMediaElement,
 
-        selectors_for_feff_providers: () => ICON_SELECTOR,
+        selectors_for_feff_providers: () =>
+            `:is(${paragraphRelatedElementsSelector}) :is(${ICON_SELECTOR})`,
         before_save_handlers: this.savePendingImages.bind(this),
     };
 
@@ -154,8 +161,10 @@ export class MediaPlugin extends Plugin {
             } else {
                 node.replaceWith(element);
             }
+            this.dispatchTo("on_replaced_media_handlers", { newMediaEl: element });
         } else {
             this.dependencies.dom.insert(element);
+            this.dispatchTo("on_added_media_handlers", { newMediaEl: element });
         }
         // Collapse selection after the inserted/replaced element.
         const [anchorNode, anchorOffset] = rightPos(element);

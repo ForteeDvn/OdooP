@@ -1,6 +1,6 @@
-from odoo import api, Command, fields, models, _
+from odoo import api, fields, models, _
 from odoo.exceptions import UserError, ValidationError
-from odoo.osv import expression
+from odoo.fields import Command, Domain
 
 from xmlrpc.client import MAXINT
 
@@ -24,7 +24,7 @@ class AccountBankStatementLine(models.Model):
     # == Business fields ==
     move_id = fields.Many2one(
         comodel_name='account.move',
-        auto_join=True,
+        bypass_search_access=True,
         string='Journal Entry', required=True, readonly=True, ondelete='cascade',
         index=True,
         check_company=True)
@@ -197,7 +197,7 @@ class AccountBankStatementLine(models.Model):
 
             # Find the oldest index for each journal.
             self.env['account.bank.statement'].flush_model(['first_line_index', 'journal_id', 'balance_start'])
-            self._cr.execute(
+            self.env.cr.execute(
                 """
                     SELECT first_line_index, COALESCE(balance_start, 0.0)
                     FROM account_bank_statement
@@ -211,7 +211,7 @@ class AccountBankStatementLine(models.Model):
             )
             current_running_balance = 0.0
             extra_clause = SQL()
-            row = self._cr.fetchone()
+            row = self.env.cr.fetchone()
             if row:
                 starting_index, current_running_balance = row
                 extra_clause = SQL("AND st_line.internal_index >= %s", starting_index)
@@ -219,7 +219,7 @@ class AccountBankStatementLine(models.Model):
             self.flush_model(['amount', 'move_id', 'statement_id', 'journal_id', 'internal_index'])
             self.env['account.bank.statement'].flush_model(['first_line_index', 'balance_start'])
             self.env['account.move'].flush_model(['state'])
-            self._cr.execute(SQL(
+            self.env.cr.execute(SQL(
                 """
                     SELECT
                         st_line.id,
@@ -243,7 +243,7 @@ class AccountBankStatementLine(models.Model):
                 extra_clause,
             ))
             pending_items = self
-            for st_line_id, amount, is_anchor, balance_start, state in self._cr.fetchall():
+            for st_line_id, amount, is_anchor, balance_start, state in self.env.cr.fetchall():
                 if is_anchor:
                     current_running_balance = balance_start
                 if state == 'posted':
@@ -336,13 +336,14 @@ class AccountBankStatementLine(models.Model):
     # LOW-LEVEL METHODS
     # -------------------------------------------------------------------------
 
-    def default_get(self, fields_list):
+    @api.model
+    def default_get(self, fields):
         self_ctx = self.with_context(is_statement_line=True)
-        defaults = super(AccountBankStatementLine, self_ctx).default_get(fields_list)
-        if 'journal_id' in fields_list and not defaults.get('journal_id'):
+        defaults = super(AccountBankStatementLine, self_ctx).default_get(fields)
+        if 'journal_id' in fields and not defaults.get('journal_id'):
             defaults['journal_id'] = self_ctx.env['account.move']._search_default_journal().id
 
-        if 'date' in fields_list and not defaults.get('date') and 'journal_id' in defaults:
+        if 'date' in fields and not defaults.get('date') and 'journal_id' in defaults:
             # copy the date and statement from the latest transaction of the same journal to help the user
             # to enter the next transaction, they do not have to enter the date and the statement every time until the
             # statement is completed. It is only possible if we know the journal that is used, so it can only be done
@@ -507,11 +508,11 @@ class AccountBankStatementLine(models.Model):
             # Set if bank recon will display draft invoices/bills that have a partner.
             # Usually not applied when used by bank recon models (no suggestions & auto matching for draft entries)
             partnered_drafts_domain = [('parent_state', '=', 'draft'), ('partner_id', '!=', False)]
-            state_domain = expression.OR([state_domain, partnered_drafts_domain])
+            state_domain = Domain.OR([state_domain, partnered_drafts_domain])
         return state_domain + [
             # Base domain.
-            ('display_type', 'not in', ('line_section', 'line_note')),
-            ('company_id', 'child_of', self.company_id.id),  # allow to match invoices from same or children companies to be consistant with what's shown in the interface
+            ('display_type', 'not in', ('line_section', 'line_subsection', 'line_note')),
+            ('company_id', 'in', self.env['res.company'].search([('id', 'child_of', self.company_id.id)]).ids),  # allow to match invoices from same or children companies to be consistant with what's shown in the interface
             # Reconciliation domain.
             ('reconciled', '=', False),
             # Domain to use the account_move_line__unreconciled_index
@@ -709,7 +710,7 @@ class AccountBankStatementLine(models.Model):
         Also, check both models are still consistent.
         :param changed_fields: A set containing all modified fields on account.move.
         """
-        if self._context.get('skip_account_move_synchronization'):
+        if self.env.context.get('skip_account_move_synchronization'):
             return
 
         for st_line in self.with_context(skip_account_move_synchronization=True):
@@ -793,7 +794,7 @@ class AccountBankStatementLine(models.Model):
         """ Update the account.move regarding the modified account.bank.statement.line.
         :param changed_fields: A list containing all modified fields on account.bank.statement.line.
         """
-        if self._context.get('skip_account_move_synchronization'):
+        if self.env.context.get('skip_account_move_synchronization'):
             return
 
         if not any(field_name in changed_fields for field_name in (

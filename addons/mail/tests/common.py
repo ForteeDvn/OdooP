@@ -2,6 +2,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 import base64
+import contextlib
 import email
 import email.policy
 import json
@@ -18,7 +19,7 @@ from random import randint
 from unittest.mock import patch
 from urllib.parse import urlparse, urlencode, parse_qsl
 
-from odoo import tools
+from odoo import tools, fields
 from odoo.addons.base.models.ir_mail_server import IrMail_Server
 from odoo.addons.base.tests.common import MockSmtplibCase
 from odoo.addons.bus.models.bus import BusBus, json_dump
@@ -89,7 +90,7 @@ class MockEmail(common.BaseCase, MockSmtplibCase):
 
     @contextmanager
     def mock_mail_gateway(self, mail_unlink_sent=False):
-        build_email_origin = IrMail_Server.build_email
+        build_email_origin = IrMail_Server._build_email__
         send_email_origin = IrMail_Server.send_email
         mail_create_origin = MailMail.create
         mail_private_send_origin = MailMail._send
@@ -118,7 +119,7 @@ class MockEmail(common.BaseCase, MockSmtplibCase):
             return True
 
         with self.mock_smtplib_connection(), \
-             patch.object(IrMail_Server, 'build_email', autospec=True, wraps=IrMail_Server, side_effect=_ir_mail_server_build_email) as build_email_mocked, \
+             patch.object(IrMail_Server, '_build_email__', autospec=True, wraps=IrMail_Server, side_effect=_ir_mail_server_build_email) as build_email_mocked, \
              patch.object(IrMail_Server, 'send_email', autospec=True, wraps=IrMail_Server, side_effect=send_email_origin) as send_email_mocked, \
              patch.object(MailMail, 'create', autospec=True, wraps=MailMail, side_effect=_mail_mail_create) as mail_mail_create_mocked, \
              patch.object(MailMail, '_send', autospec=True, wraps=MailMail, side_effect=mail_private_send_origin) as mail_mail_private_send_mocked, \
@@ -276,7 +277,7 @@ class MockEmail(common.BaseCase, MockSmtplibCase):
         )
 
     def gateway_mail_reply_from_smtp_email(self, template, source_smtp_to_list,
-                                           reply_all=False, cc=False,
+                                           reply_all=False, add_to_lst=False, cc=False,
                                            force_email_from=False, force_return_path=False,
                                            extra=False, use_references=True, extra_references=False, use_in_reply_to=False,
                                            debug_log=False,
@@ -309,6 +310,8 @@ class MockEmail(common.BaseCase, MockSmtplibCase):
                 email for email in email_split_and_format_normalize(smtp_email['msg_to'])
                 if email_normalize(email) not in source_smtp_to_list]
             )
+        if add_to_lst:
+            replying_to = f'{replying_to},{",".join(add_to_lst)}'
         with RecordCapturer(self.env['mail.message'], []) as capture_messages, \
              self.mock_mail_gateway():
             self._gateway_mail_reply(
@@ -319,7 +322,7 @@ class MockEmail(common.BaseCase, MockSmtplibCase):
                 debug_log=debug_log,
                 target_model=target_model,
             )
-        return capture_messages
+        return capture_messages.records
 
     def gateway_mail_reply_last_email(self, template, force_email_to=False, debug_log=False):
         """ Tool to automatically reply to last outgoing mail. """
@@ -1253,11 +1256,34 @@ class MailCase(common.TransactionCase, MockEmail):
              'name': partner.name,
              'notif': partner.user_ids.notification_type or 'email',
              'share': partner.partner_share,
-             'type': 'user' if partner.user_ids and not partner.partner_share else partner.user_ids and 'portal' or 'customer',
-             'uid': partner.user_ids[0].id if partner.user_ids else False,
+             'type': 'user' if partner.main_user_id and partner.main_user_id._is_internal() else 'customer',
+             'uid': partner.main_user_id.id,
              'ushare': all(user.share for user in partner.user_ids) if partner.user_ids else False,
             } for partner in partners
         ]
+
+    def _get_mail_composer_web_context(self, records, add_web=True, **values):
+        """ Helper to generate composer context. Will make tests a bit less
+        verbose.
+
+        :param bool add_web: add web context, generally making noise especially in
+          mass mail mode (active_id/ids both present in context)
+        """
+        base_context = {
+            'default_model': records._name,
+            'default_res_ids': records.ids,
+        }
+        if len(records) == 1:
+            base_context['default_composition_mode'] = 'comment'
+        else:
+            base_context['default_composition_mode'] = 'mass_mail'
+        if add_web:
+            base_context['active_model'] = records._name
+            base_context['active_id'] = records[0].id
+            base_context['active_ids'] = records.ids
+        if values:
+            base_context.update(**values)
+        return base_context
 
     def _message_post_and_get_unfollow_urls(self, record, partner_ids):
         """ Post a message on the record for the partners and extract the unfollow URLs. """
@@ -1930,14 +1956,9 @@ class MailCommon(MailCase):
         Not written in a modular way to avoid complex override for a simple test tool.
         """
         for data in channels_data:
-            if "im_livechat.channel" not in self.env:
-                data.pop("country_id", None)
-                data.pop("livechat_channel_id", None)
-                data.pop("operator", None)
-            if "whatsapp.message" not in self.env:
-                data.pop("wa_account_id", None)
-                data.pop("whatsapp_channel_valid_until", None)
-                data.pop("whatsapp_partner_id", None)
+            # if 'ai_livechat' module is not installed
+            if "livechat_with_ai_agent" not in self.env["discuss.channel"]._fields:
+                data.pop("livechat_with_ai_agent", None)
         return list(channels_data)
 
     def _filter_messages_fields(self, /, *messages_data):
@@ -1953,10 +1974,17 @@ class MailCommon(MailCase):
         """ Remove store partner data dependant on other modules if they are not not installed.
         Not written in a modular way to avoid complex override for a simple test tool.
         """
-        if "hr.leave" not in self.env:
-            for data in partners_data:
-                data.pop("leave_date_to", None)
         return list(partners_data)
+
+    def _filter_users_fields(self, /, *users_data):
+        """ Remove store user data dependant on other modules if they are not not installed.
+        Not written in a modular way to avoid complex override for a simple test tool.
+        """
+        for data in users_data:
+            if "hr.leave" not in self.env:
+                data.pop("leave_date_to", None)
+                data.pop("employee_ids", None)
+        return list(users_data)
 
     def _filter_threads_fields(self, /, *threads_data):
         """ Remove store thread data dependant on other modules if they are not not installed.
@@ -1990,3 +2018,18 @@ class MailCommon(MailCase):
                 'partner_id': partner.id,
             } for partner in partners
         ])
+
+
+@contextlib.contextmanager
+def freeze_all_time(dt=None):
+    """Freeze both `cr.now` and `Datetime.now`. ORM `create_date` and `write_date`
+    are based on `cursor.now()`. Domains often use `Datetime.now()` which can
+    lead to inconsistencies when using `freeze_time`.
+
+    :param dt: Datetime to freeze the time to. Defaults to `Datetime.now()`.
+    :type dt: datetime.datetime
+    """
+    if not dt:
+        dt = fields.Datetime.now()
+    with patch('odoo.sql_db.BaseCursor.now', return_value=dt), freeze_time(dt):
+        yield

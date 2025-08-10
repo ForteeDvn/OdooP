@@ -4,7 +4,7 @@ import pytz
 import uuid
 from datetime import datetime, timedelta
 
-from odoo.tools import consteq
+from odoo.tools import consteq, get_lang
 from odoo import _, api, fields, models
 from odoo.http import request
 from odoo.addons.base.models.res_partner import _tz_get
@@ -62,8 +62,22 @@ class MailGuest(models.Model):
         """Returns the current guest record from the context, if applicable."""
         guest = self.env.context.get('guest')
         if isinstance(guest, self.pool['mail.guest']):
+            assert len(guest) <= 1, "Context guest should be empty or a single record."
             return guest.sudo(False).with_context(guest=guest)
         return self.env['mail.guest']
+
+    def _get_or_create_guest(self, *, guest_name, country_code, timezone):
+        if not (guest := self._get_guest_from_context()):
+            guest = self.create(
+                {
+                    "country_id": self.env["res.country"].search([("code", "=", country_code)]).id,
+                    "lang": get_lang(self.env).code,
+                    "name": guest_name,
+                    "timezone": timezone,
+                }
+            )
+            guest._set_auth_cookie()
+        return guest.sudo(False)
 
     def _get_timezone_from_request(self, request):
         timezone = request.cookies.get('tz')
@@ -77,9 +91,8 @@ class MailGuest(models.Model):
         if len(name) > 512:
             raise UserError(_("Guest's name is too long."))
         self.name = name
-        store = Store(self, ["avatar_128", "name"])
-        self.channel_ids._bus_send_store(store)
-        self._bus_send_store(store)
+        Store(bus_channel=self.channel_ids).add(self, ["avatar_128", "name"]).bus_send()
+        Store(bus_channel=self).add(self, ["avatar_128", "name"]).bus_send()
 
     def _update_timezone(self, timezone):
         query = """
@@ -114,7 +127,7 @@ class MailGuest(models.Model):
             ]
         return [field_name]
 
-    def _to_store_defaults(self):
+    def _to_store_defaults(self, target):
         return ["avatar_128", "im_status", "name"]
 
     def _set_auth_cookie(self):

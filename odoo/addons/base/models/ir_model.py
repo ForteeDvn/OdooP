@@ -15,7 +15,7 @@ from psycopg2.extras import Json
 from odoo import api, fields, models, tools
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.fields import Command, Domain
-from odoo.tools import reset_cached_properties, split_every, sql, unique, OrderedSet, SQL
+from odoo.tools import frozendict, reset_cached_properties, split_every, sql, unique, OrderedSet, SQL
 from odoo.tools.safe_eval import safe_eval, datetime, dateutil, time
 from odoo.tools.translate import _, LazyTranslate
 
@@ -330,11 +330,11 @@ class IrModel(models.Model):
                     continue
 
                 table = current_model._table
-                kind = sql.table_kind(self._cr, table)
+                kind = sql.table_kind(self.env.cr, table)
                 if kind == sql.TableKind.View:
-                    self._cr.execute(SQL('DROP VIEW %s', SQL.identifier(table)))
+                    self.env.cr.execute(SQL('DROP VIEW %s', SQL.identifier(table)))
                 elif kind == sql.TableKind.Regular:
-                    self._cr.execute(SQL('DROP TABLE %s CASCADE', SQL.identifier(table)))
+                    self.env.cr.execute(SQL('DROP TABLE %s CASCADE', SQL.identifier(table)))
                 elif kind is not None:
                     _logger.warning(
                         "Unable to drop table %r of model %r: unmanaged or unknown tabe type %r",
@@ -370,10 +370,10 @@ class IrModel(models.Model):
 
         # Reload registry for normal unlink only. For module uninstall, the
         # reload is done independently in odoo.modules.loading.
-        if not self._context.get(MODULE_UNINSTALL_FLAG):
+        if not self.env.context.get(MODULE_UNINSTALL_FLAG):
             # setup models; this automatically removes model from registry
             self.env.flush_all()
-            self.pool._setup_models__(self._cr)
+            self.pool._setup_models__(self.env.cr)
 
         return res
 
@@ -389,7 +389,8 @@ class IrModel(models.Model):
         # ordering has been changed, reload registry to reflect update + signaling
         if 'order' in vals or 'fold_name' in vals:
             self.env.flush_all()  # _setup_models__ need to fetch the updated values from the db
-            self.pool._setup_models__(self._cr)
+            # incremental setup will reload custom models
+            self.pool._setup_models__(self.env.cr, [])
         return res
 
     @api.model_create_multi
@@ -401,9 +402,10 @@ class IrModel(models.Model):
         if manual_models:
             # setup models; this automatically adds model in registry
             self.env.flush_all()
-            self.pool._setup_models__(self._cr)
+            # incremental setup will reload custom models
+            self.pool._setup_models__(self.env.cr, [])
             # update database schema
-            self.pool.init_models(self._cr, manual_models, dict(self._context, update_custom_fields=True))
+            self.pool.init_models(self.env.cr, manual_models, dict(self.env.context, update_custom_fields=True))
         return res
 
     @api.model
@@ -453,7 +455,7 @@ class IrModel(models.Model):
             self.pool.post_init(mark_modified, self.browse(ids), cols[1:])
 
         # update their XML id
-        module = self._context.get('module')
+        module = self.env.context.get('module')
         if not module:
             return
 
@@ -506,7 +508,6 @@ class IrModelFields(models.Model):
     _allow_sudo_commands = False
 
     name = fields.Char(string='Field Name', default='x_', required=True, index=True)
-    complete_name = fields.Char(index=True)
     model = fields.Char(string='Model Name', required=True, index=True,
                         help="The technical name of the model this field belongs to")
     relation = fields.Char(string='Related Model',
@@ -837,9 +838,9 @@ class IrModelFields(models.Model):
             is_model = model is not None
             if field.store:
                 # TODO: Refactor this brol in master
-                if is_model and sql.column_exists(self._cr, model._table, field.name) and \
-                        sql.table_kind(self._cr, model._table) == sql.TableKind.Regular:
-                    self._cr.execute(SQL('ALTER TABLE %s DROP COLUMN %s CASCADE',
+                if is_model and sql.column_exists(self.env.cr, model._table, field.name) and \
+                        sql.table_kind(self.env.cr, model._table) == sql.TableKind.Regular:
+                    self.env.cr.execute(SQL('ALTER TABLE %s DROP COLUMN %s CASCADE',
                         SQL.identifier(model._table), SQL.identifier(field.name),
                     ))
                 if field.state == 'manual' and field.ttype == 'many2many':
@@ -851,12 +852,12 @@ class IrModelFields(models.Model):
 
         if tables_to_drop:
             # drop the relation tables that are not used by other fields
-            self._cr.execute("""SELECT relation_table FROM ir_model_fields
+            self.env.cr.execute("""SELECT relation_table FROM ir_model_fields
                                 WHERE relation_table IN %s AND id NOT IN %s""",
                              (tuple(tables_to_drop), tuple(self.ids)))
-            tables_to_keep = set(row[0] for row in self._cr.fetchall())
+            tables_to_keep = {row[0] for row in self.env.cr.fetchall()}
             for rel_name in tables_to_drop - tables_to_keep:
-                self._cr.execute(SQL('DROP TABLE %s', SQL.identifier(rel_name)))
+                self.env.cr.execute(SQL('DROP TABLE %s', SQL.identifier(rel_name)))
 
         return True
 
@@ -867,7 +868,7 @@ class IrModelFields(models.Model):
         """
         from odoo.orm.model_classes import pop_field
 
-        uninstalling = self._context.get(MODULE_UNINSTALL_FLAG)
+        uninstalling = self.env.context.get(MODULE_UNINSTALL_FLAG)
         if not uninstalling and any(record.state != 'manual' for record in self):
             raise UserError(_("This column contains module data and cannot be removed!"))
 
@@ -945,7 +946,7 @@ class IrModelFields(models.Model):
         finally:
             if not uninstalling:
                 # the registry has been modified, restore it
-                self.pool._setup_models__(self._cr)
+                self.pool._setup_models__(self.env.cr)
 
         return self
 
@@ -978,20 +979,19 @@ class IrModelFields(models.Model):
 
         # The field we just deleted might be inherited, and the registry is
         # inconsistent in this case; therefore we reload the registry.
-        if not self._context.get(MODULE_UNINSTALL_FLAG):
+        if not self.env.context.get(MODULE_UNINSTALL_FLAG):
             # setup models; this re-initializes models in registry
             self.env.flush_all()
-            self.pool._setup_models__(self._cr)
+            self.pool._setup_models__(self.env.cr, model_names)
             # update database schema of model and its descendant models
             models = self.pool.descendants(model_names, '_inherits')
-            self.pool.init_models(self._cr, models, dict(self._context, update_custom_fields=True))
+            self.pool.init_models(self.env.cr, models, dict(self.env.context, update_custom_fields=True))
 
         return res
 
     @api.model_create_multi
     def create(self, vals_list):
         IrModel = self.env['ir.model']
-        models = set()
         for vals in vals_list:
             if 'model_id' in vals:
                 vals['model'] = IrModel.browse(vals['model_id']).model
@@ -1000,7 +1000,7 @@ class IrModelFields(models.Model):
         self.env.registry.clear_cache()
 
         res = super(IrModelFields, self).create(vals_list)
-        models = set(res.mapped('model'))
+        models = OrderedSet(res.mapped('model'))
 
         for vals in vals_list:
             if vals.get('state', 'manual') == 'manual':
@@ -1018,10 +1018,10 @@ class IrModelFields(models.Model):
         if any(model in self.pool for model in models):
             # setup models; this re-initializes model in registry
             self.env.flush_all()
-            self.pool._setup_models__(self._cr)
+            self.pool._setup_models__(self.env.cr, models)
             # update database schema of models and their descendants
             models = self.pool.descendants(models, '_inherits')
-            self.pool.init_models(self._cr, models, dict(self._context, update_custom_fields=True))
+            self.pool.init_models(self.env.cr, models, dict(self.env.context, update_custom_fields=True))
 
         return res
 
@@ -1081,14 +1081,14 @@ class IrModelFields(models.Model):
             # rename column in database, and its corresponding index if present
             table, oldname, newname, index, stored = column_rename
             if stored:
-                self._cr.execute(SQL(
+                self.env.cr.execute(SQL(
                     'ALTER TABLE %s RENAME COLUMN %s TO %s',
                     SQL.identifier(table),
                     SQL.identifier(oldname),
                     SQL.identifier(newname)
                 ))
                 if index:
-                    self._cr.execute(SQL(
+                    self.env.cr.execute(SQL(
                         'ALTER INDEX %s RENAME TO %s',
                         SQL.identifier(f'{table}_{oldname}_index'),
                         SQL.identifier(f'{table}_{newname}_index'),
@@ -1097,12 +1097,13 @@ class IrModelFields(models.Model):
         if column_rename or patched_models or translate_only:
             # setup models, this will reload all manual fields in registry
             self.env.flush_all()
-            self.pool._setup_models__(self._cr)
+            model_names = OrderedSet(self.mapped('model'))
+            self.pool._setup_models__(self.env.cr, model_names)
 
         if patched_models:
             # update the database schema of the models to patch
             models = self.pool.descendants(patched_models, '_inherits')
-            self.pool.init_models(self._cr, models, dict(self._context, update_custom_fields=True))
+            self.pool.init_models(self.env.cr, models, dict(self.env.context, update_custom_fields=True))
 
         return res
 
@@ -1195,7 +1196,7 @@ class IrModelFields(models.Model):
             self.pool.post_init(mark_modified, self.browse(ids), cols[2:])
 
         # update their XML id
-        module = self._context.get('module')
+        module = self.env.context.get('module')
         if not module:
             return
 
@@ -1220,7 +1221,7 @@ class IrModelFields(models.Model):
 
     @tools.ormcache()
     def _all_manual_field_data(self):
-        cr = self._cr
+        cr = self.env.cr
         # we cannot use self._fields to determine translated fields, as it has not been set up yet
         cr.execute("""
             SELECT *, field_description->>'en_US' AS field_description, help->>'en_US' AS help
@@ -1309,7 +1310,6 @@ class IrModelFields(models.Model):
         return name.startswith('x_')
 
     @api.model
-    @tools.ormcache_context('model_name', keys=('lang',))
     def get_field_string(self, model_name):
         """ Return the translation of fields strings in the context's language.
         Note that the result contains the available translations only.
@@ -1317,11 +1317,12 @@ class IrModelFields(models.Model):
         :param model_name: the name of a model
         :return: the model's fields' strings as a dictionary `{field_name: field_string}`
         """
-        fields = self.sudo().search([('model', '=', model_name)])
-        return {field.name: field.field_description for field in fields}
+        return {
+            field_name: values['field_description']
+            for field_name, values in self._get_fields_cached(model_name).items()
+        }
 
     @api.model
-    @tools.ormcache_context('model_name', keys=('lang',))
     def get_field_help(self, model_name):
         """ Return the translation of fields help in the context's language.
         Note that the result contains the available translations only.
@@ -1329,11 +1330,12 @@ class IrModelFields(models.Model):
         :param model_name: the name of a model
         :return: the model's fields' help as a dictionary `{field_name: field_help}`
         """
-        fields = self.sudo().search([('model', '=', model_name)])
-        return {field.name: field.help for field in fields}
+        return {
+            field_name: values['help']
+            for field_name, values in self._get_fields_cached(model_name).items()
+        }
 
     @api.model
-    @tools.ormcache_context('model_name', 'field_name', keys=('lang',))
     def get_field_selection(self, model_name, field_name):
         """ Return the translation of a field's selection in the context's language.
         Note that the result contains the available translations only.
@@ -1342,8 +1344,31 @@ class IrModelFields(models.Model):
         :param field_name: the name of the field
         :return: the fields' selection as a list
         """
-        field = self._get(model_name, field_name)
-        return [(sel.value, sel.name) for sel in field.selection_ids]
+        return self._get_fields_cached(model_name).get(field_name, {}).get('selection', [])
+
+    @api.model
+    @tools.ormcache('model_name', 'self.env.lang')
+    def _get_fields_cached(self, model_name):
+        """ Return the translated information of all model field's in the context's language.
+        Note that the result contains the available translations only.
+
+        :param model_name: the name of the field's model
+        :return: {field_name: {id, help, field_description, [selection]}}
+        """
+        fields = self.sudo().browse(self._get_ids(model_name).values())
+        result = {
+            field.name: {
+                'id': field.id,
+                'help': field.help,
+                'field_description': field.field_description,
+            }
+            for field in fields
+        }
+        for field in fields.filtered(lambda field: field.ttype in ('selection', 'reference')):
+            result[field.name]['selection'] = [
+                (sel.value, sel.name) for sel in field.selection_ids
+            ]
+        return frozendict(result)
 
 
 class IrModelInherit(models.Model):
@@ -1456,13 +1481,13 @@ class IrModelFieldsSelection(models.Model):
 
     def _get_selection_data(self, field_id):
         # return selection as expected on registry (no translations)
-        self._cr.execute("""
+        self.env.cr.execute("""
             SELECT value, name->>'en_US'
             FROM ir_model_fields_selection
             WHERE field_id=%s
             ORDER BY sequence, id
         """, (field_id,))
-        return self._cr.fetchall()
+        return self.env.cr.fetchall()
 
     def _reflect_selections(self, model_names):
         """ Reflect the selections of the fields of the given models. """
@@ -1509,7 +1534,7 @@ class IrModelFieldsSelection(models.Model):
             self.pool.post_init(mark_modified, self.browse(ids), cols[2:])
 
         # update their XML ids
-        module = self._context.get('module')
+        module = self.env.context.get('module')
         if not module:
             return
 
@@ -1586,8 +1611,8 @@ class IrModelFieldsSelection(models.Model):
             JOIN ir_model_fields f ON s.field_id=f.id
             WHERE f.model=%s and f.name=%s
         """
-        self._cr.execute(query, [model_name, field_name])
-        return {row['value']: row for row in self._cr.dictfetchall()}
+        self.env.cr.execute(query, [model_name, field_name])
+        return {row['value']: row for row in self.env.cr.dictfetchall()}
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -1601,13 +1626,15 @@ class IrModelFieldsSelection(models.Model):
                                   'preferably through a custom addon!'))
         recs = super().create(vals_list)
 
-        if any(
-            model in self.pool and name in self.pool[model]._fields
+        model_names = OrderedSet(
+            model
             for model, name in field_names
-        ):
+            if model in self.pool and name in self.pool[model]._fields
+        )
+        if model_names:
             # setup models; this re-initializes model in registry
             self.env.flush_all()
-            self.pool._setup_models__(self._cr)
+            self.pool._setup_models__(self.env.cr, model_names)
 
         return recs
 
@@ -1641,7 +1668,8 @@ class IrModelFieldsSelection(models.Model):
 
         # setup models; this re-initializes model in registry
         self.env.flush_all()
-        self.pool._setup_models__(self._cr)
+        model_names = self.field_id.model_id.mapped('model')
+        self.pool._setup_models__(self.env.cr, model_names)
 
         return result
 
@@ -1657,15 +1685,16 @@ class IrModelFieldsSelection(models.Model):
                               'preferably through a custom addon!'))
 
     def unlink(self):
+        model_names = self.field_id.model_id.mapped('model')
         self._process_ondelete()
         result = super().unlink()
 
         # Reload registry for normal unlink only. For module uninstall, the
         # reload is done independently in odoo.modules.loading.
-        if not self._context.get(MODULE_UNINSTALL_FLAG):
+        if not self.env.context.get(MODULE_UNINSTALL_FLAG):
             # setup models; this re-initializes model in registry
             self.env.flush_all()
-            self.pool._setup_models__(self._cr)
+            self.pool._setup_models__(self.env.cr, model_names)
 
         return result
 
@@ -1763,7 +1792,7 @@ class IrModelConstraint(models.Model):
     model = fields.Many2one('ir.model', required=True, ondelete="cascade", index=True, readonly=True)
     module = fields.Many2one('ir.module.module', required=True, index=True, ondelete='cascade', readonly=True)
     type = fields.Char(
-        string='Constraint Type', required=True, size=1, index=True, readonly=True,
+        string='Constraint Type', required=True, size=1, readonly=True,
         help="Type of the constraint: `f` for a foreign key, `u` for other constraints.")
 
     _module_name_uniq = models.Constraint('UNIQUE (name, module)',
@@ -1930,20 +1959,20 @@ class IrModelRelation(models.Model):
             name = data.name
 
             # double-check we are really going to delete all the owners of this schema element
-            self._cr.execute("""SELECT id from ir_model_relation where name = %s""", [name])
-            external_ids = {x[0] for x in self._cr.fetchall()}
+            self.env.cr.execute("""SELECT id from ir_model_relation where name = %s""", [name])
+            external_ids = {x[0] for x in self.env.cr.fetchall()}
             if not external_ids.issubset(ids_set):
                 # as installed modules have defined this element we must not delete it!
                 continue
 
-            if sql.table_exists(self._cr, name):
+            if sql.table_exists(self.env.cr, name):
                 to_drop.add(name)
 
         self.unlink()
 
         # drop m2m relation tables
         for table in to_drop:
-            self._cr.execute(SQL('DROP TABLE %s CASCADE', SQL.identifier(table)))
+            self.env.cr.execute(SQL('DROP TABLE %s CASCADE', SQL.identifier(table)))
             _logger.info('Dropped table %s', table)
 
     def _reflect_relation(self, model, table, module):
@@ -1951,7 +1980,7 @@ class IrModelRelation(models.Model):
             it possible to delete it later when the module is uninstalled.
         """
         self.env.invalidate_all()
-        cr = self._cr
+        cr = self.env.cr
         query = """ SELECT 1 FROM ir_model_relation r, ir_module_module m
                     WHERE r.module=m.id AND r.name=%s AND m.name=%s """
         cr.execute(query, (table, module))
@@ -1991,7 +2020,7 @@ class IrModelAccess(models.Model):
         """
         assert access_mode in ('read', 'write', 'create', 'unlink'), 'Invalid access mode'
         lang = self.env.lang or 'en_US'
-        self._cr.execute(f"""
+        self.env.cr.execute(f"""
             SELECT COALESCE(c.name->>%s, c.name->>'en_US'), COALESCE(g.name->>%s, g.name->>'en_US')
               FROM ir_model_access a
               JOIN ir_model m ON (a.model_id = m.id)
@@ -2002,7 +2031,7 @@ class IrModelAccess(models.Model):
                AND a.perm_{access_mode} = TRUE
           ORDER BY c.name, g.name NULLS LAST
         """, [lang, lang, model_name])
-        return [('%s/%s' % x) if x[0] else x[1] for x in self._cr.fetchall()]
+        return [('%s/%s' % x) if x[0] else x[1] for x in self.env.cr.fetchall()]
 
     @api.model
     @tools.ormcache('model_name', 'access_mode')
@@ -2025,7 +2054,7 @@ class IrModelAccess(models.Model):
 
     # The context parameter is useful when the method translates error messages.
     # But as the method raises an exception in that case,  the key 'lang' might
-    # not be really necessary as a cache key, unless the `ormcache_context`
+    # not be really necessary as a cache key, unless the `ormcache`
     # decorator catches the exception (it does not at the moment.)
 
     @tools.ormcache('self.env.uid', 'mode')
@@ -2067,7 +2096,7 @@ class IrModelAccess(models.Model):
 
     def _make_access_error(self, model: str, mode: str):
         """ Return the exception corresponding to an access error. """
-        _logger.info('Access Denied by ACLs for operation: %s, uid: %s, model: %s', mode, self._uid, model)
+        _logger.info('Access Denied by ACLs for operation: %s, uid: %s, model: %s', mode, self.env.uid, model)
 
         operation_error = str(ACCESS_ERROR_HEADER[mode]) % {
             'document_kind': self.env['ir.model']._get(model).name or model,
@@ -2102,15 +2131,15 @@ class IrModelAccess(models.Model):
                     ima.get("perm_create"),
                     ima.get("perm_unlink")]):
                 _logger.warning("Rule %s has no group, this is a deprecated feature. Every access-granting rule should specify a group.", ima['name'])
-        return super(IrModelAccess, self).create(vals_list)
+        return super().create(vals_list)
 
-    def write(self, values):
+    def write(self, vals):
         self.call_cache_clearing_methods()
-        return super(IrModelAccess, self).write(values)
+        return super().write(vals)
 
     def unlink(self):
         self.call_cache_clearing_methods()
-        return super(IrModelAccess, self).unlink()
+        return super().unlink()
 
 
 class IrModelData(models.Model):
@@ -2222,10 +2251,10 @@ class IrModelData(models.Model):
             self.env.registry.clear_cache('groups')
         return res
 
-    def write(self, values):
+    def write(self, vals):
         self.env.registry.clear_cache()  # _xmlid_lookup
-        res = super().write(values)
-        if values.get('model') == 'res.groups':
+        res = super().write(vals)
+        if vals.get('model') == 'res.groups':
             self.env.registry.clear_cache('groups')
         return res
 
@@ -2234,7 +2263,7 @@ class IrModelData(models.Model):
         self.env.registry.clear_cache()  # _xmlid_lookup
         if self and any(data.model == 'res.groups' for data in self.exists()):
             self.env.registry.clear_cache('groups')
-        return super(IrModelData, self).unlink()
+        return super().unlink()
 
     def _lookup_xmlids(self, xml_ids, model):
         """ Look up the given XML ids of the given model. """
@@ -2453,7 +2482,7 @@ class IrModelData(models.Model):
             # now delete the records
             _logger.info('Deleting %s', records)
             try:
-                with self._cr.savepoint():
+                with self.env.cr.savepoint():
                     cloc_exclude_data.unlink()
                     records.unlink()
             except Exception:
@@ -2538,8 +2567,8 @@ class IrModelData(models.Model):
         query = """ SELECT id, module || '.' || name, model, res_id FROM ir_model_data
                     WHERE module IN %s AND res_id IS NOT NULL AND COALESCE(noupdate, false) != %s ORDER BY id DESC
                 """
-        self._cr.execute(query, (tuple(modules), True))
-        for (id, xmlid, model, res_id) in self._cr.fetchall():
+        self.env.cr.execute(query, (tuple(modules), True))
+        for (id, xmlid, model, res_id) in self.env.cr.fetchall():
             if xmlid in loaded_xmlids:
                 continue
 

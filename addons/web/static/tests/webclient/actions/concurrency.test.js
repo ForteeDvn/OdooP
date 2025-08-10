@@ -172,7 +172,6 @@ test("handle switching view and switching back on slow network", async () => {
         "web_search_read",
         "has_group",
         "web_search_read",
-        "web_search_read",
     ]);
 
     // we resolve def => list view is now ready (but we want to ignore it)
@@ -463,18 +462,18 @@ test("open a record while reloading the list view", async () => {
     expect(".o_calendar_view").toHaveCount(0);
     expect(".o_list_view").toHaveCount(1);
     expect(".o_list_view .o_data_row").toHaveCount(2);
-    expect(".o_control_panel .o_list_buttons").toHaveCount(1);
+    expect(".o_control_panel .o_list_button_add").toHaveCount(1);
 
     // reload (the search_read RPC will be blocked)
     def = new Deferred();
     await switchView("calendar");
     expect(".o_list_view .o_data_row").toHaveCount(2);
-    expect(".o_control_panel .o_list_buttons").toHaveCount(1);
+    expect(".o_control_panel .o_list_button_add").toHaveCount(1);
 
     // open a record in form view
     await contains(".o_list_view .o_data_cell").click();
     expect(".o_form_view").toHaveCount(1);
-    expect(".o_control_panel .o_list_buttons").toHaveCount(0);
+    expect(".o_control_panel .o_list_button_add").toHaveCount(0);
 
     // unblock the search_read RPC
     def.resolve();
@@ -482,7 +481,7 @@ test("open a record while reloading the list view", async () => {
     expect(".o_form_view").toHaveCount(1);
     expect(".o_list_view").toHaveCount(0);
     expect(".o_calendar_view").toHaveCount(0);
-    expect(".o_control_panel .o_list_buttons").toHaveCount(0);
+    expect(".o_control_panel .o_list_button_add").toHaveCount(0);
 });
 
 test("properly drop client actions after new action is initiated", async () => {
@@ -652,28 +651,16 @@ test("switching when doing an action -- search_read slow", async () => {
 test.tags("desktop");
 test("click multiple times to open a record", async () => {
     const def = new Deferred();
-    const defs = [null, def];
-    onRpc("web_read", () => defs.shift());
+    onRpc("web_read", () => def);
 
     await mountWithCleanup(WebClient);
     await getService("action").doAction(3);
-    expect(".o_list_view").toHaveCount(1);
-
-    await contains(".o_list_view .o_data_cell").click();
-    expect(".o_form_view").toHaveCount(1);
-
-    await contains(".o_back_button").click();
     expect(".o_list_view").toHaveCount(1);
 
     const row1 = queryAll(".o_list_view .o_data_row")[0];
     const row2 = queryAll(".o_list_view .o_data_row")[1];
     await contains(row1.querySelector(".o_data_cell")).click();
     await contains(row2.querySelector(".o_data_cell")).click();
-    expect(".o_form_view").toHaveCount(1);
-    expect(queryAllTexts(".breadcrumb-item, .o_breadcrumb .active")).toEqual([
-        "Partners",
-        "Second record",
-    ]);
 
     def.resolve();
     await animationFrame();

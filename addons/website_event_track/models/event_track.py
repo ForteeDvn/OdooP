@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 from datetime import timedelta
@@ -13,7 +12,7 @@ import werkzeug.urls
 
 from odoo import api, fields, models, tools
 from odoo.exceptions import UserError
-from odoo.osv import expression
+from odoo.fields import Domain
 from odoo.tools.mail import email_normalize, html_to_inner_content, is_html_empty
 from odoo.tools.translate import _, html_translate
 
@@ -32,7 +31,7 @@ YAHOO_CALENDAR_URL = 'https://calendar.yahoo.com/?v=60&view=d&type=20&'
 class EventTrack(models.Model):
     _name = 'event.track'
     _description = 'Event Track'
-    _order = 'priority, date'
+    _order = 'priority desc, date'
     _inherit = [
         'mail.thread',
         'mail.activity.mixin',
@@ -348,7 +347,7 @@ class EventTrack(models.Model):
                 domain = [('partner_id', '=', self.env.user.partner_id.id)]
 
             event_track_visitors = self.env['event.track.visitor'].sudo().search_read(
-                expression.AND([
+                Domain.AND([
                     domain,
                     [('track_id', 'in', self.ids)]
                 ]), fields=['track_id', 'is_wishlisted', 'is_blacklisted']
@@ -396,7 +395,7 @@ class EventTrack(models.Model):
         UTC as we compute only time deltas here. """
         now_utc = utc.localize(fields.Datetime.now().replace(microsecond=0))
         for track in self:
-            if not track.date:
+            if not (track.date or track.date_end):
                 track.is_track_live = track.is_track_soon = track.is_track_today = track.is_track_upcoming = track.is_track_done = False
                 track.track_start_relative = track.track_start_remaining = 0
                 continue
@@ -438,6 +437,9 @@ class EventTrack(models.Model):
         for track in self:
             # Need to localize because it could begin late and finish early in
             # another timezone
+            if not (track.date or track.date_end):
+                track.is_one_day = False
+                continue
             track = track.with_context(tz=track.event_id.date_tz or 'UTC')
             begin_tz = fields.Datetime.context_timestamp(track, track.date)
             end_tz = fields.Datetime.context_timestamp(track, track.date_end)
@@ -520,6 +522,9 @@ class EventTrack(models.Model):
     # ------------------------------------------------------------
     # MESSAGING
     # ------------------------------------------------------------
+
+    def _mail_get_timezone(self):
+        return self.event_id._mail_get_timezone() or super()._mail_get_timezone()
 
     def _message_add_default_recipients(self):
         recipients = super()._message_add_default_recipients()
@@ -612,7 +617,7 @@ class EventTrack(models.Model):
             domain = [('partner_id', '=', self.env.user.partner_id.id)]
 
         track_visitors = self.env['event.track.visitor'].sudo().search(
-            expression.AND([domain, [('track_id', 'in', self.ids)]])
+            Domain.AND([domain, [('track_id', 'in', self.ids)]])
         )
         missing = self - track_visitors.track_id
         if missing and force_create:
@@ -672,7 +677,7 @@ class EventTrack(models.Model):
             ('id', '!=', self.id),
         ]
         if restrict_domain:
-            base_domain = expression.AND([
+            base_domain = Domain.AND([
                 base_domain,
                 restrict_domain
             ])
@@ -702,7 +707,7 @@ class EventTrack(models.Model):
     def _get_track_calendar_description(self):
         self.ensure_one()
         return Markup("<a href='%(event_track_url)s'>%(name)s</a>\n%(short_description)s\n\n%(reminder_times_warning)s") % {
-            'event_track_url': werkzeug.urls.url_join(self.get_base_url(), self.website_url),
+            'event_track_url': tools.urls.urljoin(self.get_base_url(), self.website_url),
             'name': self.name,
             'short_description': shorten(html_to_inner_content(self.description), 1900),
             'reminder_times_warning': self._get_track_calendar_reminder_times_warning(),

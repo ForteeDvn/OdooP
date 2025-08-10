@@ -1,3 +1,4 @@
+import { BuilderAction } from "@html_builder/core/builder_action";
 import { setSelection } from "@html_editor/../tests/_helpers/selection";
 import { expect, test } from "@odoo/hoot";
 import {
@@ -7,6 +8,7 @@ import {
     queryAllTexts,
     queryFirst,
     runAllTimers,
+    tick,
 } from "@odoo/hoot-dom";
 import { xml } from "@odoo/owl";
 import { contains } from "@web/../tests/web_test_helpers";
@@ -21,10 +23,11 @@ defineWebsiteModels();
 
 test("call a specific action with some params and value (BuilderSelectItem)", async () => {
     addActionOption({
-        customAction: {
-            apply: ({ params: { mainParam: testParam }, value }) => {
+        customAction: class extends BuilderAction {
+            static id = "customAction";
+            apply({ params: { mainParam: testParam }, value }) {
                 expect.step(`customAction ${testParam} ${value}`);
-            },
+            }
         },
     });
     addOption({
@@ -36,7 +39,7 @@ test("call a specific action with some params and value (BuilderSelectItem)", as
     });
     await setupWebsiteBuilder(`<div class="test-options-target">b</div>`);
     await contains(":iframe .test-options-target").click();
-    expect(".options-container").toBeDisplayed();
+    expect(".options-container").toBeVisible();
     await click(".we-bg-options-container .dropdown");
     await animationFrame();
     expect(".popover [data-action-id='customAction']").toHaveText("MyAction");
@@ -61,13 +64,13 @@ test("set the label of the select from the active select item and be updated on 
         anchorOffset: 0,
     });
     await contains(":iframe .test-options-target").click();
-    expect(".options-container").toBeDisplayed();
+    expect(".options-container").toBeVisible();
     expect(".we-bg-options-container .dropdown").toHaveText("A");
     await contains(".we-bg-options-container .dropdown").click();
     await contains(".o-overlay-item [data-attribute-action-value='b']").click();
     expect(".we-bg-options-container .dropdown").toHaveText("B");
     await animationFrame();
-    expect(".o-overlay-item [data-attribute-action-value='b']").not.toBeDisplayed();
+    expect(".o-overlay-item [data-attribute-action-value='b']").not.toHaveCount();
     await contains(".o-snippets-top-actions .fa-undo").click();
     expect(".we-bg-options-container .dropdown").toHaveText("A");
     await contains(".o-snippets-top-actions .fa-repeat").click();
@@ -85,7 +88,7 @@ test("consider the priority of the select item", async () => {
     });
     await setupWebsiteBuilder(`<div class="test-options-target a">x</div>`);
     await contains(":iframe .test-options-target").click();
-    expect(".options-container").toBeDisplayed();
+    expect(".options-container").toBeVisible();
 
     expect(".we-bg-options-container .dropdown").toHaveText("A");
     await contains(".we-bg-options-container .dropdown").click();
@@ -308,16 +311,17 @@ test("revert a preview selected with the keyboard when cancelling with escape", 
     await press("arrowdown");
     expect(".o-dropdown--menu div.o-dropdown-item:contains('0')").toBeFocused();
     await press("escape");
+    await tick();
     expect(":iframe .test").not.toHaveAttribute("data-choice");
 });
 
 test("isApplied shouldn't be called when the element is removed from the DOM", async () => {
     addActionOption({
-        customAction: {
-            isApplied: ({ editingElement: el }) => {
+        customAction: class extends BuilderAction {
+            static id = "customAction";
+            isApplied({ editingElement: el }) {
                 expect(el.isConnected).toBe(true);
-            },
-            apply: () => {},
+            }
         },
     });
     addOption({

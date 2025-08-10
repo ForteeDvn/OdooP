@@ -99,7 +99,17 @@ export class PivotRenderer extends Component {
         if (formatter.extractOptions) {
             Object.assign(formatOptions, formatter.extractOptions(fieldInfo));
         }
-        return formatter(cell.value, formatOptions);
+        if (formatType === "monetary") {
+            if (cell.currencyId === false) {
+                return {
+                    help: _t("Different currencies cannot be aggregated"),
+                    value: formatter(cell.value, formatOptions),
+                    warning: true,
+                };
+            }
+            formatOptions.currencyId = cell.currencyId;
+        }
+        return { value: formatter(cell.value, formatOptions) };
     }
     /**
      * Get the formatted variation of a cell.

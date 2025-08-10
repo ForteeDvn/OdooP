@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import fields, Command
-from odoo.tests import Form, HttpCase, new_test_user
+from odoo.tests import Form, HttpCase, new_test_user, tagged
 from odoo.tools.float_utils import float_round
 
 from odoo.addons.product.tests.common import ProductCommon
@@ -9,12 +9,15 @@ from odoo.addons.product.tests.common import ProductCommon
 import json
 import base64
 import copy
+import logging
 from contextlib import contextmanager
 from functools import wraps
 from itertools import count
 from lxml import etree
 from unittest import SkipTest
 from unittest.mock import patch
+
+_logger = logging.getLogger(__name__)
 
 
 class AccountTestInvoicingCommon(ProductCommon):
@@ -59,6 +62,7 @@ class AccountTestInvoicingCommon(ProductCommon):
             'property_account_income_categ_id': cls.company_data['default_account_revenue'].id,
             'property_account_expense_categ_id': cls.company_data['default_account_expense'].id,
         })
+        cls.tax_number = 0
 
         # ==== Taxes ====
         cls.tax_sale_a = cls.company_data['default_tax_sale']
@@ -167,18 +171,8 @@ class AccountTestInvoicingCommon(ProductCommon):
 
         # ==== Payment methods ====
         bank_journal = cls.company_data['default_journal_bank']
-        in_outstanding_account = cls.env['account.account'].create({
-            'name': "Outstanding Receipts",
-            'code': 'OSTR00',
-            'reconcile': True,
-            'account_type': 'asset_current'
-        })
-        out_outstanding_account = cls.env['account.account'].create({
-            'name': "Outstanding Payments",
-            'code': 'OSTP00',
-            'reconcile': True,
-            'account_type': 'asset_current'
-        })
+        in_outstanding_account = cls.env['account.chart.template'].ref('account_journal_payment_debit_account_id', raise_if_not_found=False)
+        out_outstanding_account = cls.env['account.chart.template'].ref('account_journal_payment_credit_account_id', raise_if_not_found=False)
         if bank_journal:
             cls.inbound_payment_method_line = bank_journal.inbound_payment_method_line_ids[0]
             cls.inbound_payment_method_line.payment_account_id = in_outstanding_account
@@ -270,25 +264,12 @@ class AccountTestInvoicingCommon(ProductCommon):
 
     @classmethod
     def get_default_groups(cls):
-        groups = super().get_default_groups()
-        groups |= cls.env['res.groups'].browse(
-            cls.env['ir.model.data'].search([
-                ('model', '=', 'res.groups'),
-                ('name', 'in', (
-                    # TODO: Progressively remove groups from this list, hopefully no groups share the same name.
-                    # This is a consequence of moving groups from data to demo data: https://github.com/odoo/odoo/pull/198078
-                    'group_hr_manager', # hr
-                    'group_mrp_manager', # mrp
-                    'group_purchase_manager', # purchase
-                    'group_stock_manager', # stock
-                    # enterprise groups
-                    'group_hr_payroll_manager', # hr_payroll
-                    'group_plm_manager', # mrp_plm
-                ))
-            ]).mapped('res_id')
-        )
+        no_group = cls.env['res.groups'].browse()
         return (
-            groups
+            super().get_default_groups()
+            | (cls.env.ref('mrp.group_mrp_manager', False) or no_group)
+            | (cls.env.ref('purchase.group_purchase_manager', False) or no_group)
+            | (cls.env.ref('stock.group_stock_manager', False) or no_group)
             | cls.quick_ref('account.group_account_manager')
             | cls.quick_ref('account.group_account_user')
             | cls.quick_ref('base.group_system')  # company creation during setups
@@ -388,6 +369,12 @@ class AccountTestInvoicingCommon(ProductCommon):
             }),
             'default_tax_sale': company.account_sale_tax_id,
             'default_tax_purchase': company.account_purchase_tax_id,
+            'default_tax_return_journal': cls.env['account.journal'].create({
+                'name': 'Tax Return Journal',
+                'type': 'general',
+                'code': 'TXRET',
+                'company_id': company.id,
+            }),
         }
 
     @classmethod
@@ -399,6 +386,56 @@ class AccountTestInvoicingCommon(ProductCommon):
                 suffix_nb += 1
             else:
                 return account.copy(default={'code': new_code, 'name': account.name, **(default or {})})
+
+    def group_of_taxes(self, taxes, **kwargs):
+        self.tax_number += 1
+        return self.env['account.tax'].create({
+            **kwargs,
+            'name': f"group_({self.tax_number})",
+            'amount_type': 'group',
+            'children_tax_ids': [Command.set(taxes.ids)],
+        })
+
+    def percent_tax(self, amount, **kwargs):
+        self.tax_number += 1
+        return self.env['account.tax'].create({
+            **kwargs,
+            'name': f"percent_{amount}_({self.tax_number})",
+            'amount_type': 'percent',
+            'amount': amount,
+        })
+
+    def division_tax(self, amount, **kwargs):
+        self.tax_number += 1
+        return self.env['account.tax'].create({
+            **kwargs,
+            'name': f"division_{amount}_({self.tax_number})",
+            'amount_type': 'division',
+            'amount': amount,
+        })
+
+    def fixed_tax(self, amount, **kwargs):
+        self.tax_number += 1
+        return self.env['account.tax'].create({
+            **kwargs,
+            'name': f"fixed_{amount}_({self.tax_number})",
+            'amount_type': 'fixed',
+            'amount': amount,
+        })
+
+    def python_tax(self, formula, **kwargs):
+        account_tax_python = self.env['ir.module.module']._get('account_tax_python')
+        if account_tax_python.state != 'installed':
+            raise SkipTest("Module 'account_tax_python' is not installed!")
+
+        self.tax_number += 1
+        return self.env['account.tax'].create({
+            **kwargs,
+            'name': f"code_({self.tax_number})",
+            'amount_type': 'code',
+            'amount': 0.0,
+            'formula': formula,
+        })
 
     @classmethod
     def setup_armageddon_tax(cls, tax_name, company_data, **kwargs):
@@ -578,6 +615,24 @@ class AccountTestInvoicingCommon(ProductCommon):
 
         return line
 
+    def _create_invoice(self, **invoice_args):
+        return self.env['account.move'].create({
+            'move_type': 'out_invoice',
+            'partner_id': self.partner.id,
+            'invoice_date': '2024-10-10',
+            'invoice_line_ids': [
+                Command.create({
+                    'product_id': self.product_a.id,
+                    'quantity': 10,
+                }),
+                Command.create({
+                    'product_id': self.product_b.id,
+                    'quantity': 5,
+                }),
+            ],
+            **invoice_args,
+        })
+
     def assertInvoiceValues(self, move, expected_lines_values, expected_move_values):
         def sort_lines(lines):
             return lines.sorted(lambda line: (line.sequence, not bool(line.tax_line_id), line.name or line.product_id.display_name or '', line.balance))
@@ -685,23 +740,22 @@ class AccountTestInvoicingCommon(ProductCommon):
 
     def _turn_node_as_dict_hierarchy(self, node, path=''):
         ''' Turn the node as a python dictionary to be compared later with another one.
-        Allow to ignore the management of namespaces.
         :param node:    A node inside an xml tree.
         :param path:    The optional path of tags for recursive call.
         :return:        A python dictionary.
         '''
         tag_split = node.tag.split('}')
         tag_wo_ns = tag_split[-1]
-        attrib_wo_ns = {k: v for k, v in node.attrib.items() if '}' not in k}
         full_path = f'{path}/{tag_wo_ns}'
         return {
-            'tag': tag_wo_ns,
+            'node': node,
+            'tag': node.tag,
             'full_path': full_path,
             'namespace': None if len(tag_split) < 2 else tag_split[0],
             'text': (node.text or '').strip(),
-            'attrib': attrib_wo_ns,
+            'attrib': dict(node.attrib.items()),
             'children': [
-                self._turn_node_as_dict_hierarchy(child_node, path=path)
+                self._turn_node_as_dict_hierarchy(child_node, path=full_path)
                 for child_node in node.getchildren()
             ],
         }
@@ -742,9 +796,19 @@ class AccountTestInvoicingCommon(ProductCommon):
                 )
 
             # Check children.
+            children = [child['tag'] for child in node_dict['children']]
+            expected_children = [child['tag'] for child in expected_node_dict['children']]
+            if children != expected_children:
+                for child in node_dict['children']:
+                    if child['tag'] not in expected_children:
+                        _logger.warning('Non-expected child: \n%s', etree.tostring(child['node']).decode())
+                for child in expected_node_dict['children']:
+                    if child['tag'] not in children:
+                        _logger.warning('Missing child: \n%s', etree.tostring(child['node']).decode())
+
             self.assertEqual(
-                [child['tag'] for child in node_dict['children']],
-                [child['tag'] for child in expected_node_dict['children']],
+                children,
+                expected_children,
                 f"Number of children elements for node {node_dict['full_path']} is different.",
             )
 
@@ -781,9 +845,9 @@ class AccountTestInvoicingCommon(ProductCommon):
 
 
 class AccountTestMockOnlineSyncCommon(HttpCase):
-    def start_tour(self, url_path, tour_name, step_delay=None, **kwargs):
+    def start_tour(self, url_path, tour_name, **kwargs):
         with self.mock_online_sync_favorite_institutions():
-            super().start_tour(url_path, tour_name, step_delay, **kwargs)
+            super().start_tour(url_path, tour_name, **kwargs)
 
     @classmethod
     @contextmanager
@@ -815,6 +879,7 @@ class AccountTestInvoicingHttpCommon(AccountTestInvoicingCommon, AccountTestMock
     pass
 
 
+@tagged('is_tour')
 class TestTaxCommon(AccountTestInvoicingHttpCommon):
 
     @classmethod
@@ -826,42 +891,6 @@ class TestTaxCommon(AccountTestInvoicingHttpCommon):
     def setUp(self):
         super().setUp()
         self.js_tests = []
-
-    def group_of_taxes(self, taxes, **kwargs):
-        self.number += 1
-        return self.env['account.tax'].create({
-            **kwargs,
-            'name': f"group_({self.number})",
-            'amount_type': 'group',
-            'children_tax_ids': [Command.set(taxes.ids)],
-        })
-
-    def percent_tax(self, amount, **kwargs):
-        self.number += 1
-        return self.env['account.tax'].create({
-            **kwargs,
-            'name': f"percent_{amount}_({self.number})",
-            'amount_type': 'percent',
-            'amount': amount,
-        })
-
-    def division_tax(self, amount, **kwargs):
-        self.number += 1
-        return self.env['account.tax'].create({
-            **kwargs,
-            'name': f"division_{amount}_({self.number})",
-            'amount_type': 'division',
-            'amount': amount,
-        })
-
-    def fixed_tax(self, amount, **kwargs):
-        self.number += 1
-        return self.env['account.tax'].create({
-            **kwargs,
-            'name': f"fixed_{amount}_({self.number})",
-            'amount_type': 'fixed',
-            'amount': amount,
-        })
 
     def _ensure_rate(self, currency, date, rate):
         currency_rate = currency.rate_ids.filtered(lambda x: x.name == fields.Date.from_string(date))
@@ -875,6 +904,13 @@ class TestTaxCommon(AccountTestInvoicingHttpCommon):
                     'company_id': self.env.company.id,
                 })
             ]
+
+    def new_currency(self, rounding):
+        self.number += 1
+        return self.env.company.currency_id.copy({
+            'name': f"{self.number}",
+            'rounding': rounding,
+        })
 
     @contextmanager
     def with_tax_calculation_rounding_method(self, rounding_method):
@@ -1144,11 +1180,12 @@ class TestTaxCommon(AccountTestInvoicingHttpCommon):
                     float_round(results['price_unit'], precision_rounding=rounding),
                 )
 
-    def _create_py_sub_test_taxes_computation(self, taxes, price_unit, quantity, product, precision_rounding, rounding_method):
+    def _create_py_sub_test_taxes_computation(self, taxes, price_unit, quantity, product, precision_rounding, rounding_method, excluded_tax_ids):
         kwargs = {
             'product': product,
             'precision_rounding': precision_rounding,
             'rounding_method': rounding_method,
+            'filter_tax_function': (lambda tax: tax.id not in excluded_tax_ids) if excluded_tax_ids else None,
         }
         results = {'results': taxes._get_tax_details(price_unit, quantity, **kwargs)}
         if rounding_method == 'round_globally':
@@ -1166,7 +1203,7 @@ class TestTaxCommon(AccountTestInvoicingHttpCommon):
             )
         return results
 
-    def _create_js_sub_test_taxes_computation(self, taxes, price_unit, quantity, product, precision_rounding, rounding_method):
+    def _create_js_sub_test_taxes_computation(self, taxes, price_unit, quantity, product, precision_rounding, rounding_method, excluded_tax_ids):
         return {
             'test': 'taxes_computation',
             'taxes': [self._jsonify_tax(tax) for tax in taxes],
@@ -1175,6 +1212,7 @@ class TestTaxCommon(AccountTestInvoicingHttpCommon):
             'product': self._jsonify_product(product, taxes),
             'precision_rounding': precision_rounding,
             'rounding_method': rounding_method,
+            'excluded_tax_ids': excluded_tax_ids,
         }
 
     def assert_taxes_computation(
@@ -1187,6 +1225,7 @@ class TestTaxCommon(AccountTestInvoicingHttpCommon):
         precision_rounding=0.01,
         rounding_method='round_per_line',
         excluded_special_modes=None,
+        excluded_tax_ids=None,
     ):
         def extra_function(results):
             results['excluded_special_modes'] = excluded_special_modes
@@ -1205,6 +1244,7 @@ class TestTaxCommon(AccountTestInvoicingHttpCommon):
             product,
             precision_rounding,
             rounding_method,
+            excluded_tax_ids,
             extra_function=extra_function,
         )
 
@@ -1237,6 +1277,56 @@ class TestTaxCommon(AccountTestInvoicingHttpCommon):
             original_taxes,
             new_taxes,
             product,
+        )
+
+    # -------------------------------------------------------------------------
+    # base_lines_tax_details
+    # -------------------------------------------------------------------------
+
+    def _assert_sub_test_base_lines_tax_details(self, results, expected_values):
+        self.assertEqual(len(results['base_lines_tax_details']), len(expected_values['base_lines_tax_details']))
+        for result, expected in zip(results['base_lines_tax_details'], expected_values['base_lines_tax_details']):
+            self.assertDictEqual(result, expected)
+
+    def _create_py_sub_test_base_lines_tax_details(self, document):
+        base_lines = document['lines']
+        return {
+            'base_lines_tax_details': [
+                {
+                    'total_excluded_currency': base_line['tax_details']['total_excluded_currency'],
+                    'total_excluded': base_line['tax_details']['total_excluded'],
+                    'total_included_currency': base_line['tax_details']['total_included_currency'],
+                    'total_included': base_line['tax_details']['total_included'],
+                    'delta_total_excluded_currency': base_line['tax_details']['delta_total_excluded_currency'],
+                    'delta_total_excluded': base_line['tax_details']['delta_total_excluded'],
+                    'taxes_data': [
+                        {
+                            'tax_id': tax_data['tax'].id,
+                            'tax_amount_currency': tax_data['tax_amount_currency'],
+                            'tax_amount': tax_data['tax_amount'],
+                            'base_amount_currency': tax_data['base_amount_currency'],
+                            'base_amount': tax_data['base_amount'],
+                        }
+                        for tax_data in base_line['tax_details']['taxes_data']
+                    ],
+                }
+                for base_line in base_lines
+            ]
+        }
+
+    def _create_js_sub_test_base_lines_tax_details(self, document):
+        return {
+            'test': 'base_lines_tax_details',
+            'document': self._jsonify_document(document),
+        }
+
+    def assert_base_lines_tax_details(self, document, expected_values):
+        self._create_assert_test(
+            expected_values,
+            self._create_py_sub_test_base_lines_tax_details,
+            self._create_js_sub_test_base_lines_tax_details,
+            self._assert_sub_test_base_lines_tax_details,
+            document,
         )
 
     # -------------------------------------------------------------------------

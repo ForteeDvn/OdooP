@@ -1,10 +1,11 @@
 import { describe, expect, test } from "@odoo/hoot";
-import { click, queryOne, queryAll, select, waitFor } from "@odoo/hoot-dom";
+import { click, queryOne, queryAll, select, waitFor, waitForNone } from "@odoo/hoot-dom";
 import { animationFrame } from "@odoo/hoot-mock";
 import { setupEditor } from "../_helpers/editor";
 import { cleanLinkArtifacts, unformat } from "../_helpers/format";
 import { contains } from "../../../../web/static/tests/_framework/dom_test_helpers";
-import { getContent } from "../_helpers/selection";
+import { getContent, simulateDoubleClickSelect } from "../_helpers/selection";
+import { insertText } from "../_helpers/user_actions";
 
 describe("button style", () => {
     test("editable button should have cursor text", async () => {
@@ -29,6 +30,15 @@ describe("button style", () => {
         );
         const button = el.querySelector(".o_embedded_toolbar button");
         expect(button).toHaveStyle({ cursor: "pointer" });
+    });
+    test("editable button is user-selectable", async () => {
+        await setupEditor('<p><a href="#" class="btn test-btn">button</a></p>');
+        expect(queryOne(".test-btn")).toHaveStyle({ userSelect: "auto" });
+    });
+    test("non-editable button should not be user-selectable", async () => {
+        const { el } = await setupEditor('<p><a href="#" class="btn test-btn">button</a></p>');
+        el.setAttribute("contenteditable", "false");
+        expect(queryOne(".test-btn")).toHaveStyle({ userSelect: "none" });
     });
 });
 
@@ -110,7 +120,7 @@ describe("Custom button style", () => {
         const { el } = await setupEditor("<p>[Hello]</p>", allowCustomOpt);
         await waitFor(".o-we-toolbar");
         await click(".o-we-toolbar .fa-link");
-        await contains(".o-we-linkpopover input.o_we_href_input_link").edit("#", {
+        await contains(".o-we-linkpopover input.o_we_href_input_link").edit("http://test.test/", {
             confirm: false,
         });
         await click('select[name="link_type"]');
@@ -141,14 +151,14 @@ describe("Custom button style", () => {
         await animationFrame();
 
         expect(cleanLinkArtifacts(getContent(el))).toBe(
-            '<p><a href="#" class="btn btn-fill-custom" style="color: #FF0000; background-color: #00FF00; border-width: 6px; border-color: #0000FF; border-style: dotted; ">Hello</a></p>'
+            '<p><a href="http://test.test/" class="btn btn-custom" style="color: #FF0000; background-color: #00FF00; border-width: 6px; border-color: #0000FF; border-style: dotted; ">Hello</a></p>'
         );
 
         await click(".o_we_apply_link");
         await animationFrame();
 
         expect(cleanLinkArtifacts(getContent(el))).toBe(
-            '<p><a href="#" class="btn btn-fill-custom" style="color: #FF0000; background-color: #00FF00; border-width: 6px; border-color: #0000FF; border-style: dotted; ">Hello[]</a></p>'
+            '<p><a href="http://test.test/" class="btn btn-custom" style="color: #FF0000; background-color: #00FF00; border-width: 6px; border-color: #0000FF; border-style: dotted; ">Hello[]</a></p>'
         );
     });
 
@@ -156,7 +166,7 @@ describe("Custom button style", () => {
         const { el } = await setupEditor("<p>[Hello]</p>", allowTargetBlankOpt);
         await waitFor(".o-we-toolbar");
         await click(".o-we-toolbar .fa-link");
-        await contains(".o-we-linkpopover input.o_we_href_input_link").edit("#", {
+        await contains(".o-we-linkpopover input.o_we_href_input_link").edit("http://test.test/", {
             confirm: false,
         });
 
@@ -166,7 +176,64 @@ describe("Custom button style", () => {
         await animationFrame();
 
         expect(cleanLinkArtifacts(getContent(el))).toBe(
-            '<p><a href="#" target="_blank">Hello[]</a></p>'
+            '<p><a href="http://test.test/" target="_blank">Hello[]</a></p>'
+        );
+    });
+
+    test("Editor allow custom shape if config is active", async () => {
+        const { el } = await setupEditor(
+            '<p><a href="https://test.com/">link[]Label</a></p>',
+            allowCustomOpt
+        );
+        await waitFor(".o-we-linkpopover");
+        await click(".o_we_edit_link");
+        await animationFrame();
+        await click('select[name="link_type"]');
+        await select("custom");
+        await animationFrame();
+
+        // test outline
+        await click('select[name="link_style_shape"]');
+        await select("outline");
+        await animationFrame();
+        expect(cleanLinkArtifacts(getContent(el))).toBe(
+            '<p><a href="https://test.com/" class="btn btn-outline-custom" style="color: rgb(0, 0, 0); background-color: rgb(166, 227, 226); border-width: 1px; border-color: rgb(0, 143, 140); border-style: dashed; ">linkLabel</a></p>'
+        );
+
+        // test fill + rounded
+        await click('select[name="link_style_shape"]');
+        await select("fill rounded-circle");
+        await animationFrame();
+        expect(cleanLinkArtifacts(getContent(el))).toBe(
+            '<p><a href="https://test.com/" class="rounded-circle btn btn-fill-custom" style="color: rgb(0, 0, 0); background-color: rgb(166, 227, 226); border-width: 1px; border-color: rgb(0, 143, 140); border-style: dashed; ">linkLabel</a></p>'
+        );
+
+        await click(".o_we_apply_link");
+        await animationFrame();
+        expect(cleanLinkArtifacts(getContent(el))).toBe(
+            '<p><a href="https://test.com/" class="rounded-circle btn btn-fill-custom" style="color: rgb(0, 0, 0); background-color: rgb(166, 227, 226); border-width: 1px; border-color: rgb(0, 143, 140); border-style: dashed; ">link[]Label</a></p>'
+        );
+    });
+});
+
+describe("button edit", () => {
+    test("button link should be editable with double click select", async () => {
+        const { el, editor } = await setupEditor(
+            '<p>this is a <a href="http://test.test/">link</a></p>'
+        );
+        await waitForNone(".o-we-linkpopover");
+        const button = el.querySelector("a");
+        // simulate double click selection
+        await simulateDoubleClickSelect(button);
+        expect(getContent(el)).toBe(
+            '<p>this is a \ufeff<a href="http://test.test/" class="o_link_in_selection">[\ufefflink]\ufeff</a>\ufeff</p>'
+        );
+        expect(cleanLinkArtifacts(getContent(el))).toBe(
+            '<p>this is a <a href="http://test.test/">[link]</a></p>'
+        );
+        await insertText(editor, "X");
+        expect(cleanLinkArtifacts(getContent(el))).toBe(
+            '<p>this is a <a href="http://test.test/">X[]</a></p>'
         );
     });
 });

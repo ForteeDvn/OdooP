@@ -8,13 +8,12 @@ from collections import defaultdict
 from markupsafe import escape
 from psycopg2 import Error
 
-from odoo import _, api, fields, models, SUPERUSER_ID
+from odoo import _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
 from odoo.fields import Domain
-from odoo.osv import expression
 from odoo.tools import SQL, groupby
 from odoo.tools.barcode import check_barcode_encoding
-from odoo.tools.float_utils import float_compare, float_is_zero
+from odoo.tools.float_utils import float_is_zero
 
 _logger = logging.getLogger(__name__)
 
@@ -60,7 +59,7 @@ class StockQuant(models.Model):
     location_id = fields.Many2one(
         'stock.location', 'Location',
         domain=lambda self: self._domain_location_id(),
-        auto_join=True, ondelete='restrict', required=True, index=True)
+        bypass_search_access=True, ondelete='restrict', required=True, index=True)
     warehouse_id = fields.Many2one('stock.warehouse', related='location_id.warehouse_id')
     storage_category_id = fields.Many2one(related='location_id.storage_category_id')
     cyclic_inventory_frequency = fields.Integer(related='location_id.cyclic_inventory_frequency')
@@ -414,7 +413,7 @@ class StockQuant(models.Model):
             ctx['search_default_my_count'] = True
         view_id = self.env.ref('stock.view_stock_quant_tree_inventory_editable').id
         action = {
-            'name': _('Inventory Adjustments'),
+            'name': _('Physical Inventory'),
             'view_mode': 'list',
             'res_model': 'stock.quant',
             'type': 'ir.actions.act_window',
@@ -567,14 +566,22 @@ class StockQuant(models.Model):
     def _compute_display_name(self):
         """name that will be displayed in the detailed operation"""
         for record in self:
-            name = [record.location_id.display_name]
-            if record.lot_id:
-                name.append(record.lot_id.name)
-            if record.package_id:
-                name.append(record.package_id.name)
-            if record.owner_id:
-                name.append(record.owner_id.name)
-            record.display_name = ' - '.join(name)
+            if record.env.context.get('formatted_display_name'):
+                name = f"{record.location_id.name}"
+                if record.package_id:
+                    name += f"\t--{record.package_id.name}--"
+                if record.lot_id:
+                    name += (' ' if record.package_id else '\t') + f"--{record.lot_id.name}--"
+                record.display_name = name
+            else:
+                name = [record.location_id.display_name]
+                if record.lot_id:
+                    name.append(record.lot_id.name)
+                if record.package_id:
+                    name.append(record.package_id.name)
+                if record.owner_id:
+                    name.append(record.owner_id.name)
+                record.display_name = ' - '.join(name)
 
     @api.constrains('product_id')
     def check_product_id(self):
@@ -626,7 +633,8 @@ class StockQuant(models.Model):
 
     def _run_least_packages_removal_strategy_astar(self, domain, qty):
         # Fetch the available packages and contents
-        query = self._where_calc(domain)
+        domain = Domain(domain).optimize(self)
+        query = self._search(domain, bypass_access=True)
         query.groupby = SQL("package_id")
         query.having = SQL("SUM(quantity - reserved_quantity) > 0")
         query.order = SQL("available_qty DESC")
@@ -677,13 +685,13 @@ class StockQuant(models.Model):
                 if pkg[0] is None:
                     # Lazily retrieve ids for single items
                     if not single_item_ids:
-                        single_item_ids = self.search(expression.AND([[('package_id', '=', None)], domain])).ids
+                        single_item_ids = self.search(Domain('package_id', '=', None) & domain).ids
                     selected_single_items.append(single_item_ids.pop())
 
-            expr = [('package_id', 'in', [elem[0] for elem in node.taken_packages if elem[0] is not None])]
-            if selected_single_items:
-                expr = expression.OR([expr, [('id', 'in', selected_single_items)]])
-            return expression.AND([expr, domain])
+            return (
+                Domain('package_id', 'in', [elem[0] for elem in node.taken_packages if elem[0] is not None])
+                | Domain('id', 'in', selected_single_items)
+            ) & domain
 
         Node = namedtuple("Node", "count_remaining taken_packages next_index")
 
@@ -744,23 +752,25 @@ class StockQuant(models.Model):
         raise UserError(_('Removal strategy %s not implemented.', removal_strategy))
 
     def _get_gather_domain(self, product_id, location_id, lot_id=None, package_id=None, owner_id=None, strict=False):
-        domain = [('product_id', '=', product_id.id)]
+        domains = [Domain('product_id', '=', product_id.id)]
         if not strict:
             if lot_id:
-                domain = expression.AND([['|', ('lot_id', '=', lot_id.id), ('lot_id', '=', False)], domain])
+                domains.append(Domain('lot_id', 'in', [lot_id.id, False]))
             if package_id:
-                domain = expression.AND([[('package_id', '=', package_id.id)], domain])
+                domains.append(Domain('package_id', '=', package_id.id))
             if owner_id:
-                domain = expression.AND([[('owner_id', '=', owner_id.id)], domain])
-            domain = expression.AND([[('location_id', 'child_of', location_id.id)], domain])
+                domains.append(Domain('owner_id', '=', owner_id.id))
+            domains.append(Domain('location_id', 'child_of', location_id.id))
         else:
-            domain = expression.AND([['|', ('lot_id', '=', lot_id.id), ('lot_id', '=', False)] if lot_id else [('lot_id', '=', False)], domain])
-            domain = expression.AND([[('package_id', '=', package_id and package_id.id or False)], domain])
-            domain = expression.AND([[('owner_id', '=', owner_id and owner_id.id or False)], domain])
-            domain = expression.AND([[('location_id', '=', location_id.id)], domain])
+            domains.extend((
+                Domain('lot_id', 'in', [False, lot_id.id if lot_id else False]),
+                Domain('package_id', '=', package_id.id if package_id else False),
+                Domain('owner_id', '=', owner_id.id if owner_id else False),
+                Domain('location_id', '=', location_id.id),
+            ))
         if self.env.context.get('with_expiration'):
-            domain = expression.AND([['|', ('expiration_date', '>=', self.env.context['with_expiration']), ('expiration_date', '=', False)], domain])
-        return domain
+            domains.append(Domain('removal_date', '>=', self.env.context['with_expiration']) | Domain('removal_date', '=', False))
+        return Domain.AND(domains)
 
     def _gather(self, product_id, location_id, lot_id=None, package_id=None, owner_id=None, strict=False, qty=0):
         """ if records in self, the records are filtered based on the wanted characteristics passed to this function
@@ -910,12 +920,12 @@ class StockQuant(models.Model):
     def _get_quants_by_products_locations(self, product_ids, location_ids, extra_domain=False):
         res = defaultdict(lambda: self.env['stock.quant'])
         if product_ids and location_ids:
-            domain = [
+            domain = Domain([
                 ('product_id', 'in', product_ids.ids),
                 ('location_id', 'child_of', location_ids.ids)
-            ]
+            ])
             if extra_domain:
-                domain = expression.AND([domain, extra_domain])
+                domain &= Domain(extra_domain)
             needed_quants = self.env['stock.quant']._read_group(
                 domain,
                 ['product_id', 'location_id', 'lot_id', 'package_id', 'owner_id'],
@@ -992,6 +1002,10 @@ class StockQuant(models.Model):
         self.inventory_quantity_set = True
         move_vals = []
         for quant in self:
+            # if inventory applied from product's inverse_qty and the inventory_diff_quantity is 0,
+            # we skip creating a move with 0 quantity.
+            if quant.env.context.get('from_inverse_qty') and quant.product_uom_id.compare(quant.inventory_diff_quantity, 0) == 0:
+                continue
             # Create and validate a move so that the quant matches its `inventory_quantity`.
             if quant.product_uom_id.compare(quant.inventory_diff_quantity, 0) > 0:
                 move_vals.append(
@@ -1006,6 +1020,7 @@ class StockQuant(models.Model):
                                                      package_id=quant.package_id))
         moves = self.env['stock.move'].with_context(inventory_mode=False).create(move_vals)
         moves._action_done()
+        moves._trigger_assign()
         self.location_id.sudo().write({'last_inventory_date': fields.Date.today()})
         date_by_location = {loc: loc._get_next_inventory_date() for loc in self.mapped('location_id')}
         for quant in self:
@@ -1234,17 +1249,8 @@ class StockQuant(models.Model):
         :return: dict with all values needed to create a new `stock.move` with its move line.
         """
         self.ensure_one()
-        if self.env.context.get('inventory_name'):
-            name = self.env.context.get('inventory_name')
-        elif fields.Float.is_zero(qty, precision_rounding=self.product_uom_id.rounding):
-            name = _('Product Quantity Confirmed')
-        else:
-            name = _('Product Quantity Updated')
-        if self.user_id and self.user_id.id != SUPERUSER_ID:
-            name += f' ({self.user_id.display_name})'
 
-        return {
-            'name': name,
+        res = {
             'product_id': self.product_id.id,
             'product_uom': self.product_uom_id.id,
             'product_uom_qty': qty,
@@ -1268,6 +1274,10 @@ class StockQuant(models.Model):
                 'owner_id': self.owner_id.id,
             })]
         }
+        if self.env.context.get('inventory_name'):
+            res['inventory_name'] = self.env.context.get('inventory_name')
+
+        return res
 
     def _set_view_context(self):
         """ Adds context when opening quants related views. """
@@ -1453,14 +1463,15 @@ class StockQuant(models.Model):
         message = None
         recommended_location = None
         if product_id.tracking == 'serial':
-            internal_domain = [('location_id.usage', 'in', ('internal', 'transit'))]
+            internal_domain = Domain('location_id.usage', 'in', ('internal', 'transit'))
             if lot_id.company_id:
-                internal_domain = expression.AND([internal_domain, [('company_id', '=', company_id.id)]])
-            quants = self.env['stock.quant'].search([('product_id', '=', product_id.id),
-                                                     ('lot_id', '=', lot_id.id),
-                                                     ('quantity', '!=', 0),
-                                                     '|', ('location_id.usage', '=', 'customer'),
-                                                           *internal_domain])
+                internal_domain &= Domain('company_id', '=', company_id.id)
+            quants = self.env['stock.quant'].search(Domain.AND((
+                Domain('product_id', '=', product_id.id),
+                Domain('lot_id', '=', lot_id.id),
+                Domain('quantity', '!=', 0),
+                Domain('location_id.usage', '=', 'customer') | internal_domain,
+            )))
             sn_locations = quants.mapped('location_id')
             if quants:
                 if not source_location_id:
@@ -1557,6 +1568,18 @@ class StockQuantPackage(models.Model):
     valid_sscc = fields.Boolean('Package name is valid SSCC', compute='_compute_valid_sscc')
     pack_date = fields.Date('Pack Date', default=fields.Date.today)
 
+    @api.depends('name', 'package_type_id.packaging_length', 'package_type_id.width', 'package_type_id.height')
+    @api.depends_context('formatted_display_name')
+    def _compute_display_name(self):
+        packages_to_process_ids = []
+        for package in self:
+            if package.env.context.get('formatted_display_name') and package.package_type_id and package.package_type_id.packaging_length and package.package_type_id.width and package.package_type_id.height:
+                package.display_name = f"{package.name}\t--{package.package_type_id.packaging_length} x {package.package_type_id.width} x {package.package_type_id.height}--"
+            else:
+                packages_to_process_ids.append(package.id)
+        if packages_to_process_ids:
+            super(StockQuantPackage, self.env['stock.quant.package'].browse(packages_to_process_ids))._compute_display_name()
+
     @api.depends('quant_ids.location_id', 'quant_ids.company_id')
     def _compute_package_info(self):
         for package in self:
@@ -1585,9 +1608,9 @@ class StockQuantPackage(models.Model):
                 package.valid_sscc = check_barcode_encoding(package.name, 'sscc')
 
     def _search_owner(self, operator, value):
-        if operator in expression.NEGATIVE_TERM_OPERATORS:
+        if Domain.is_negative_operator(operator):
             return NotImplemented
-        return [('quant_ids.owner_id', operator, value)]
+        return Domain('quant_ids.owner_id', operator, value)
 
     def write(self, vals):
         if 'location_id' in vals:

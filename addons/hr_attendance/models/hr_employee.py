@@ -1,11 +1,9 @@
-# -*- coding: utf-8 -*-
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 import pytz
 from dateutil.relativedelta import relativedelta
 
 from odoo import models, fields, api, exceptions, _
-from odoo.tools import float_round
 
 
 class HrEmployee(models.Model):
@@ -32,8 +30,7 @@ class HrEmployee(models.Model):
         string="Attendance Status", compute='_compute_attendance_state',
         selection=[('checked_out', "Checked out"), ('checked_in', "Checked in")],
         groups="hr_attendance.group_hr_attendance_officer,hr.group_hr_user")
-    hours_last_month = fields.Float(
-        compute='_compute_hours_last_month', groups="hr_attendance.group_hr_attendance_officer,hr.group_hr_user")
+    hours_last_month = fields.Float(compute='_compute_hours_last_month')
     hours_today = fields.Float(
         compute='_compute_hours_today',
         groups="hr_attendance.group_hr_attendance_officer,hr.group_hr_user")
@@ -47,8 +44,7 @@ class HrEmployee(models.Model):
         compute='_compute_hours_last_month', groups="hr.group_hr_user")
     overtime_ids = fields.One2many(
         'hr.attendance.overtime', 'employee_id', groups="hr_attendance.group_hr_attendance_officer,hr.group_hr_user")
-    total_overtime = fields.Float(
-        compute='_compute_total_overtime', compute_sudo=True, groups="hr_attendance.group_hr_attendance_officer,hr.group_hr_user")
+    total_overtime = fields.Float(compute='_compute_total_overtime', compute_sudo=True)
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -61,18 +57,18 @@ class HrEmployee(models.Model):
             officer_group.sudo().write({'user_ids': group_updates})
         return super().create(vals_list)
 
-    def write(self, values):
+    def write(self, vals):
         old_officers = self.env['res.users']
-        if 'attendance_manager_id' in values:
+        if 'attendance_manager_id' in vals:
             old_officers = self.attendance_manager_id
             # Officer was added
-            if values['attendance_manager_id']:
-                officer = self.env['res.users'].browse(values['attendance_manager_id'])
+            if vals['attendance_manager_id']:
+                officer = self.env['res.users'].browse(vals['attendance_manager_id'])
                 officers_group = self.env.ref('hr_attendance.group_hr_attendance_officer', raise_if_not_found=False)
                 if officers_group and not officer.has_group('hr_attendance.group_hr_attendance_officer'):
                     officer.sudo().write({'group_ids': [(4, officers_group.id)]})
 
-        res = super(HrEmployee, self).write(values)
+        res = super().write(vals)
         old_officers.sudo()._clean_attendance_officers()
 
         return res
@@ -198,6 +194,27 @@ class HrEmployee(models.Model):
                 empl_name=self.sudo().name))
         return attendance
 
+    @api.model
+    def get_overtime_data(self, domain=None, employee_id=None):
+        domain = [] if domain is None else domain
+        validated_overtime = {
+            attendance[0].id: attendance[1]
+            for attendance in self.env["hr.attendance"]._read_group(
+                domain=domain,
+                groupby=['employee_id'],
+                aggregates=['validated_overtime_hours:sum']
+            )
+        }
+        overtime_adjustments = {
+            overtime[0].id: overtime[1]
+            for overtime in self.env["hr.attendance.overtime"]._read_group(
+                domain=[('employee_id', '=', employee_id), ('adjustment', '=', True)],
+                groupby=['employee_id'],
+                aggregates=['duration:sum']
+            )
+        }
+        return {"validated_overtime": validated_overtime, "overtime_adjustments": overtime_adjustments}
+
     def action_open_last_month_attendances(self):
         self.ensure_one()
         return {
@@ -206,21 +223,23 @@ class HrEmployee(models.Model):
             "res_model": "hr.attendance",
             "views": [[self.env.ref('hr_attendance.hr_attendance_employee_simple_tree_view').id, "list"]],
             "context": {
-                "create": 0
+                "create": 0,
+                "search_default_check_in_filter": 1,
             },
-            "domain": [('employee_id', '=', self.id),
-                       ('check_in', ">=", fields.Datetime.today().replace(day=1))]
+            "domain": [('employee_id', '=', self.id)]
         }
 
-    def action_open_last_month_overtime(self):
+    def action_open_total_overtime(self):
         self.ensure_one()
         return {
             "type": "ir.actions.act_window",
-            "name": _("Attendances This Month"),
+            "name": _("Extra Hours"),
             "res_model": "hr.attendance",
             "views": [[self.env.ref('hr_attendance.hr_attendance_validated_hours_employee_simple_tree_view').id, "list"]],
             "context": {
-                "create": 0
+                "create": 0,
+                "employee_id": self.id,
+                "model": 'hr.employee',
             },
             "domain": [('employee_id', '=', self.id), ('overtime_status', '=', 'approved')]
         }
@@ -249,3 +268,10 @@ class HrEmployee(models.Model):
         for employee in self:
             employee.show_hr_icon_display = employee.company_id.hr_presence_control_attendance or bool(employee.user_id)
         return res
+
+    def open_barcode_scanner(self):
+        return {
+            "type": "ir.actions.client",
+            "tag": "employee_barcode_scanner",
+            "name": "Badge Scanner"
+        }

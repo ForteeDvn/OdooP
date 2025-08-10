@@ -7,36 +7,30 @@ class ColorStylePlugin extends Plugin {
     static id = "colorStyle";
     static dependencies = ["color"];
     resources = {
-        builder_style_actions: this.getStyleActions(),
         apply_style: withSequence(5, (element, cssProp, color) => {
             applyNeededCss(element, cssProp, color);
             return true;
         }),
+        apply_custom_css_style: withSequence(20, this.applyColorStyle.bind(this)),
     };
-
-    getStyleActions() {
-        return {
-            "background-color": {
-                getValue: (el) => this.dependencies.color.getElementColors(el)["backgroundColor"],
-                apply: (el, value) => {
-                    const match = value.match(/var\(--([a-zA-Z0-9-_]+)\)/);
-                    if (match) {
-                        value = `bg-${match[1]}`;
-                    }
-                    this.dependencies.color.colorElement(el, value, "backgroundColor");
-                },
-            },
-            color: {
-                getValue: (el) => this.dependencies.color.getElementColors(el)["color"],
-                apply: (el, value) => {
-                    const match = value.match(/var\(--([a-zA-Z0-9-_]+)\)/);
-                    if (match) {
-                        value = `text-${match[1]}`;
-                    }
-                    this.dependencies.color.colorElement(el, value, "color");
-                },
-            },
-        };
+    applyColorStyle({ editingElement, params: { mainParam: styleName = "" }, value }) {
+        if (styleName === "background-color") {
+            const match = value.match(/var\(--([a-zA-Z0-9-_]+)\)/);
+            if (match) {
+                value = `bg-${match[1]}`;
+            }
+            this.dependencies.color.colorElement(editingElement, value, "backgroundColor");
+            return true;
+        } else if (styleName === "color") {
+            const match = value.match(/var\(--([a-zA-Z0-9-_]+)\)/);
+            if (match) {
+                value = `text-${match[1]}`;
+            }
+            this.dependencies.color.colorElement(editingElement, value, "color");
+            return true;
+        }
+        return false;
     }
 }
+
 registry.category("website-plugins").add(ColorStylePlugin.id, ColorStylePlugin);

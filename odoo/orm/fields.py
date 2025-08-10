@@ -7,8 +7,11 @@ import functools
 import collections
 import itertools
 import logging
+import operator as pyoperator
+import re
 import typing
 import warnings
+from collections.abc import Set as AbstractSet
 from operator import attrgetter
 
 from psycopg2.extras import Json as PsycopgJson
@@ -28,6 +31,7 @@ if typing.TYPE_CHECKING:
     from .identifiers import IdType
     from .registry import Registry
     from .types import BaseModel, DomainType, ModelType, Self, ValuesType
+    M = typing.TypeVar("M", bound=BaseModel)
 T = typing.TypeVar("T")
 
 IR_MODELS = (
@@ -38,6 +42,7 @@ IR_MODELS = (
 COMPANY_DEPENDENT_FIELDS = (
     'char', 'float', 'boolean', 'integer', 'text', 'many2one', 'date', 'datetime', 'selection', 'html'
 )
+PYTHON_INEQUALITY_OPERATOR = {'<': pyoperator.lt, '>': pyoperator.gt, '<=': pyoperator.le, '>=': pyoperator.ge}
 
 _logger = logging.getLogger('odoo.fields')
 
@@ -398,9 +403,11 @@ class Field(typing.Generic[T]):
         if self._direct or self._toplevel:
             self._setup_attrs__(owner, name)
             if self._toplevel:
-                # free memory, self._args__ and self._base_fields__ are no longer useful
+                # free memory from stuff that is no longer useful
                 self.__dict__.pop('_args__', None)
-                self.__dict__.pop('_base_fields__', None)
+                if not self.related:
+                    # keep _base_fields__ on related fields for incremental model setup
+                    self.__dict__.pop('_base_fields__', None)
 
     #
     # Setup field parameter attributes
@@ -600,6 +607,7 @@ class Field(typing.Generic[T]):
         assert isinstance(self.related, str), self.related
 
         # determine the chain of fields, and make sure they are all set up
+        field_seq = []
         model_name = self.model_name
         for name in self.related.split('.'):
             field = model.pool[model_name]._fields.get(name)
@@ -609,6 +617,7 @@ class Field(typing.Generic[T]):
                 )
             if not field._setup_done:
                 field.setup(model.env[model_name])
+            field_seq.append(field)
             model_name = field.comodel_name
 
         # check type consistency
@@ -617,11 +626,14 @@ class Field(typing.Generic[T]):
 
         self.related_field = field
 
+        # if field's setup is invalidated, then self's setup must be invalidated, too
+        model.pool.field_setup_dependents.add(field, self)
+
         # determine dependencies, compute, inverse, and search
         self.compute = self._compute_related
         if self.inherited or not (self.readonly or field.readonly):
             self.inverse = self._inverse_related
-        if not self.store and field._description_searchable:
+        if not self.store and all(f._description_searchable for f in field_seq):
             # allow searching on self only if the related field is searchable
             self.search = self._search_related
 
@@ -743,34 +755,18 @@ class Field(typing.Generic[T]):
             # let's call back with a positive operator
             return NotImplemented
 
-        # build the domain
-        # Note that the access of many2one fields in the path is done using sudo
-        # (see compute_sudo), but the given value may have a different context
-        model = records.env[self.model_name].with_context(active_test=False)
-        model = model.sudo(records.env.su or self.compute_sudo)
-
         # parse the path
-        path = self.related.split('.')
-        path_fields = []  # [(field, comodel | None)]
-        comodel = model
-        for fname in path:
-            field = comodel._fields[fname]
-            if field.relational:
-                comodel = model.env[field.comodel_name]
-            else:
-                comodel = None
-            path_fields.append((field, comodel))
-
-        # if the value is a domain, resolve it using records' environment
-        if isinstance(value, Domain):
-            field, comodel = path_fields[-1]
-            value = comodel.with_env(records.env)._search(value)
+        field_seq = []
+        model_name = self.model_name
+        for fname in self.related.split('.'):
+            field = records.env[model_name]._fields[fname]
+            field_seq.append(field)
+            model_name = field.comodel_name
 
         # build the domain backwards with the any operator
-        field, comodel = path_fields[-1]
-        domain = Domain(field.name, operator, value)
-        for field, comodel in reversed(path_fields[:-1]):
-            domain = Domain(field.name, 'any', comodel._search(domain))
+        domain = Domain(field_seq[-1].name, operator, value)
+        for field in reversed(field_seq[:-1]):
+            domain = Domain(field.name, 'any!' if self.compute_sudo else 'any', domain)
             if can_be_null and field.type == 'many2one' and not field.required:
                 domain |= Domain(field.name, '=', False)
         return domain
@@ -1131,18 +1127,18 @@ class Field(typing.Generic[T]):
         """
         if not column:
             # the column does not exist, create it
-            sql.create_column(model._cr, model._table, self.name, self.column_type[1], self.string)
+            sql.create_column(model.env.cr, model._table, self.name, self.column_type[1], self.string)
             return
         if column['udt_name'] == self.column_type[0]:
             return
         if column['is_nullable'] == 'NO':
-            sql.drop_not_null(model._cr, model._table, self.name)
+            sql.drop_not_null(model.env.cr, model._table, self.name)
         self._convert_db_column(model, column)
         column.clear()  # remove information, because it may no longer be valid
 
     def _convert_db_column(self, model: BaseModel, column: dict[str, typing.Any]):
         """ Convert the given database column to the type of the field. """
-        sql.convert_column(model._cr, model._table, self.name, self.column_type[1])
+        sql.convert_column(model.env.cr, model._table, self.name, self.column_type[1])
 
     def update_db_notnull(self, model: BaseModel, column: dict[str, typing.Any]):
         """ Add or remove the NOT NULL constraint on ``self``.
@@ -1176,7 +1172,7 @@ class Field(typing.Generic[T]):
                 )
 
         elif not self.required and has_notnull:
-            sql.drop_not_null(model._cr, model._table, self.name)
+            sql.drop_not_null(model.env.cr, model._table, self.name)
 
     def update_db_related(self, model: BaseModel) -> None:
         """ Compute a stored related field directly in SQL. """
@@ -1199,20 +1195,15 @@ class Field(typing.Generic[T]):
     # SQL generation methods
     #
 
-    def to_sql(self, model: BaseModel, alias: str, flush: bool = True) -> SQL:
+    def to_sql(self, model: BaseModel, alias: str) -> SQL:
         """ Return an :class:`SQL` object that represents the value of the given
         field from the given table alias.
 
         The query object is necessary for fields that need to add tables to the query.
-
-        When parameter ``flush`` is true, the method adds some metadata in the
-        result to make method :meth:`~odoo.api.Environment.execute_query` flush
-        the field before executing the query.
         """
         if not self.store or not self.column_type:
             raise ValueError(f"Cannot convert {self} to SQL because it is not stored")
-        field_to_flush = self if flush else None
-        sql_field = SQL.identifier(alias, self.name, to_flush=field_to_flush)
+        sql_field = SQL.identifier(alias, self.name, to_flush=self)
         if self.company_dependent:
             fallback = self.get_company_dependent_fallback(model)
             fallback = self.convert_to_column(self.convert_to_write(fallback, model), model)
@@ -1269,8 +1260,8 @@ class Field(typing.Generic[T]):
                 return v
 
         # support for SQL value
-        # TODO deprecate this usage
         if operator in SQL_OPERATORS and isinstance(value, SQL):
+            warnings.warn("Since 19.0, use Domain.custom(to_sql=lambda model, alias, query: SQL(...))", DeprecationWarning)
             return SQL("%s%s%s", sql_field, SQL_OPERATORS[operator], value)
 
         # nullability
@@ -1350,15 +1341,15 @@ class Field(typing.Generic[T]):
         # operator: any
         # Note: relational operators overwrite this function for a more specific
         # behaviour, here we check just the field against the subselect.
-        # Example usage: ('id', 'any', Query | SQL)
-        if operator in ('any', 'not any'):
+        # Example usage: ('id', 'any!', Query | SQL)
+        if operator in ('any!', 'not any!'):
             if isinstance(value, Query):
                 subselect = value.subselect()
             elif isinstance(value, SQL):
                 subselect = SQL("(%s)", value)
             else:
-                raise TypeError(f"condition_to_sql() operator 'any' accepts SQL or Query, got {value}")
-            sql_operator = SQL_OPERATORS["in" if operator == "any" else "not in"]
+                raise TypeError(f"condition_to_sql() operator 'any!' accepts SQL or Query, got {value}")
+            sql_operator = SQL_OPERATORS["in" if operator == "any!" else "not in"]
             return SQL("%s%s%s", sql_field, sql_operator, subselect)
 
         raise NotImplementedError(f"Invalid operator {operator!r} for SQL in domain term {(field_expr, operator, value)!r}")
@@ -1373,6 +1364,106 @@ class Field(typing.Generic[T]):
         ):
             return SQL('(%s IS NOT NULL AND %s)', SQL.identifier(alias, self.name), sql_expr)
         return sql_expr
+
+    ############################################################################
+    #
+    # Expressions and filtering of records
+    #
+
+    def expression_getter(self, field_expr: str) -> Callable[[BaseModel], typing.Any]:
+        """ Given some field expression (what you find in domain conditions),
+        return a function that returns the corresponding expression for a record::
+
+            field = record._fields['create_date']
+            get_value = field.expression_getter('create_date.month_number')
+            month_number = get_value(record)
+        """
+        if field_expr == self.name:
+            return self.__get__
+        raise ValueError(f"Expression not supported on {self}: {field_expr!r}")
+
+    def filter_function(self, records: M, field_expr: str, operator: str, value) -> Callable[[M], M]:
+        assert operator not in NEGATIVE_CONDITION_OPERATORS, "only positive operators are implemented"
+        getter = self.expression_getter(field_expr)
+        # assert not isinstance(value, (SQL, Query))
+
+        # -------------------------------------------------
+        # operator: in (equality)
+        if operator == 'in':
+            assert isinstance(value, COLLECTION_TYPES) and value, \
+                f"filter_function() 'in' operator expects a collection, not a {type(value)}"
+            if not isinstance(value, AbstractSet):
+                value = set(value)
+            if False in value or self.falsy_value in value:
+                if len(value) == 1:
+                    return lambda rec: not getter(rec)
+                return lambda rec: (val := getter(rec)) in value or not val
+            return lambda rec: getter(rec) in value
+
+        # -------------------------------------------------
+        # operator: like
+        if operator.endswith('like'):
+            # we may get a value which is not a string
+            if operator.endswith('ilike'):
+                # ilike uses unaccent and lower-case comparison
+                unaccent_python = records.env.registry.unaccent_python
+
+                def unaccent(x):
+                    return unaccent_python(str(x).lower()) if x else ''
+            else:
+                def unaccent(x):
+                    return str(x) if x else ''
+
+            # build a regex that matches the SQL-like expression
+            # note that '\' is used for escaping in SQL
+            def build_like_regex(value: str, exact: bool):
+                yield '^' if exact else '.*'
+                escaped = False
+                for char in value:
+                    if escaped:
+                        escaped = False
+                        yield re.escape(char)
+                    elif char == '\\':
+                        escaped = True
+                    elif char == '%':
+                        yield '.*'
+                    elif char == '_':
+                        yield '.'
+                    else:
+                        yield re.escape(char)
+                if exact:
+                    yield '$'
+                # no need to match r'.*' in else because we only use .match()
+
+            like_regex = re.compile("".join(build_like_regex(unaccent(value), "=" in operator)))
+            return lambda rec: like_regex.match(unaccent(getter(rec)))
+
+        # -------------------------------------------------
+        # operator: inequality
+        if pyop := PYTHON_INEQUALITY_OPERATOR.get(operator):
+            can_be_null = False
+            if (null_value := self.falsy_value) is not None:
+                value = value or null_value
+                can_be_null = (
+                    null_value < value if operator == '<' else
+                    null_value > value if operator == '>' else
+                    null_value <= value if operator == '<=' else
+                    null_value >= value  # operator == '>='
+                )
+
+            def check_inequality(rec):
+                rec_value = getter(rec)
+                try:
+                    if rec_value is False or rec_value is None:
+                        return can_be_null
+                    return pyop(rec_value, value)
+                except (ValueError, TypeError):
+                    # ignoring error, type mismatch
+                    return False
+            return check_inequality
+
+        # -------------------------------------------------
+        raise NotImplementedError(f"Invalid simple operator {operator!r}")
 
     ############################################################################
     #

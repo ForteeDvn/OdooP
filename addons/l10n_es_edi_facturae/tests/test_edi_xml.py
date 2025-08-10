@@ -201,8 +201,9 @@ class TestEdiFacturaeXmls(AccountTestInvoicingCommon):
         invoice = self.create_invoice(partner_id=self.partner_a.id, move_type='out_invoice', invoice_line_ids=[{'price_unit': 100.0, 'tax_ids': [self.tax.id]}])
         invoice.action_post()
         wizard = self.create_send_and_print(invoice)
-        wizard.action_send_and_print()
-        self.assertFalse(invoice.l10n_es_edi_facturae_xml_id)
+        # Expect a UserError if no certificate is configured
+        with self.assertRaises(UserError):
+            wizard.action_send_and_print()
 
     def test_tax_withheld(self):
         with freeze_time(self.frozen_today), \
@@ -317,12 +318,11 @@ class TestEdiFacturaeXmls(AccountTestInvoicingCommon):
 
     def test_import_multiple_invoices(self):
         with file_open("l10n_es_edi_facturae/tests/data/import_multiple_invoices.xml", "rt") as f:
-            imported_xml = lxml.etree.fromstring(f.read().encode())
+            content = f.read().encode()
 
-        moves = self.env['account.move'].create({'move_type': 'out_invoice'})
-        moves._import_invoice_facturae(moves, {'xml_tree': imported_xml})
-
-        moves += self.env['account.move'].search([('ref', '=', 'INV/2023/00006'), ('company_id', '=', self.company_data['company'].id)], limit=1)
+        attachment = self.env['ir.attachment'].create({'name': 'invoice.xml', 'raw': content})
+        sale_journal = self.company_data['default_journal_sale'].with_context(default_move_type='out_invoice')
+        moves = sale_journal._create_document_from_attachment(attachment.ids)
 
         currency = self.env['res.currency'].search([('name', '=', 'EUR')])
 
@@ -384,10 +384,11 @@ class TestEdiFacturaeXmls(AccountTestInvoicingCommon):
 
     def test_import_withheld_taxes(self):
         with file_open("l10n_es_edi_facturae/tests/data/import_withholding_invoice.xml", "rt") as f:
-            imported_xml = lxml.etree.fromstring(f.read().encode())
+            content = f.read().encode()
+        attachment = self.env['ir.attachment'].create({'name': 'invoice.xml', 'raw': content})
 
-        move = self.env['account.move'].create({'move_type': 'out_invoice'})
-        move._import_invoice_facturae(move, {'xml_tree': imported_xml})
+        sale_journal = self.company_data['default_journal_sale'].with_context(default_move_type='out_invoice')
+        move = sale_journal._create_document_from_attachment(attachment.ids)
 
         self.assertRecordValues(move, [
             {
@@ -452,3 +453,30 @@ class TestEdiFacturaeXmls(AccountTestInvoicingCommon):
         with file_open('l10n_es_edi_facturae/tests/data/expected_invoice_payment_means.xml', 'rt') as f:
             expected_xml = lxml.etree.fromstring(f.read().encode())
         self.assertXmlTreeEqual(lxml.etree.fromstring(generated_file), expected_xml)
+
+    def test_simplified_invoice(self):
+        """
+        Test that in the facturae xml uses the correct InvoiceDocumentType for simplified invoices
+        """
+
+        partner = self.env.ref('l10n_es.partner_simplified')
+        partner.vat = 'ESA12345674'
+        partner.country_id = self.env['res.country'].search([('code', '=', 'ES')])
+
+        # We need to patch dates and uuid to ensure the signature's consistency
+        with freeze_time(datetime(2023, 1, 1)):
+            invoice = self.create_invoice(
+                partner_id=partner.id,
+                move_type='out_invoice',
+                invoice_line_ids=[
+                    {'price_unit': 100.0, 'tax_ids': [self.tax.id]},
+                ],
+            )
+            invoice.action_post()
+            generated_file, errors = invoice._l10n_es_edi_facturae_render_facturae()
+            self.assertFalse(errors)
+            self.assertTrue(generated_file)
+
+            with file_open("l10n_es_edi_facturae/tests/data/expected_simplified_document.xml", "rt") as f:
+                expected_xml = lxml.etree.fromstring(f.read().encode())
+            self.assertXmlTreeEqual(lxml.etree.fromstring(generated_file), expected_xml)

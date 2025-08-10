@@ -27,7 +27,7 @@ dpkg-reconfigure locales
 # Aliases
 echo  "alias ll='ls -al'" | tee -a ~/.bashrc /home/pi/.bashrc
 echo  "alias odoo='sudo systemctl stop odoo; sudo -u odoo /usr/bin/python3 /home/pi/odoo/odoo-bin --config /home/pi/odoo.conf'" | tee -a ~/.bashrc /home/pi/.bashrc
-echo  "alias odoo_logs='less +F /var/log/odoo/odoo-server.log'" | tee -a ~/.bashrc /home/pi/.bashrc
+echo  "alias odoo_logs='less -R +F /var/log/odoo/odoo-server.log'" | tee -a ~/.bashrc /home/pi/.bashrc
 echo  "alias write_mode='sudo mount -o remount,rw / && sudo mount -o remount,rw /root_bypass_ramdisks'" | tee -a ~/.bashrc /home/pi/.bashrc
 echo  "alias odoo_conf='cat /home/pi/odoo.conf'" | tee -a ~/.bashrc /home/pi/.bashrc
 echo  "alias read_mode='sudo mount -o remount,ro / && sudo mount -o remount,ro /root_bypass_ramdisks'" | tee -a ~/.bashrc /home/pi/.bashrc
@@ -70,11 +70,12 @@ odoo_dev() {
   write_mode
   pwd=\$(pwd)
   cd /home/pi/odoo
-  sudo git config --global --add safe.directory /home/pi/odoo
-  sudo git remote add dev https://github.com/odoo-dev/odoo.git
-  sudo git fetch dev \$1 --depth=1 --prune
-  sudo git reset --hard FETCH_HEAD
-  sudo chown -R odoo:odoo /home/pi/odoo
+  sudo -u odoo git remote add dev https://github.com/odoo-dev/odoo.git
+  sudo -u odoo git fetch dev \$1 --depth=1 --prune
+  sudo -u odoo git reset --hard FETCH_HEAD
+  sudo -u odoo git branch -m \$1
+  sudo chroot /root_bypass_ramdisks /bin/bash -c \"export DEBIAN_FRONTEND=noninteractive && xargs apt-get -y -o Dpkg::Options::=\"--force-confdef\" -o Dpkg::Options::=\"--force-confold\" install < /home/pi/odoo/addons/iot_box_image/configuration/packages.txt\"
+  sudo -u odoo pip3 install -r /home/pi/odoo/addons/iot_box_image/configuration/requirements.txt --break-system-package
   cd \$pwd
 }
 
@@ -86,11 +87,12 @@ odoo_origin() {
   write_mode
   pwd=\$(pwd)
   cd /home/pi/odoo
-  sudo git config --global --add safe.directory /home/pi/odoo
-  sudo git remote set-url origin https://github.com/odoo/odoo.git  # ensure odoo repository
-  sudo git fetch origin \$1 --depth=1 --prune
-  sudo git reset --hard FETCH_HEAD
-  sudo chown -R odoo:odoo /home/pi/odoo
+  sudo -u odoo git remote set-url origin https://github.com/odoo/odoo.git  # ensure odoo repository
+  sudo -u odoo git fetch origin \$1 --depth=1 --prune
+  sudo -u odoo git reset --hard FETCH_HEAD
+  sudo -u odoo git branch -m \$1
+  sudo chroot /root_bypass_ramdisks /bin/bash -c \"export DEBIAN_FRONTEND=noninteractive && xargs apt-get -y -o Dpkg::Options::=\"--force-confdef\" -o Dpkg::Options::=\"--force-confold\" install < /home/pi/odoo/addons/iot_box_image/configuration/packages.txt\"
+  sudo -u odoo pip3 install -r /home/pi/odoo/addons/iot_box_image/configuration/requirements.txt --break-system-package
   cd \$pwd
 }
 
@@ -117,18 +119,18 @@ devtools() {
   case \"\$1\" in
     enable|disable)
       case \"\$2\" in
-        general|actions)
+        general|actions|longpolling)
           write_mode
           if ! grep -q '^\[devtools\]' /home/pi/odoo.conf; then
             sudo -u odoo bash -c \"printf '\n[devtools]\n' >> /home/pi/odoo.conf\"
           fi
           if [ \"\$1\" == \"disable\" ]; then
             value=\"\${3:-*}\" # Default to '*' if no action name is provided
-            devtools enable \"\$2\" # Remove action/general from conf to avoid duplicate keys
+            devtools enable \"\$2\" # Remove action/general/longpolling from conf to avoid duplicate keys
             write_mode
-            sudo -u odoo sed -i \"/^\[devtools\]/a\\\\\$2 = \$value\" /home/pi/odoo.conf
+            sudo sed -i \"/^\[devtools\]/a\\\\\$2 = \$value\" /home/pi/odoo.conf
           elif [ \"\$1\" == \"enable\" ]; then
-            sudo -u odoo sed -i \"/\[devtools\]/,/\[/{/\$2 =/d}\" /home/pi/odoo.conf
+            sudo sed -i \"/\[devtools\]/,/\[/{/\$2 =/d}\" /home/pi/odoo.conf
           fi
           read_mode
           ;;
@@ -176,20 +178,12 @@ rm /etc/nginx/sites-enabled/default
 
 pip3 install -r /home/pi/odoo/addons/iot_box_image/configuration/requirements.txt --break-system-package
 
-# Dowload MPD server and library for Six terminals
-wget 'https://nightly.odoo.com/master/iotbox/eftdvs' -P /usr/local/bin/
-chmod +x /usr/local/bin/eftdvs
-wget 'https://nightly.odoo.com/master/iotbox/eftapi.so' -P /usr/lib/
-
 # Create Odoo user for odoo service and disable password login
 adduser --disabled-password --gecos "" --shell /usr/sbin/nologin odoo
 
-# Replace pi user with odoo user in sudoers file: odoo user doesn't need to type its password to run sudo commands
-mv /etc/sudoers.d/010_pi-nopasswd /etc/sudoers.d/010_odoo-nopasswd
+# odoo user doesn't need to type its password to run sudo commands
+cp /etc/sudoers.d/010_pi-nopasswd /etc/sudoers.d/010_odoo-nopasswd
 sed -i 's/pi/odoo/g' /etc/sudoers.d/010_odoo-nopasswd
-
-# Allow "sudo" git commands even if Odoo directory is owned by odoo user
-git config --global --add safe.directory /home/pi/odoo
 
 # copy the odoo.conf file to the overwrite directory
 mv -v "/home/pi/odoo/addons/iot_box_image/configuration/odoo.conf" "/home/pi/"
@@ -228,6 +222,8 @@ systemctl disable hostapd.service
 systemctl disable cups-browsed.service
 systemctl enable labwc.service
 systemctl enable odoo.service
+systemctl enable odoo-led-manager.service
+systemctl enable odoo-ngrok.service
 
 # create dirs for ramdisks
 create_ramdisk_dir () {

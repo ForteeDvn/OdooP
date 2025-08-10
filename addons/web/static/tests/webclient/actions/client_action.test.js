@@ -149,6 +149,20 @@ test("can display client actions in Dialog, then as main destroys Dialog", async
     expect(".modal .test_client_action").toHaveCount(0);
 });
 
+test("dialog no header", async () => {
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction({
+        name: "Dialog Test",
+        target: "new",
+        tag: "__test__client__action__",
+        type: "ir.actions.client",
+        context: { header: false },
+    });
+
+    expect(".modal .test_client_action").toHaveCount(1);
+    expect(".modal-title").toHaveCount(0);
+});
+
 test("soft_reload will refresh data", async () => {
     onRpc("web_search_read", () => {
         expect.step("web_search_read");
@@ -276,6 +290,31 @@ test("ClientAction receives arbitrary props from doAction", async () => {
     await getService("action").doAction("SomeClientAction", {
         props: { division: "bell" },
     });
+});
+
+test("ClientAction with extractProps", async () => {
+    defineActions([
+        {
+            id: 128,
+            name: "My Client Action",
+            tag: "SomeClientAction",
+            type: "ir.actions.client",
+            params: {
+                my_prop: "coucou",
+            },
+        },
+    ]);
+    class ClientAction extends Component {
+        static template = xml`<div class="my_client_action" t-esc="props.myProp"/>`;
+        static props = ["*"];
+        static extractProps(action) {
+            return { myProp: action.params.my_prop };
+        }
+    }
+    actionRegistry.add("SomeClientAction", ClientAction);
+    await mountWithCleanup(WebClient);
+    await getService("action").doAction(128);
+    expect(".my_client_action").toHaveText("coucou");
 });
 
 test("test display_notification client action", async () => {

@@ -68,24 +68,48 @@ class DiscussChannelMember(models.Model):
         for member in self:
             member.agent_expertise_ids = member.livechat_member_history_ids.agent_expertise_ids
 
-    def _create_or_update_history(self, values_by_member=None):
-        if not values_by_member:
-            values_by_member = {}
-        member_without_history = self.filtered(lambda m: not m.livechat_member_history_ids)
-        self.env["im_livechat.channel.member.history"].create(
+    def _create_or_update_history(self, values_by_member):
+        members_without_history = self.filtered(lambda m: not m.livechat_member_history_ids)
+        history_domain = Domain.OR(
             [
-                {"member_id": member.id, **values_by_member.get(member, {})}
-                for member in member_without_history
+                [
+                    ("channel_id", "=", member.channel_id.id),
+                    ("partner_id", "=", member.partner_id.id)
+                    if member.partner_id
+                    else ("guest_id", "=", member.guest_id.id),
+                ]
+                for member in members_without_history
             ]
         )
-        for member in (self - member_without_history):
+        history_by_channel_persona = {}
+        for history in self.env["im_livechat.channel.member.history"].search_fetch(
+            history_domain, ["channel_id", "guest_id", "member_id", "partner_id"]
+        ):
+            persona = history.partner_id or history.guest_id
+            history_by_channel_persona[history.channel_id, persona] = history
+        to_create = members_without_history.filtered(
+            lambda m: (m.channel_id, m.partner_id or m.guest_id) not in history_by_channel_persona
+        )
+        self.env["im_livechat.channel.member.history"].create(
+            [{"member_id": member.id, **values_by_member[member]} for member in to_create]
+        )
+        for member in self - to_create:
+            persona = member.partner_id or member.guest_id
+            history = (
+                member.livechat_member_history_ids
+                or history_by_channel_persona[member.channel_id, persona]
+            )
+            if history.member_id != member:
+                values_by_member[member]["member_id"] = member.id
             if member in values_by_member:
-                member.livechat_member_history_ids.update(values_by_member[member])
+                history.write(values_by_member[member])
 
     def _inverse_livechat_member_type(self):
         # sudo - im_livechat.channel.member: creating/updating history following
         # "livechat_member_type" modification is acceptable.
-        self.sudo()._create_or_update_history()
+        self.sudo()._create_or_update_history(
+            {member: {"livechat_member_type": member.livechat_member_type} for member in self},
+        )
 
     def _inverse_chatbot_script_id(self):
         # sudo - im_livechat.channel.member: creating/updating history following
@@ -112,14 +136,19 @@ class DiscussChannelMember(models.Model):
         ])
         sessions_to_be_unpinned = members.filtered(lambda m: m.message_unread_counter == 0)
         sessions_to_be_unpinned.write({'unpin_dt': fields.Datetime.now()})
-        sessions_to_be_unpinned.channel_id.livechat_active = False
+        sessions_to_be_unpinned.channel_id.livechat_end_dt = fields.Datetime.now()
         for member in sessions_to_be_unpinned:
-            member._bus_send_store(
-                member.channel_id, {"close_chat_window": True, "is_pinned": False, "livechat_active": False}
-            )
+            Store(bus_channel=member._bus_channel()).add(
+                member.channel_id,
+                {
+                    "close_chat_window": True,
+                    "is_pinned": False,
+                    "livechat_end_dt": fields.Datetime.now(),
+                },
+            ).bus_send()
 
-    def _to_store_defaults(self):
-        return super()._to_store_defaults() + [
+    def _to_store_defaults(self, target):
+        return super()._to_store_defaults(target) + [
             Store.Attr(
                 "livechat_member_type",
                 predicate=lambda member: member.channel_id.channel_type == "livechat",
@@ -138,7 +167,7 @@ class DiscussChannelMember(models.Model):
                 *self.env["res.partner"]._get_store_livechat_username_fields(),
             ]
             if self.livechat_member_type == "visitor":
-                new_fields += ["offline_since"]
+                new_fields += ["offline_since", "email"]
             return new_fields
         return super()._get_store_partner_fields(fields)
 
@@ -156,10 +185,14 @@ class DiscussChannelMember(models.Model):
 
     def _get_rtc_invite_members_domain(self, *a, **kw):
         domain = super()._get_rtc_invite_members_domain(*a, **kw)
-        chatbot = self.channel_id.chatbot_current_step_id.chatbot_script_id
-        if self.channel_id.channel_type == "livechat" and chatbot:
-            domain &= Domain("partner_id", "!=", chatbot.operator_partner_id.id)
+        if self.channel_id.channel_type == "livechat":
+            domain &= Domain("partner_id", "not in", self._get_excluded_rtc_members_partner_ids())
         return domain
+
+    def _get_excluded_rtc_members_partner_ids(self):
+        chatbot = self.channel_id.chatbot_current_step_id.chatbot_script_id
+        excluded_partner_ids = [chatbot.operator_partner_id.id] if chatbot else []
+        return excluded_partner_ids
 
     def _get_html_link_title(self):
         if self.channel_id.channel_type == "livechat" and self.partner_id.user_livechat_username:

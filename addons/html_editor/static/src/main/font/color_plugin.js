@@ -1,6 +1,7 @@
 import { Plugin } from "@html_editor/plugin";
 import {
     BG_CLASSES_REGEX,
+    COLOR_COMBINATION_CLASSES_REGEX,
     hasAnyNodesColor,
     hasColor,
     TEXT_CLASSES_REGEX,
@@ -17,15 +18,10 @@ import {
 import { closestElement, descendants, selectElements } from "@html_editor/utils/dom_traversal";
 import { reactive } from "@odoo/owl";
 import { _t } from "@web/core/l10n/translation";
-import {
-    isColorGradient,
-    isCSSColor,
-    RGBA_REGEX,
-    rgbaToHex,
-    COLOR_COMBINATION_CLASSES_REGEX,
-} from "@web/core/utils/colors";
+import { isColorGradient, isCSSColor, RGBA_REGEX, rgbaToHex } from "@web/core/utils/colors";
 import { ColorSelector } from "./color_selector";
 import { backgroundImageCssToParts, backgroundImagePartsToCss } from "@html_editor/utils/image";
+import { isHtmlContentSupported } from "@html_editor/core/selection_plugin";
 
 const RGBA_OPACITY = 0.6;
 const HEX_OPACITY = "99";
@@ -52,15 +48,18 @@ export class ColorPlugin extends Plugin {
             {
                 id: "applyColor",
                 run: this.applyColor.bind(this),
+                isAvailable: isHtmlContentSupported,
             },
         ],
         toolbar_items: [
             {
                 id: "forecolor",
                 groupId: "decoration",
+                namespaces: ["compact", "expanded"],
                 description: _t("Apply Font Color"),
                 Component: ColorSelector,
                 props: this.getPropsForColorSelector("foreground"),
+                isAvailable: isHtmlContentSupported,
             },
             {
                 id: "backcolor",
@@ -68,12 +67,13 @@ export class ColorPlugin extends Plugin {
                 description: _t("Apply Background Color"),
                 Component: ColorSelector,
                 props: this.getPropsForColorSelector("background"),
+                isAvailable: isHtmlContentSupported,
             },
         ],
 
         /** Handlers */
         selectionchange_handlers: this.updateSelectedColor.bind(this),
-        remove_format_handlers: this.removeAllColor.bind(this),
+        remove_all_formats_handlers: this.removeAllColor.bind(this),
         color_combination_getters: getColorCombinationFromClass,
 
         /** Overridables */
@@ -217,7 +217,12 @@ export class ColorPlugin extends Plugin {
                 const hasAnySelectedNodeColor = (mode) => {
                     const nodes = this.dependencies.selection
                         .getTargetedNodes()
-                        .filter((n) => isTextNode(n) || n.classList.contains("o_selected_td"));
+                        .filter(
+                            (n) =>
+                                isTextNode(n) ||
+                                (mode === "backgroundColor" &&
+                                    n.classList.contains("o_selected_td"))
+                        );
                     return hasAnyNodesColor(nodes, mode);
                 };
                 while (hasAnySelectedNodeColor(mode) && max > 0) {
@@ -284,17 +289,29 @@ export class ColorPlugin extends Plugin {
             }
         }
 
+        const findTopMostDecoration = (current) => {
+            const decoration = closestElement(current.parentNode, "s, u");
+            return decoration?.textContent === current.textContent
+                ? findTopMostDecoration(decoration)
+                : current;
+        };
+
         const hexColor = rgbaToHex(color).toLowerCase();
-        const selectedNodes = targetedNodes.filter((node) => {
-            if (mode === "backgroundColor" && color) {
-                return !closestElement(node, "table.o_selected_table");
-            }
-            const li = closestElement(node, "li");
-            if (li && color && this.dependencies.selection.areNodeContentsFullySelected(li)) {
-                return rgbaToHex(li.style.color).toLowerCase() !== hexColor;
-            }
-            return true;
-        });
+        const selectedNodes = targetedNodes
+            .filter((node) => {
+                if (mode === "backgroundColor" && color) {
+                    return !closestElement(node, "table.o_selected_table");
+                }
+                if (closestElement(node).classList.contains("o_default_color")) {
+                    return false;
+                }
+                const li = closestElement(node, "li");
+                if (li && color && this.dependencies.selection.areNodeContentsFullySelected(li)) {
+                    return rgbaToHex(li.style.color).toLowerCase() !== hexColor;
+                }
+                return true;
+            })
+            .map((node) => findTopMostDecoration(node));
 
         const targetedFieldNodes = new Set(
             this.dependencies.selection
@@ -419,10 +436,6 @@ export class ColorPlugin extends Plugin {
         // Color the selected <font>s and remove uncolored fonts.
         const fontsSet = new Set(fonts);
         for (const font of fontsSet) {
-            const closestLI = closestElement(font, "li");
-            if (font && color === "" && closestLI?.style.color) {
-                color = "initial";
-            }
             this.colorElement(font, color, mode);
             if (
                 !hasColor(font, "color") &&
@@ -469,19 +482,31 @@ export class ColorPlugin extends Plugin {
         if (color.startsWith("o_cc")) {
             parts = backgroundImageCssToParts(element.style["background-image"]);
             element.classList.remove(...COLOR_COMBINATION_CLASSES);
-            element.classList.add(color);
-            setBackgroundImageAndOverride(element, element.style["background-image"]);
-            this.fixColorCombination(element);
+            element.classList.add("o_cc", color);
+
+            const hasBackgroundColor = !!getComputedStyle(element).backgroundColor;
+            const hasGradient = getComputedStyle(element).backgroundImage.includes("-gradient");
+            const backgroundImage = element.style["background-image"];
+            // Override gradient background image if coming from css rather than inline style.
+            if (hasBackgroundColor && hasGradient && !backgroundImage) {
+                element.style.backgroundImage = "none";
+            }
+            this.fixColorCombination(element, color);
             return;
         }
 
         if (mode === "backgroundColor") {
             if (!color) {
-                element.classList.remove(...COLOR_COMBINATION_CLASSES);
+                element.classList.remove("o_cc", ...COLOR_COMBINATION_CLASSES);
             }
+            const hasGradient = getComputedStyle(element).backgroundImage.includes("-gradient");
             delete parts.gradient;
-            const newBackgroundImage = backgroundImagePartsToCss(parts);
-            setBackgroundImageAndOverride(element, newBackgroundImage);
+            let newBackgroundImage = backgroundImagePartsToCss(parts);
+            // we override the bg image if the new bg image is empty, but the previous one is a gradient.
+            if (hasGradient && !newBackgroundImage) {
+                newBackgroundImage = "none";
+            }
+            element.style.backgroundImage = newBackgroundImage;
             element.style["background-color"] = "";
         }
 
@@ -509,9 +534,11 @@ export class ColorPlugin extends Plugin {
                 backgroundImagePartsToCss(parts)
             );
         } else {
+            // Change camelCase to kebab-case.
+            mode = mode.replace("backgroundColor", "background-color");
             this.delegateTo("apply_style", element, mode, color);
         }
-        this.fixColorCombination(element);
+        this.fixColorCombination(element, color);
     }
     /**
      * There is a limitation with css. The defining a background image and a
@@ -523,14 +550,14 @@ export class ColorPlugin extends Plugin {
      * so that setting an image in the background-image property will not
      * override the gradient.
      */
-    fixColorCombination(element) {
+    fixColorCombination(element, color) {
         const parts = backgroundImageCssToParts(element.style["background-image"]);
         const hasBackgroundColor =
             element.style["background-color"] ||
             !!element.className.match(/\bbg-/) ||
             parts.gradient;
 
-        if (!hasBackgroundColor) {
+        if (!hasBackgroundColor && (isColorGradient(color) || color.startsWith("o_cc"))) {
             element.style["background-image"] = "";
             parts.gradient = backgroundImageCssToParts(
                 // Compute the style from o_cc class.
@@ -570,16 +597,7 @@ function removePresetGradient(element) {
     } else {
         delete parts.gradient;
         const withoutGradient = backgroundImagePartsToCss(parts);
-        element.style["background-image"] = styleWithoutGradient === "none" ? "" : withoutGradient;
-    }
-}
-
-function setBackgroundImageAndOverride(el, backgroundImage) {
-    const isNone = !backgroundImage || backgroundImage === "none";
-    el.style.backgroundImage = isNone ? "" : backgroundImage;
-    // If the current background image is empty but the inherited one isn't
-    // force the background image to override the inherited one.
-    if (isNone && getComputedStyle(el).backgroundImage !== "none") {
-        el.style.backgroundImage = "none";
+        element.style["background-image"] =
+            styleWithoutGradient.backgroundImage === "none" ? "" : withoutGradient;
     }
 }

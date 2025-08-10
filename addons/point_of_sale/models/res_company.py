@@ -1,8 +1,6 @@
-# -*- coding: utf-8 -*-
-
 from odoo import api, models, fields, _
 from odoo.exceptions import ValidationError
-from odoo.osv import expression
+from odoo.fields import Domain
 
 
 class ResCompany(models.Model):
@@ -31,11 +29,11 @@ class ResCompany(models.Model):
         required=True)
 
     @api.model
-    def _load_pos_data_domain(self, data):
-        return [('id', '=', data['pos.config'][0]['company_id'])]
+    def _load_pos_data_domain(self, data, config):
+        return [('id', '=', config.company_id.id)]
 
     @api.model
-    def _load_pos_data_fields(self, config_id):
+    def _load_pos_data_fields(self, config):
         return [
             'id', 'currency_id', 'email', 'website', 'company_registry', 'vat', 'name', 'phone', 'partner_id',
             'country_id', 'state_id', 'tax_calculation_rounding_method', 'nomenclature_id', 'point_of_sale_use_ticket_qr_code',
@@ -54,17 +52,15 @@ class ResCompany(models.Model):
             record = record.with_context(ignore_exceptions=True)
             fiscal_lock_date = max(record.user_fiscalyear_lock_date, record.user_hard_lock_date)
             sessions_in_period = pos_session_model.search(
-                [
-                    ("company_id", "child_of", record.id),
-                    ("state", "!=", "closed"),
-                    *expression.OR([
-                        [("start_at", "<=", fiscal_lock_date)],
-                        [("start_at", "<=", record.user_tax_lock_date)],
-                        # The `config_id.journal_id.type` is either 'sale' or 'misc'
-                        [("config_id.journal_id.type", "=", 'sale'),
-                         ("start_at", "<=", record.user_sale_lock_date)],
-                    ])
-                ]
+                Domain("company_id", "child_of", record.id)
+                & Domain("state", "!=", "closed")
+                & Domain.OR((
+                    Domain("start_at", "<=", fiscal_lock_date),
+                    Domain("start_at", "<=", record.user_tax_lock_date),
+                    # The `config_id.journal_id.type` is either 'sale' or 'misc'
+                    Domain("config_id.journal_id.type", "=", 'sale')
+                        & Domain("start_at", "<=", record.user_sale_lock_date),
+                ))
             )
             if sessions_in_period:
                 sessions_str = ', '.join(sessions_in_period.mapped('name'))

@@ -27,15 +27,8 @@ export class AvatarCardResourcePopover extends AvatarCardPopover {
     }
 
     async onWillStart() {
-        try {
-            [this.record] = await this.orm.read(this.props.recordModel, [this.props.id], this.fieldNames);
-            await Promise.all(this.loadAdditionalData());
-        } catch (err) {
-            if (err.message === "Component is destroyed") {
-                return;
-            }
-            throw err;
-        }
+        [this.record] = await this.orm.call(this.props.recordModel, 'get_avatar_card_data', [[this.props.id], this.fieldNames], {});
+        await Promise.all(this.loadAdditionalData());
     }
 
     loadAdditionalData() {
@@ -44,10 +37,11 @@ export class AvatarCardResourcePopover extends AvatarCardPopover {
     }
 
     get fieldNames() {
-        const excludedFields = new Set(["partner_id"]);
-        return super.fieldNames
-            .concat(["user_id", "resource_type"])
-            .filter((field) => !excludedFields.has(field));
+        return ["email", "im_status", "name", "phone", "resource_type", "share", "user_id"];
+    }
+
+    get name() {
+        return this.record.name;
     }
 
     get email() {

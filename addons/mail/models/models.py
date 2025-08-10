@@ -20,12 +20,70 @@ class Base(models.AbstractModel):
     _inherit = 'base'
     _mail_defaults_to_email = False
 
+    # ------------------------------------------------------------
+    # ORM
+    # ------------------------------------------------------------
+
     def _valid_field_parameter(self, field, name):
         # allow tracking on abstract models; see also 'mail.thread'
         return (
             name == 'tracking' and self._abstract
             or super()._valid_field_parameter(field, name)
         )
+
+    def with_user(self, user):
+        """Override to ensure the guest context is removed as the target user in a with_user should
+        never be considered as being the guest of the outside env."""
+        return super().with_user(user).with_context(guest=None)
+
+    # ------------------------------------------------------------
+    # CRUD
+    # ------------------------------------------------------------
+
+    def unlink(self):
+        # Override unlink to delete records activities through (res_model, res_id)
+        record_ids = self.ids if (not self._abstract and not self._transient) else []
+        result = super().unlink()
+        if record_ids:
+            self.env['mail.activity'].with_context(active_test=False).sudo().search(
+                [('res_model', '=', self._name), ('res_id', 'in', record_ids)]
+            ).unlink()
+        return result
+
+    # ------------------------------------------------------------
+    # CHECK ACCESS
+    # ------------------------------------------------------------
+
+    def _mail_get_operation_for_mail_message_operation(self, message_operation):
+        """ Give document permission based on mail.message check permission.
+        This is used when no other checks already granted permission (e.g.
+        being notified, being author, ...). """
+        valid_operations = {'read', 'write', 'unlink', 'create'}
+        if message_operation not in valid_operations:
+            raise ValueError('Invalid message operation, should be a valid ORM operation type')
+        mail_post_access = getattr(self, '_mail_post_access', 'write')
+        if mail_post_access not in valid_operations:
+            raise ValueError('Invalid _mail_post_access, should be a valid ORM operation type')
+
+        if message_operation == 'read':
+            check_access = 'read'
+        elif message_operation == 'create':
+            check_access = mail_post_access
+        else:
+            check_access = 'write'
+        return dict.fromkeys(self, check_access)
+
+    def _mail_group_by_operation_for_mail_message_operation(self, message_operation):
+        """ Globally reverse result of '_mail_get_operation_for_mail_message_operation'
+        aka return documents for a given access to check on them. """
+        document_operations = self._mail_get_operation_for_mail_message_operation(message_operation)
+        operation_documents = defaultdict(lambda: self.env[self._name])
+        for record, record_operation in document_operations.items():
+            operation_documents[record_operation] += record
+        # force prefetch in a post-loop as recordset concatenation may lose it
+        for operation, records in operation_documents.items():
+            records = records.with_prefetch(self.ids)
+        return operation_documents
 
     # ------------------------------------------------------------
     # FIELDS HELPERS
@@ -184,8 +242,32 @@ class Base(models.AbstractModel):
         for col_name, _sequence in fields_track_info:
             if col_name not in initial_values:
                 continue
-            initial_value, new_value = initial_values[col_name], self[col_name]
+            initial_value = initial_values[col_name]
+            new_value = (
+                # get the properties definition with the value
+                # (not just the dict with the value)
+                field.convert_to_read(self[col_name], self)
+                if (field := self._fields[col_name]).type == 'properties'
+                else self[col_name]
+            )
             if new_value == initial_value or (not new_value and not initial_value):  # because browse null != False
+                continue
+
+            if self._fields[col_name].type == "properties":
+                definition_record_field = self._fields[col_name].definition_record
+                if self[definition_record_field] == initial_values[definition_record_field]:
+                    # track the change only if the parent changed
+                    continue
+
+                updated.add(col_name)
+                tracking_value_ids.extend(
+                    [0, 0, self.env['mail.tracking.value']._create_tracking_values_property(
+                        property_, col_name, tracked_fields[col_name], self,
+                    )]
+                    # Show the properties in the same order as in the definition
+                    for property_ in initial_value[::-1]
+                    if property_['type'] not in ('separator', 'html') and property_.get('value')
+                )
                 continue
 
             updated.add(col_name)
@@ -200,7 +282,8 @@ class Base(models.AbstractModel):
 
     def _mail_track_order_fields(self, tracked_fields):
         """ Order tracking, based on sequence found on field definition. When
-        having several identical sequences, field name is used. """
+        having several identical sequences, properties are added after,
+        and then field name is used. """
         fields_track_info = [
             (col_name, self._mail_track_get_field_sequence(col_name))
             for col_name in tracked_fields.keys()
@@ -209,7 +292,11 @@ class Base(models.AbstractModel):
         # order by name). Model order being id DESC (aka: first insert -> last
         # displayed) insert should be done by descending sequence then descending
         # name.
-        fields_track_info.sort(key=lambda item: (item[1], item[0]), reverse=True)
+        fields_track_info.sort(key=lambda item: (
+            item[1],
+            tracked_fields[item[0]]['type'] != 'properties',
+            item[0],
+        ), reverse=True)
         return fields_track_info
 
     def _mail_track_get_field_sequence(self, fname):
@@ -218,13 +305,19 @@ class Base(models.AbstractModel):
         are still supported; old naming 'track_sequence' also. """
         if fname not in self._fields:
             return 100
-        sequence = getattr(
-            self._fields[fname], 'tracking',
-            getattr(self._fields[fname], 'track_sequence', 100)
-        )
-        if sequence is True:
-            sequence = 100
-        return sequence
+
+        def get_field_sequence(fname):
+            return getattr(
+                self._fields[fname], 'tracking',
+                getattr(self._fields[fname], 'track_sequence', True)
+            )
+
+        sequence = get_field_sequence(fname)
+        if self._fields[fname].type == 'properties' and sequence is True:
+            # default properties sequence is after the definition record
+            parent_sequence = get_field_sequence(self._fields[fname].definition_record)
+            return 100 if parent_sequence is True else parent_sequence
+        return 100 if sequence is True else sequence
 
     def _message_add_default_recipients(self):
         """ Generic implementation for finding default recipient to mail on
@@ -787,7 +880,7 @@ class Base(models.AbstractModel):
         if isinstance(field_value, models.Model):
             return ' '.join((value.display_name or '') for value in field_value)
         if any(isinstance(value, datetime) for value in field_value):
-            tz = self._mail_get_timezone()
+            tz = (self and self._mail_get_timezone()) or self.env.user.tz or 'UTC'
             return ' '.join([f"{tools.format_datetime(self.env, value, tz=tz)} {tz}"
                              for value in field_value if value and isinstance(value, datetime)])
         # find last field / last model when having chained fields
@@ -808,14 +901,12 @@ class Base(models.AbstractModel):
         return ' '.join(str(value if value is not False and value is not None else '') for value in field_value)
 
     def _mail_get_timezone(self):
-        """To be override to get desired timezone of the model
+        """To be overridden to get desired timezone of the model.
 
         :returns: selected timezone (e.g. 'UTC' or 'Asia/Kolkata')
         """
-        if self:
-            self.ensure_one()
-        tz = self.env.user.tz or 'UTC'
-        for tz_field in ('date_tz', 'tz', 'timezone'):
-            if tz_field in self:
-                tz = self[tz_field] or tz
-        return tz
+        self.ensure_one()
+        return next(filter(
+            None,
+            (self[tz_field] for tz_field in ('date_tz', 'tz', 'timezone') if tz_field in self)
+        ), None)

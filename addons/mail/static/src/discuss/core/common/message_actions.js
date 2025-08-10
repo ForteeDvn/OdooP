@@ -1,10 +1,10 @@
 import { messageActionsRegistry } from "@mail/core/common/message_actions";
-import { createDocumentFragmentFromContent } from "@mail/utils/common/html";
 
 import { toRaw } from "@odoo/owl";
 
 import { _t } from "@web/core/l10n/translation";
 import { rpc } from "@web/core/network/rpc";
+import { createDocumentFragmentFromContent } from "@web/core/utils/html";
 import { patch } from "@web/core/utils/patch";
 
 messageActionsRegistry.add("set-new-message-separator", {
@@ -15,13 +15,14 @@ messageActionsRegistry.add("set-new-message-separator", {
             thread &&
             thread.selfMember &&
             thread.eq(component.message.thread) &&
-            !component.message.hasNewMessageSeparator
+            !component.message.hasNewMessageSeparator &&
+            component.message.persistent
         );
     },
     icon: "fa fa-eye-slash",
-    title: _t("Mark as Unread"),
+    name: _t("Mark as Unread"),
     /** @param {import("@mail/core/common/message").Message} component */
-    onClick: (component) => {
+    onSelected: (component) => {
         const message = toRaw(component.message);
         const selfMember = message.thread?.selfMember;
         if (selfMember) {
@@ -41,7 +42,7 @@ const editAction = messageActionsRegistry.get("edit");
 
 patch(editAction, {
     /** @param {import("@mail/core/common/message").Message} component */
-    onClick(component) {
+    onSelected(component) {
         const doc = createDocumentFragmentFromContent(component.message.body);
         const mentionedChannelElements = doc.querySelectorAll(".o_channel_redirect");
         component.message.mentionedChannelPromises = Array.from(mentionedChannelElements)
@@ -52,6 +53,6 @@ patch(editAction, {
                     model: el.dataset.oeModel,
                 })
             );
-        return super.onClick(component);
+        return super.onSelected(component);
     },
 });

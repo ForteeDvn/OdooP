@@ -3,7 +3,7 @@
 from odoo.service.common import exp_version
 from odoo import http, _
 from odoo.http import request
-from odoo.osv import expression
+from odoo.fields import Domain
 from odoo.tools import float_round, py_to_js_locale, SQL
 from odoo.tools.image import image_data_uri
 
@@ -52,9 +52,23 @@ class HrAttendance(http.Controller):
 
     @staticmethod
     def _get_geoip_response(mode, latitude=False, longitude=False):
+        # First try to reverse lookup the country and city through coordinates
+        if latitude and longitude:
+            geo_obj = request.env['base.geocoder']
+            location_request = geo_obj._call_openstreetmap_reverse(latitude, longitude)
+            if location_request and location_request.get('display_name'):
+                location = location_request.get('display_name')
+            else:
+                location = _('Unknown')
+        else:
+            city = request.geoip.city.name
+            country = request.geoip.country.name
+            if city and country:
+                location = f"{city}, {country}"
+            else:
+                location = _('Unknown')
         return {
-            'city': request.geoip.city.name or _('Unknown'),
-            'country_name': request.geoip.country.name or request.geoip.continent.name or _('Unknown'),
+            'location': location,
             'latitude': latitude or request.geoip.location.latitude or False,
             'longitude': longitude or request.geoip.location.longitude or False,
             'ip_address': request.geoip.ip,
@@ -74,6 +88,43 @@ class HrAttendance(http.Controller):
         else:
             return request.not_found()
 
+    @http.route('/hr_attendance/get_employees_without_badge', type='jsonrpc', auth='public')
+    def get_employees_without_badge(self, token, name=None, limit=20):
+        """Fetch only employees without a badge (barcode)."""
+        company = self._get_company(token)
+        if company:
+            domain = Domain([('barcode', '=', False), ('company_id', '=', company.id)])
+            if name:
+                domain = Domain.AND([domain, [('name', 'ilike', name)]])
+            employee_list = request.env['hr.employee'].search_read(
+                domain,
+                ['id', 'name'],
+                limit=limit,
+            )
+            return {'status': 'success', 'employees': employee_list}
+        return {}
+
+    @http.route('/hr_attendance/set_badge', type='jsonrpc', auth='public')
+    def set_badge(self, employee_id, badge, token):
+        company = self._get_company(token)
+        if company:
+            employee = request.env['hr.employee'].browse(employee_id)
+            if employee:
+                employee.write({'barcode': badge})
+                return {'status': 'success'}
+        return {}
+
+    @http.route('/hr_attendance/create_employee', type='jsonrpc', auth='public')
+    def create_employee(self, name, token):
+        company = self._get_company(token)
+        if company:
+            request.env["hr.employee"].create({
+                "name": name,
+                "company_id": company.id,
+            })
+            return True
+        return False
+
     @http.route('/hr_attendance/kiosk_keepalive', auth='user', type='jsonrpc')
     def kiosk_keepalive(self):
         request.session.touch()
@@ -85,13 +136,16 @@ class HrAttendance(http.Controller):
         if not company:
             return request.not_found()
         else:
-            department_list = [{'id': dep["id"],
-                                 'name': dep["name"],
-                                 'count': dep["total_employee"]
-                                 } for dep in request.env['hr.department'].sudo().search_read(domain=[('company_id', '=', company.id)],
-                                                                                              fields=["id",
-                                                                                                      "name",
-                                                                                                      "total_employee"])]
+            department_list = [
+                {"id": dep["id"], "name": dep["name"], "count": dep["total_employee"]}
+                for dep in request.env["hr.department"]
+                .with_context(allowed_company_ids=[company.id])
+                .sudo()
+                .search_read(
+                    domain=[("company_id", "=", company.id)],
+                    fields=["id", "name", "total_employee"],
+                )
+            ]
             has_password = self.has_password()
             if not from_trial_mode and has_password:
                 request.session.logout(keep_db=True)
@@ -150,7 +204,7 @@ class HrAttendance(http.Controller):
     def employees_infos(self, token, limit, offset, domain):
         company = self._get_company(token)
         if company:
-            domain = expression.AND([domain, [('company_id', '=', company.id)]])
+            domain = Domain(domain) & Domain('company_id', '=', company.id)
             employees = request.env['hr.employee'].sudo().search_fetch(domain, ['id', 'display_name', 'job_id'],
                 limit=limit, offset=offset, order="name, id")
             employees_data = [{
@@ -190,22 +244,6 @@ class HrAttendance(http.Controller):
                  LIMIT 1
                 ''', user_id=request.env.user.id))
         return bool(request.env.cr.fetchone()[0])
-
-    @http.route('/hr_attendance/is_fresh_db', type="jsonrpc", auth="public")
-    def is_fresh_db(self, token):
-        company = self._get_company(token)
-        if company:
-            users = request.env['res.users'].sudo().search([])
-            return len(users) == 1 and not users[0].employee_id.barcode
-        return False
-
-    @http.route('/hr_attendance/set_user_barcode', type="jsonrpc", auth="public")
-    def set_user_barcode(self, token, barcode):
-        company = self._get_company(token)
-        if company and self.is_fresh_db(token):
-            request.env.user.employee_id.barcode = barcode
-            return True
-        return False
 
     @http.route('/hr_attendance/set_settings', type="jsonrpc", auth="public")
     def set_attendance_settings(self, token, mode):

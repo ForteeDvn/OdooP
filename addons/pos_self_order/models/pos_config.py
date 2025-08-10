@@ -1,9 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import uuid
 import base64
+import zipfile
+import qrcode
+import qrcode.image.svg
+from io import BytesIO
 from os.path import join as opj
 from typing import Optional, List, Dict
-from werkzeug.urls import url_quote
+from urllib.parse import unquote
 from odoo.exceptions import UserError, ValidationError, AccessError
 
 from odoo import api, fields, models, _, service
@@ -99,17 +103,17 @@ class PosConfig(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        self._prepare_self_order_splash_screen(vals_list)
+        self._prepare_self_order_splash_screen(vals_list, is_new=True)
         pos_config_ids = super().create(vals_list)
+        pos_config_ids._ensure_public_attachments()
         pos_config_ids._prepare_self_order_custom_btn()
         return pos_config_ids
 
     @api.model
-    def _prepare_self_order_splash_screen(self, vals_list):
+    def _prepare_self_order_splash_screen(self, vals_list, is_new=False):
         def read_image_datas(image_name):
             with file_open(opj("pos_self_order/static/img", image_name), "rb") as f:
                 return base64.b64encode(f.read())
-
         for vals in vals_list:
             if not vals.get('self_ordering_mode'):
                 return True
@@ -122,7 +126,7 @@ class PosConfig(models.Model):
                     'type': 'binary',
                 }) for image_name in ['landing_01.jpg', 'landing_02.jpg', 'landing_03.jpg']]
 
-            if not vals.get('self_ordering_image_background_ids'):
+            if is_new and not vals.get('self_ordering_image_background_ids'):
                 vals['self_ordering_image_background_ids'] = [(0, 0, {
                     'name': "background.jpg",
                     'datas': read_image_datas("kiosk_background.jpg"),
@@ -148,7 +152,6 @@ class PosConfig(models.Model):
 
     def write(self, vals):
         self._prepare_self_order_splash_screen([vals])
-
         for record in self:
             if vals.get('self_ordering_mode') == 'kiosk' or (vals.get('pos_self_ordering_mode') == 'mobile' and vals.get('pos_self_ordering_service_mode') == 'counter'):
                 vals['self_ordering_pay_after'] = 'each'
@@ -163,8 +166,13 @@ class PosConfig(models.Model):
                 vals['self_ordering_service_mode'] = 'table'
 
         res = super().write(vals)
+        self._ensure_public_attachments()
         self._prepare_self_order_custom_btn()
         return res
+
+    def _ensure_public_attachments(self):
+        self.self_ordering_image_background_ids.write({"public": True})
+        self.self_ordering_image_home_ids.write({"public": True})
 
     @api.depends("module_pos_restaurant")
     def _compute_self_order(self):
@@ -276,48 +284,53 @@ class PosConfig(models.Model):
     def _load_self_data_models(self):
         return ['pos.session', 'pos.preset', 'resource.calendar.attendance', 'pos.order', 'pos.order.line', 'pos.payment', 'pos.payment.method', 'res.partner',
             'res.currency', 'pos.category', 'product.template', 'product.product', 'product.combo', 'product.combo.item', 'res.company', 'account.tax',
-            'account.tax.group', 'pos.printer', 'res.country', 'product.pricelist', 'product.pricelist.item', 'account.fiscal.position',
-            'res.lang', 'product.attribute', 'product.attribute.custom.value', 'product.template.attribute.line', 'product.template.attribute.value',
+            'account.tax.group', 'pos.printer', 'res.country', 'product.category', 'product.pricelist', 'product.pricelist.item', 'account.fiscal.position',
+            'res.lang', 'product.attribute', 'product.attribute.custom.value', 'product.template.attribute.line', 'product.template.attribute.value', 'product.tag',
             'decimal.precision', 'uom.uom', 'pos.printer', 'pos_self_order.custom_link', 'restaurant.floor', 'restaurant.table', 'account.cash.rounding',
             'res.country', 'res.country.state', 'mail.template']
 
-    def load_self_data(self):
-        # Init our first record, in case of self_order is pos_config
-        config_fields = self._load_pos_self_data_fields(self.id)
-        response = {
-            'pos.config': self.env['pos.config'].search_read([('id', '=', self.id)], config_fields, load=False),
-        }
-        response['pos.config'][0]['_self_ordering_image_home_ids'] = self._get_self_ordering_attachment(self.self_ordering_image_home_ids)
-        response['pos.config'][0]['_self_ordering_image_background_ids'] = self._get_self_ordering_attachment(self.self_ordering_image_background_ids)
-        response['pos.config'][0]['_pos_special_products_ids'] = self._get_special_products().ids
-        response["pos.config"][0]["_self_ordering_style"] = {
-            "primaryBgColor": self.env.company.email_secondary_color,
-            "primaryTextColor": self.env.company.email_primary_color,
-        }
-        self.env['pos.session']._load_pos_data_relations('pos.config', response)
+    @api.model
+    def _load_pos_self_data_domain(self, data, config):
+        return [('id', '=', config.id)]
 
-        # Classic data loading
+    @api.model
+    def _load_pos_self_data_read(self, records, config):
+        read_records = super()._load_pos_data_read(records, config)
+        if not read_records:
+            return read_records
+        record = read_records[0]
+        record['_self_ordering_image_home_ids'] = config.self_ordering_image_home_ids.ids
+        record['_self_ordering_image_background_ids'] = config.self_ordering_image_background_ids.ids
+        record['_pos_special_products_ids'] = config._get_special_products().ids
+        record['_self_ordering_style'] = {
+            'primaryBgColor': self.env.company.email_secondary_color,
+            'primaryTextColor': self.env.company.email_primary_color,
+        }
+        record['_self_order_pos'] = True
+        return read_records
+
+    def load_self_data(self):
+        response = {}
+        response['pos.config'] = self.env['pos.config']._load_pos_self_data_search_read(response, self)
+
         for model in self._load_self_data_models():
             try:
-                response[model] = self.env[model]._post_read_pos_self_data(self.env[model]._load_pos_self_data(response))
-                self.env['pos.session']._load_pos_data_relations(model, response)
+                response[model] = self.env[model]._load_pos_self_data_search_read(response, self)
             except AccessError:
-                response[model] = self.env[model]._load_pos_self_data_fields(self.id)
-
-                self.env['pos.session']._load_pos_data_relations(model, response)
+                response[model] = []
 
         return response
 
     def load_data_params(self):
         response = {}
-        fields = self._load_pos_self_data_fields(self.id)
+        fields = self._load_pos_self_data_fields(self)
         response['pos.config'] = {
             'fields': fields,
             'relations': self.env['pos.session']._load_pos_data_relations('pos.config', fields)
         }
 
         for model in self._load_self_data_models():
-            fields = self.env[model]._load_pos_self_data_fields(self.id)
+            fields = self.env[model]._load_pos_self_data_fields(self)
             response[model] = {
                 'fields': fields,
                 'relations': self.env['pos.session']._load_pos_data_relations(model, fields)
@@ -345,7 +358,7 @@ class PosConfig(models.Model):
 
     def action_close_kiosk_session(self):
         if self.current_session_id and self.current_session_id.order_ids:
-            self.current_session_id.order_ids.filtered(lambda o: o.state != 'paid').unlink()
+            self.current_session_id.order_ids.filtered(lambda o: o.state == 'draft').unlink()
 
         self._notify('STATUS', {'status': 'closed'})
         return self.current_session_id.action_pos_session_closing_control()
@@ -375,6 +388,16 @@ class PosConfig(models.Model):
     def get_kiosk_url(self):
         return self.self_ordering_url
 
+    def _supported_kiosk_payment_terminal(self):
+        return ['adyen', 'razorpay', 'stripe', 'pine_labs']
+
+    def has_valid_self_payment_method(self):
+        """ Checks if the POS config has a valid payment method (terminal or online). """
+        self.ensure_one()
+        if self.self_ordering_mode == 'mobile':
+            return False
+        return any(pm.use_payment_terminal in self._supported_kiosk_payment_terminal() for pm in self.payment_method_ids)
+
     @api.model
     def load_onboarding_kiosk_scenario(self):
         if not bool(self.env.company.chart_template):
@@ -400,3 +423,66 @@ class PosConfig(models.Model):
             'module_pos_restaurant': True,
             'self_ordering_mode': 'kiosk',
         })
+
+    def _generate_single_qr_code__(self, url):  # noqa: PLW3201
+        qr = qrcode.QRCode(
+            version=1,
+            error_correction=qrcode.constants.ERROR_CORRECT_L,
+            box_size=10,
+            border=4,
+        )
+        qr.add_data(url)
+        qr.make(fit=True)
+        return {
+            'png': qr.make_image(fill_color="black", back_color="transparent"),
+            'svg': qr.make_image(fill_color="black", back_color="transparent", image_factory=qrcode.image.svg.SvgImage),
+        }
+
+    def get_pos_qr_order_data(self):
+
+        url_form = "https://www.odoo.com/app/point-of-sale-restaurant-qr-code"
+
+        table_data = []
+        if self.self_ordering_mode not in ['mobile', 'consultation']:
+            return {
+                'success': False,
+                'error': 'INVALID_SELF_ORDERING_MODE',
+            }
+
+        table_ids = None
+        if self.module_pos_restaurant:
+            table_ids = self.floor_ids.table_ids
+
+        if table_ids and self.self_ordering_mode == 'mobile':
+            for table in table_ids:
+                url = self._get_self_order_url(table.id)
+                table_data.append({
+                    'url': url,
+                    'name': f"{table.floor_id.name} - {table.table_number}",
+                    'images': self._generate_single_qr_code__(unquote(url)),
+                })
+        else:
+            url = self._get_self_order_url()
+            table_data.append({
+                'url': url,
+                'name': "generic",
+                'images': self._generate_single_qr_code__(unquote(url)),
+            })
+
+        zip_buffer = BytesIO()
+        with zipfile.ZipFile(zip_buffer, "w", 0) as zip_file:
+            for index, qr_data in enumerate(table_data):
+                with zip_file.open(f"{qr_data['name']} ({index + 1}).png", "w") as buf:
+                    qr_data['images']['png'].save(buf, format="PNG")
+                with zip_file.open(f"{qr_data['name']} ({index + 1}).svg", "w") as buf:
+                    buf.write(qr_data['images']['svg'].to_string())
+        zip_buffer.seek(0)
+
+        return {
+            'success': True,
+            'table_data': table_data,
+            'self_ordering_mode': self.self_ordering_mode,
+            'db_name': self.env.cr.dbname,
+            'redirect_url': url_form,
+            'zip_archive': base64.b64encode(zip_buffer.read()).decode('utf-8'),
+        }

@@ -40,8 +40,7 @@ class HrEmployee(models.Model):
     show_leaves = fields.Boolean('Able to see Remaining Time Off', compute='_compute_show_leaves')
     is_absent = fields.Boolean('Absent Today', compute='_compute_leave_status', search='_search_absent_employee')
     allocation_display = fields.Char(compute='_compute_allocation_remaining_display')
-    allocation_remaining_display = fields.Char(compute='_compute_allocation_remaining_display',
-                                               groups="hr.group_hr_user")
+    allocation_remaining_display = fields.Char(compute='_compute_allocation_remaining_display')
     hr_icon_display = fields.Selection(selection_add=[
         ('presence_holiday_absent', 'On leave'),
         ('presence_holiday_present', 'Present but on leave')])
@@ -205,7 +204,8 @@ class HrEmployee(models.Model):
             approver_group.sudo().write({'user_ids': group_updates})
         return super().create(vals_list)
 
-    def write(self, values):
+    def write(self, vals):
+        values = vals
         # Prevent the resource calendar of leaves to be updated by a write to
         # employee. When this module is enabled the resource calendar of
         # leaves are determined by those of the contracts.
@@ -247,8 +247,6 @@ class HrEmployee(models.Model):
         if 'parent_id' in values or 'department_id' in values:
             today_date = fields.Datetime.now()
             hr_vals = {}
-            if values.get('parent_id') is not None:
-                hr_vals['manager_id'] = values['parent_id']
             if values.get('department_id') is not None:
                 hr_vals['department_id'] = values['department_id']
             holidays = self.env['hr.leave'].sudo().search([
@@ -258,6 +256,8 @@ class HrEmployee(models.Model):
                 ('employee_id', 'in', self.ids),
             ])
             holidays.write(hr_vals)
+            if values.get('parent_id') is not None:
+                hr_vals['manager_id'] = values['parent_id']
             allocations = self.env['hr.leave.allocation'].sudo().search([
                 ('state', '=', 'confirm'),
                 ('employee_id', 'in', self.ids),
@@ -271,13 +271,12 @@ class HrEmployee(models.Model):
     def action_time_off_dashboard(self):
         action = self.env['ir.actions.act_window']._for_xml_id('hr_holidays.hr_leave_action_action_approve_department')
         action['context'] = dict(literal_eval(action['context']))
-        action['context']['search_default_employee_id'] = self.ids
+        action['context']['show_dashboard'] = True
         action['context'].pop('search_default_waiting_for_me', False)
         action['context'].pop('search_default_waiting_for_me_manager', False)
+        action['context']['default_employee_id'] = self.id
+        action['domain'] = [('employee_id', 'in', self.ids)]
         return action
-
-    def _is_leave_user(self):
-        return self == self.env.user.employee_id and self.env.user.has_group('hr_holidays.group_hr_holidays_user')
 
     def get_mandatory_days(self, start_date, end_date):
         all_days = {}
@@ -316,6 +315,14 @@ class HrEmployee(models.Model):
         }, public_holidays))
 
     @api.model
+    def get_time_off_dashboard_data(self, target_date=None):
+        dashboard_data = {}
+        dashboard_data['has_accrual_allocation'] = self.env['hr.leave.type'].has_accrual_allocation()
+        dashboard_data['allocation_data'] = self.env['hr.leave.type'].get_allocation_data_request(target_date, False)
+        dashboard_data['allocation_request_amount'] = self.get_allocation_requests_amount()
+        return dashboard_data
+
+    @api.model
     def get_allocation_requests_amount(self):
         employee = self._get_contextual_employee()
         return self.env['hr.leave.allocation'].search_count([
@@ -338,9 +345,19 @@ class HrEmployee(models.Model):
 
     @api.model
     def get_mandatory_days_data(self, date_start, date_end):
-        self = self._get_contextual_employee()
-        mandatory_days = self._get_mandatory_days(date_start, date_end).sorted('start_date')
-        return list(map(lambda sd: {
+        self_with_context = self._get_contextual_employee()
+        if isinstance(date_start, str):
+            date_start = datetime.fromisoformat(date_start).replace(tzinfo=None)
+        elif isinstance(date_start, datetime):
+            date_start = date_start.replace(tzinfo=None)
+
+        if isinstance(date_end, str):
+            date_end = datetime.fromisoformat(date_end).replace(tzinfo=None)
+        elif isinstance(date_end, datetime):
+            date_end = date_end.replace(tzinfo=None)
+
+        mandatory_days = self_with_context._get_mandatory_days(date_start, date_end).sorted('start_date')
+        return [{
             'id': -sd.id,
             'colorIndex': sd.color,
             'end': datetime.combine(sd.end_date, datetime.max.time()).isoformat(),
@@ -349,7 +366,7 @@ class HrEmployee(models.Model):
             'start': datetime.combine(sd.start_date, datetime.min.time()).isoformat(),
             'startType': "datetime",
             'title': sd.name,
-        }, mandatory_days))
+        } for sd in mandatory_days]
 
     def _get_mandatory_days(self, start_date, end_date):
         domain = [
@@ -588,3 +605,6 @@ class HrEmployee(models.Model):
             return 0
         calendars = self._get_calendars(date_from)
         return calendars[self.id].hours_per_day if calendars[self.id] else 24
+
+    def _get_store_avatar_card_fields(self, target):
+        return [*super()._get_store_avatar_card_fields(target), "leave_date_to"]

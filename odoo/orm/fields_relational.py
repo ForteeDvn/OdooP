@@ -22,7 +22,8 @@ from .utils import COLLECTION_TYPES, SQL_OPERATORS, check_pg_name
 
 if typing.TYPE_CHECKING:
     from collections.abc import Sequence
-    from .types import CommandValue, ContextType, DomainType, Environment
+    from odoo.tools.misc import Collector
+    from .types import CommandValue, ContextType, DomainType, Environment, Registry
 
     OnDelete = typing.Literal['cascade', 'set null', 'restrict']
 
@@ -35,7 +36,7 @@ class _Relational(Field[BaseModel]):
     comodel_name: str
     domain: DomainType = []         # domain for searching values
     context: ContextType = {}       # context for searching values
-    auto_join: bool = False         # whether joins are generated upon search
+    bypass_search_access: bool = False  # whether access rights are bypassed on the comodel
     check_company: bool = False
 
     def __get__(self, records: BaseModel, owner=None):
@@ -85,6 +86,9 @@ class _Relational(Field[BaseModel]):
         super().setup_nonrelated(model)
         assert self.comodel_name in model.pool, \
             f"Field {self} with unknown comodel_name {self.comodel_name or '???'!r}"
+
+    def setup_inverses(self, registry: Registry, inverses: Collector[Field, Field]):
+        """ Populate ``inverses`` with ``self`` and its inverse fields. """
 
     def get_comodel_domain(self, model: BaseModel) -> Domain:
         """ Return a domain from the domain attribute. """
@@ -137,7 +141,7 @@ class _Relational(Field[BaseModel]):
                 _logger.warning(env._(
                     "Couldn't generate a company-dependent domain for field %s. "
                     "The model doesn't have a 'company_id' or 'company_ids' field, and isn't company-dependent either.",
-                    f'{self.model_name}.{self.name}'
+                    self.model_name + '.' + self.name,
                 ))
                 return domain
             company_domain = env[self.comodel_name]._check_company_domain(companies=unquote(cids))
@@ -161,6 +165,34 @@ class _Relational(Field[BaseModel]):
             domain = list(domain)
         return domain or []
 
+    def filter_function(self, records, field_expr, operator, value):
+        getter = self.expression_getter(field_expr)
+        corecords = getter(records)
+
+        if operator == 'any':
+            assert isinstance(value, Domain)
+            corecords = corecords.filtered_domain(value)
+        elif operator == 'in' and isinstance(value, COLLECTION_TYPES):
+            value = set(value)
+            if False in value:
+                if not corecords:
+                    # shortcut, we know none of records has a corecord
+                    return lambda _: True
+                if len(value) > 1:
+                    value.discard(False)
+                    filter_values = self.filter_function(records, field_expr, 'in', value)
+                    return lambda rec: not getter(rec) or filter_values(rec)
+                return lambda rec: not getter(rec)
+            corecords = corecords.filtered_domain(Domain('id', 'in', value))
+        else:
+            corecords = corecords.filtered_domain(Domain('id', operator, value))
+
+        if not corecords:
+            return lambda _: False
+
+        ids = set(corecords._ids)
+        return lambda rec: any(id_ in ids for val in getter(rec) for id_ in val._ids)
+
 
 class Many2one(_Relational):
     """ The value of such a field is a recordset of size 0 (no
@@ -179,8 +211,8 @@ class Many2one(_Relational):
     :param str ondelete: what to do when the referred record is deleted;
         possible values are: ``'set null'``, ``'restrict'``, ``'cascade'``
 
-    :param bool auto_join: whether JOINs are generated upon search through that
-        field (default: ``False``)
+    :param bool bypass_search_access: whether access rights are bypassed on the
+        comodel (default: ``False``)
 
     :param bool delegate: set it to ``True`` to make fields of the target model
         accessible from the current model (corresponds to ``_inherits``)
@@ -207,8 +239,8 @@ class Many2one(_Relational):
         # determine self.delegate
         if name in model_class._inherits.values():
             self.delegate = True
-            # self.delegate implies self.auto_join
-            self.auto_join = True
+            # self.delegate implies self.bypass_search_access
+            self.bypass_search_access = True
         elif self.delegate:
             comodel_name = self.comodel_name or 'comodel_name'
             raise TypeError((
@@ -408,8 +440,8 @@ class Many2one(_Relational):
                 ids1 = tuple(unique((ids0 or ()) + valid_records._ids))
                 invf._update_cache(corecord, ids1)
 
-    def to_sql(self, model: BaseModel, alias: str, flush: bool = True) -> SQL:
-        sql_field = super().to_sql(model, alias, flush)
+    def to_sql(self, model: BaseModel, alias: str) -> SQL:
+        sql_field = super().to_sql(model, alias)
         if self.company_dependent:
             comodel = model.env[self.comodel_name]
             sql_field = SQL(
@@ -423,7 +455,7 @@ class Many2one(_Relational):
         return sql_field
 
     def condition_to_sql(self, field_expr: str, operator: str, value, model: BaseModel, alias: str, query: Query) -> SQL:
-        if operator not in ('any', 'not any') or field_expr != self.name:
+        if operator not in ('any', 'not any', 'any!', 'not any!') or field_expr != self.name:
             # for other operators than 'any', just generate condition based on column type
             return super().condition_to_sql(field_expr, operator, value, model, alias, query)
 
@@ -443,10 +475,10 @@ class Many2one(_Relational):
             sql = SQL(
                 "%s%s%s",
                 sql_field,
-                SQL(" IN ") if operator == 'any' else SQL(" NOT IN "),
+                SQL(" IN ") if operator in ('any', 'any!') else SQL(" NOT IN "),
                 subselect,
             )
-            if can_be_null and operator != 'any':
+            if can_be_null and operator in ('not any', 'not any!'):
                 sql = SQL("(%s OR %s IS NULL)", sql, sql_field)
             if self.company_dependent:
                 sql = self._condition_to_sql_company(sql, field_expr, operator, value, model, alias, query)
@@ -454,18 +486,11 @@ class Many2one(_Relational):
 
         # value is a Domain
 
-        if self.auto_join:
-            coalias = query.make_alias(alias, self.name)
-            # auto_join bypasses checks to join the field
-            # for the comodel, the access is not bypassed
-            query.add_join('LEFT JOIN', coalias, comodel._table, SQL(
-                "%s = %s",
-                sql_field,
-                SQL.identifier(coalias, 'id'),
-            ))
+        if self.bypass_search_access or operator in ('any!', 'not any!'):
+            comodel, coalias = self.join(model, alias, query)
 
             sql = value._to_sql(comodel, coalias, query)
-            if operator == 'any':
+            if operator in ('any', 'any!'):
                 if can_be_null:
                     return SQL("(%s IS NOT NULL AND %s)", sql_field, sql)
                 else:
@@ -477,8 +502,21 @@ class Many2one(_Relational):
                     return SQL("(%s) IS NOT TRUE", sql)
 
         # execute search and generate condition with a SQL query
-        domain_query = comodel.with_context(active_test=False)._search(value)
+        domain_query = comodel._search(value, active_test=False)
         return self.condition_to_sql(fname, operator, domain_query, model, alias, query)
+
+    def join(self, model: BaseModel, alias: str, query: Query) -> tuple[BaseModel, str]:
+        """ Add a LEFT JOIN to ``query`` by following field ``self``,
+        and return the joined table's corresponding model and alias.
+        """
+        comodel = model.env[self.comodel_name]
+        coalias = query.make_alias(alias, self.name)
+        query.add_join('LEFT JOIN', coalias, comodel._table, SQL(
+            "%s = %s",
+            model._field_to_sql(alias, self.name, query),
+            SQL.identifier(coalias, 'id'),
+        ))
+        return (comodel, coalias)
 
 
 class _RelationalMulti(_Relational):
@@ -706,15 +744,14 @@ class _RelationalMulti(_Relational):
 
     def condition_to_sql(self, field_expr: str, operator: str, value, model: BaseModel, alias: str, query: Query) -> SQL:
         assert field_expr == self.name, "Supporting condition only to field"
-        model._check_field_access(self, 'read')
         comodel = model.env[self.comodel_name]
 
         # update the operator to 'any'
         if operator in ('in', 'not in'):
             operator = 'any' if operator == 'in' else 'not any'
-        assert operator in ('any', 'not any'), \
+        assert operator in ('any', 'not any', 'any!', 'not any!'), \
             f"Relational field {self} expects 'any' operator"
-        exists = operator == 'any'
+        exists = operator in ('any', 'any!')
 
         # check the value and execute the query
         if isinstance(value, COLLECTION_TYPES):
@@ -741,25 +778,22 @@ class _RelationalMulti(_Relational):
             # wrap SQL into a simple query
             comodel = comodel.sudo()
             value = Domain('id', 'any', value)
-        coquery = self._get_query_for_condition_value(model, comodel, value)
+        coquery = self._get_query_for_condition_value(model, comodel, operator, value)
         return self._condition_to_sql_relational(model, alias, exists, coquery, query)
 
-    def _get_query_for_condition_value(self, model: BaseModel, comodel: BaseModel, value: Domain | Query) -> Query:
+    def _get_query_for_condition_value(self, model: BaseModel, comodel: BaseModel, operator: str, value: Domain | Query) -> Query:
         """ Return Query run on the comodel with the field.domain injected."""
         field_domain = self.get_comodel_domain(model)
         if isinstance(value, Domain):
             domain = value & field_domain
             comodel = comodel.with_context(**self.context)
-            if self.auto_join:
-                # bypass access rules for auto-join
-                query = comodel._where_calc(domain)
-            else:
-                query = comodel._search(domain)
+            bypass_access = self.bypass_search_access or operator in ('any!', 'not any!')
+            query = comodel._search(domain, bypass_access=bypass_access)
             assert isinstance(query, Query)
             return query
         if isinstance(value, Query):
             # add the field_domain to the query
-            domain = field_domain.optimize(comodel, full=True)
+            domain = field_domain.optimize_full(comodel)
             if not domain.is_true():
                 # TODO should clone/copy Query value
                 value.add_where(domain._to_sql(comodel, value.table, value))
@@ -787,8 +821,8 @@ class One2many(_RelationalMulti):
     :param dict context: an optional context to use on the client side when
         handling that field
 
-    :param bool auto_join: whether JOINs are generated upon search through that
-        field (default: ``False``)
+    :param bool bypass_search_access: whether access rights are bypassed on the
+        comodel (default: ``False``)
 
     The attributes ``comodel_name`` and ``inverse_name`` are mandatory except in
     the case of related fields or field extensions.
@@ -813,14 +847,19 @@ class One2many(_RelationalMulti):
             # link self to its inverse field and vice-versa
             comodel = model.env[self.comodel_name]
             try:
-                invf = comodel._fields[self.inverse_name]
+                comodel._fields[self.inverse_name]
             except KeyError:
                 raise ValueError(f"{self.inverse_name!r} declared in {self!r} does not exist on {comodel._name!r}.")
+
+    def setup_inverses(self, registry, inverses):
+        if self.inverse_name:
+            # link self to its inverse field and vice-versa
+            invf = registry[self.comodel_name]._fields[self.inverse_name]
             if isinstance(invf, (Many2one, Many2oneReference)):
                 # setting one2many fields only invalidates many2one inverses;
                 # integer inverses (res_model/res_id pairs) are not supported
-                model.pool.field_inverses.add(self, invf)
-            comodel.pool.field_inverses.add(invf, self)
+                inverses.add(self, invf)
+            inverses.add(invf, self)
 
     _description_relation_field = property(attrgetter('inverse_name'))
 
@@ -1072,7 +1111,7 @@ class One2many(_RelationalMulti):
                         lines = browse(command[2] if command[0] == Command.SET else [])
                         self._update_cache(recs[-1], lines._ids)
 
-    def _get_query_for_condition_value(self, model: BaseModel, comodel: BaseModel, value) -> Query:
+    def _get_query_for_condition_value(self, model: BaseModel, comodel: BaseModel, operator, value) -> Query:
         inverse_field = comodel._fields[self.inverse_name]
         if inverse_field not in comodel.env.registry.not_null_fields:
             # In the condition, one must avoid subqueries to return
@@ -1082,13 +1121,13 @@ class One2many(_RelationalMulti):
             if isinstance(value, Domain):
                 value &= Domain(inverse_field.name, 'not in', {False})
             else:
-                coquery = super()._get_query_for_condition_value(model, comodel, value)
+                coquery = super()._get_query_for_condition_value(model, comodel, operator, value)
                 coquery.add_where(SQL(
                     "%s IS NOT NULL",
                     comodel._field_to_sql(coquery.table, inverse_field.name, coquery),
                 ))
                 return coquery
-        return super()._get_query_for_condition_value(model, comodel, value)
+        return super()._get_query_for_condition_value(model, comodel, operator, value)
 
     def _condition_to_sql_relational(self, model: BaseModel, alias: str, exists: bool, coquery: Query, query: Query) -> SQL:
         if coquery.is_empty():
@@ -1096,11 +1135,7 @@ class One2many(_RelationalMulti):
 
         comodel = model.env[self.comodel_name].sudo()
         inverse_field = comodel._fields[self.inverse_name]
-        if inverse_field.store:
-            subselect = coquery.subselect(
-                comodel._field_to_sql(coquery.table, inverse_field.name, coquery)
-            )
-        else:
+        if not inverse_field.store:
             # determine ids1 in model related to ids2
             # TODO should we support this in the future?
             recs = comodel.browse(coquery).with_context(prefetch_fields=False)
@@ -1110,12 +1145,21 @@ class One2many(_RelationalMulti):
                 # int values, map them
                 inverses = model.browse(inverse_field.__get__(rec) for rec in recs)
             subselect = inverses._as_query(ordered=False).subselect()
+            return SQL(
+                "%s%s%s",
+                SQL.identifier(alias, 'id'),
+                SQL_OPERATORS['in' if exists else 'not in'],
+                subselect,
+            )
 
+        subselect = coquery.subselect(
+            SQL("%s AS __inverse", comodel._field_to_sql(coquery.table, inverse_field.name, coquery))
+        )
         return SQL(
-            "%s%s%s",
-            SQL.identifier(alias, 'id'),
-            SQL_OPERATORS['in' if exists else 'not in'],
+            "%sEXISTS(SELECT FROM %s AS __sub WHERE __inverse = %s)",
+            SQL() if exists else SQL("NOT "),
             subselect,
+            SQL.identifier(alias, 'id'),
         )
 
 
@@ -1171,8 +1215,8 @@ class Many2many(_RelationalMulti):
     def __init__(self, comodel_name: str | Sentinel = SENTINEL, relation: str | Sentinel = SENTINEL,
                  column1: str | Sentinel = SENTINEL, column2: str | Sentinel = SENTINEL,
                  string: str | Sentinel = SENTINEL, **kwargs):
-        if 'auto_join' in kwargs:
-            raise NotImplementedError("auto_join is not supported on Many2many fields")
+        if 'bypass_search_access' in kwargs:
+            raise NotImplementedError("bypass_search_access is not supported on Many2many fields")
         super().__init__(
             comodel_name=comodel_name,
             relation=relation,
@@ -1217,12 +1261,13 @@ class Many2many(_RelationalMulti):
             self.relation = self.column1 = self.column2 = None
 
         if self.relation:
-            m2m = model.pool._m2m
-
             # check whether other fields use the same schema
-            fields = m2m[(self.relation, self.column1, self.column2)]
-            for field in fields:
-                if (    # same model: relation parameters must be explicit
+            fields = model.pool.many2many_relations[self.relation, self.column1, self.column2]
+            for mname, fname in fields:
+                field = model.pool[mname]._fields[fname]
+                if (
+                    field is self
+                ) or (    # same model: relation parameters must be explicit
                     self.model_name == field.model_name and
                     self.comodel_name == field.comodel_name and
                     self._explicit and field._explicit
@@ -1233,15 +1278,18 @@ class Many2many(_RelationalMulti):
                     continue
                 msg = "Many2many fields %s and %s use the same table and columns"
                 raise TypeError(msg % (self, field))
-            fields.append(self)
+            fields.add((self.model_name, self.name))
 
+    def setup_inverses(self, registry, inverses):
+        if self.relation:
             # retrieve inverse fields, and link them in field_inverses
-            for field in m2m[(self.relation, self.column2, self.column1)]:
-                model.pool.field_inverses.add(self, field)
-                model.pool.field_inverses.add(field, self)
+            for mname, fname in registry.many2many_relations[self.relation, self.column2, self.column1]:
+                field = registry[mname]._fields[fname]
+                inverses.add(self, field)
+                inverses.add(field, self)
 
     def update_db(self, model, columns):
-        cr = model._cr
+        cr = model.env.cr
         # Do not reflect relations for custom fields, as they do not belong to a
         # module. They are automatically removed when dropping the corresponding
         # 'ir.model.field'.
@@ -1288,7 +1336,7 @@ class Many2many(_RelationalMulti):
 
         # make the query for the lines
         domain = self.get_comodel_domain(records)
-        query = comodel._where_calc(domain)
+        query = comodel._search(domain, bypass_access=True)
         comodel._apply_ir_rules(query, 'read')
         query.order = comodel._order_to_sql(comodel._order, query)
 
@@ -1589,15 +1637,15 @@ class Many2many(_RelationalMulti):
             ])
 
     def _condition_to_sql_relational(self, model: BaseModel, alias: str, exists: bool, coquery: Query, query: Query) -> SQL:
-        assert not self.auto_join, f"auto_join not implemented for many2many fields ({self})"
+        assert not self.bypass_search_access, f"bypass_search_access not implemented for many2many fields ({self})"
+        if coquery.is_empty():
+            return SQL("FALSE") if exists else SQL("TRUE")
         rel_table, rel_id1, rel_id2 = self.relation, self.column1, self.column2
         rel_alias = query.make_alias(alias, self.name)
         if not coquery.where_clause:
             # case: no constraints on table and we have foreign keys
-            # so we can inverse the operator and check against empty query
-            coquery = model.browse()._as_query()
+            # so we can inverse the operator and check existence
             exists = not exists
-        if coquery.is_empty():
             return SQL(
                 "%sEXISTS (SELECT 1 FROM %s AS %s WHERE %s = %s)",
                 SQL("NOT ") if exists else SQL(),

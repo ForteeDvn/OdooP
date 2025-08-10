@@ -109,9 +109,9 @@ class CalendarEvent(models.Model):
     def _default_partners(self):
         """ When active_model is res.partner, the current partners should be attendees """
         partners = self.env.user.partner_id
-        active_id = self._context.get('active_id')
-        if self._context.get('active_model') == 'res.partner' and active_id and active_id not in partners.ids:
-                partners |= self.env['res.partner'].browse(active_id)
+        active_id = self.env.context.get('active_id')
+        if self.env.context.get('active_model') == 'res.partner' and active_id and active_id not in partners.ids:
+            partners |= self.env['res.partner'].browse(active_id)
         return partners
 
     @api.model
@@ -271,7 +271,12 @@ class CalendarEvent(models.Model):
             event.current_attendee = current_attendee and current_attendee[0]
 
     def _search_current_attendee(self, operator, value):
-        return [("id", operator, value)]
+        return [
+            ('attendee_ids', 'any', [
+                ('partner_id', '=', self.env.user.partner_id.id),
+                ('id', operator, value)
+            ])
+        ]
 
     @api.depends('attendee_ids', 'attendee_ids.state', 'partner_ids')
     def _compute_attendees_count(self):
@@ -503,11 +508,7 @@ class CalendarEvent(models.Model):
                 start, stop)
             for event in events:
                 for partner in event.partner_ids:
-                    if any(
-                        intervals_overlap(
-                            (event.start, event.stop), (other_event.start, other_event.stop))
-                        for other_event in events_by_partner_id.get(partner._origin.id, []) if other_event != event
-                    ):
+                    if event._is_partner_unavailable(partner, events_by_partner_id.get(partner._origin.id, self.env["calendar.event"])):
                         event.unavailable_partner_ids |= partner
 
     @api.depends('videocall_source', 'access_token')
@@ -515,6 +516,14 @@ class CalendarEvent(models.Model):
         for event in self:
             if event.videocall_source == 'discuss':
                 event._set_discuss_videocall_location()
+
+    def _is_partner_unavailable(self, partner, partner_events):
+        self.ensure_one()
+        return any(
+            intervals_overlap((self.start, self.stop), (partner_event.start, partner_event.stop))
+            for partner_event in partner_events
+            if partner_event != self
+        )
 
     @api.model
     def _set_videocall_location(self, vals_list):
@@ -560,46 +569,77 @@ class CalendarEvent(models.Model):
     def create(self, vals_list):
         # Prevent sending update notification when _inverse_dates is called
         self = self.with_context(is_calendar_event_new=True)
-        defaults = self.env['calendar.event'].default_get(['activity_ids', 'res_model_id', 'res_id', 'user_id', 'res_model', 'partner_ids'])
+        defaults = self.default_get([
+            'activity_ids', 'allday', 'description', 'name', 'partner_ids',
+            'res_model_id', 'res_id', 'start', 'user_id',
+        ])
 
         vals_list = [  # Else bug with quick_create when we are filter on an other user
-            dict(vals, user_id=defaults.get('user_id', self.env.user.id)) if not 'user_id' in vals else vals
-            for vals in vals_list
+            {
+                **vals,
+                'activity_ids': vals.get('activity_ids', defaults.get('activity_ids')),
+                'allday': vals.get('allday', defaults.get('allday')),
+                'description': vals.get('description', defaults.get('description')),
+                'name': vals.get('name', defaults.get('name')),
+                # when res_id is not defined or vals['res_id'] == 0, fallback on default
+                'res_id': vals.get('res_id') or defaults.get('res_id'),
+                'res_model': vals.get('res_model', defaults.get('res_model')),
+                'res_model_id': vals.get('res_model_id', defaults.get('res_model_id')),
+                'start': vals.get('start', defaults.get('start')),
+                'user_id': vals.get('user_id', defaults.get('user_id', self.env.user.id)),
+             } for vals in vals_list
         ]
-        meeting_activity_type = self.env['mail.activity.type'].search([('category', '=', 'meeting')], limit=1)
+        meeting_activity_types = self.env['mail.activity.type'].search([('category', '=', 'meeting')])
         # get list of models ids and filter out None values directly
-        model_ids = list(filter(None, {values.get('res_model_id', defaults.get('res_model_id')) for values in vals_list}))
-        model_name = defaults.get('res_model')
-        valid_activity_model_ids = model_name and model_name not in self._get_activity_excluded_models() and self.env[model_name].sudo().browse(model_ids).filtered(lambda m: 'activity_ids' in m).ids or []
+        model_ids = list(filter(None, {values['res_model_id'] for values in vals_list}))
+        all_models = self.env['ir.model'].sudo().browse(model_ids)
+        # TDE FIXME: clean that method, be more values-based
+        excluded_models = self._get_activity_excluded_models()
 
         # if user is creating an event for an activity that already has one, create a second activity
-        existing_event = False
-        orig_activity_ids = self.env['mail.activity'].browse(self._context.get('orig_activity_ids', []))
+        existing_event, existing_type = self.browse(), self.env['mail.activity.type']
+        orig_activity_ids = self.env['mail.activity'].browse(self.env.context.get('orig_activity_ids', []))
+
         if len(orig_activity_ids) == 1:
             existing_event = orig_activity_ids.calendar_event_id
             if existing_event and orig_activity_ids.activity_type_id.category == 'meeting':
-                meeting_activity_type = orig_activity_ids.activity_type_id
+                existing_type = orig_activity_ids.activity_type_id
 
-        if meeting_activity_type and (not defaults.get('activity_ids') or existing_event):
+        if meeting_activity_types:
             for values in vals_list:
                 # created from calendar: try to create an activity on the related record
-                if values.get('activity_ids'):
+                if values['activity_ids'] and not existing_event:
                     continue
-                res_model_id = values.get('res_model_id', defaults.get('res_model_id'))
-                res_id = values.get('res_id', defaults.get('res_id'))
-                user_id = values.get('user_id', defaults.get('user_id'))
-                if not res_model_id or not res_id:
+                res_model = all_models.filtered(lambda m: m.id == values['res_model_id'])
+                res_id = values['res_id']
+                if not res_model or not res_id or res_model.model in excluded_models or not res_model.is_mail_activity:
                     continue
-                if res_model_id not in valid_activity_model_ids:
+
+                meeting_activity_type = self.env['mail.activity.type']
+                if existing_type and existing_type.res_model in {False, res_model.model}:
+                    meeting_activity_type = existing_type
+                if not meeting_activity_type:
+                    meeting_activity_type = meeting_activity_types.filtered(
+                        lambda act: act.res_model in {False, res_model.model}
+                    )
+                if not meeting_activity_type:
                     continue
+
                 activity_vals = {
-                    'res_model_id': res_model_id,
+                    'res_model_id': values['res_model_id'],
                     'res_id': res_id,
-                    'activity_type_id': meeting_activity_type.id,
+                    'activity_type_id': meeting_activity_type[0].id,
                 }
-                if user_id:
-                    activity_vals['user_id'] = user_id
+                if values['description']:
+                    activity_vals['note'] = values['description']
+                if values['name']:
+                    activity_vals['summary'] = values['name']
+                if values['start']:
+                    activity_vals['date_deadline'] = self._get_activity_deadline_from_start(fields.Datetime.from_string(values['start']), values['allday'])
+                if values['user_id']:
+                    activity_vals['user_id'] = values['user_id']
                 values['activity_ids'] = [(0, 0, activity_vals)]
+
         self._set_videocall_location(vals_list)
 
         # Add commands to create attendees from partners (if present) if no attendee command
@@ -630,7 +670,15 @@ class CalendarEvent(models.Model):
 
         events.filtered(lambda event: event.start > fields.Datetime.now()).attendee_ids._send_invitation_emails()
 
-        events._sync_activities(fields={f for vals in vals_list for f in vals.keys()})
+        # update activities based on calendar event data, unless already prepared
+        # above manually. Heuristic: a new command (0, 0, vals) is considered as
+        # complete
+        to_sync_activities = self.browse()
+        for event, event_values in zip(events, vals_list):
+            if any(command[0] != 0 for command in event_values.get('activity_ids') or []):
+                to_sync_activities += event
+        to_sync_activities._sync_activities(fields={f for vals in vals_list for f in vals})
+
         if not self.env.context.get('dont_notify'):
             alarm_events = self.env['calendar.event']
             for event, values in zip(events, vals_list):
@@ -674,7 +722,8 @@ class CalendarEvent(models.Model):
 
         return events
 
-    def write(self, values):
+    def write(self, vals):
+        values = vals
         detached_events = self.env['calendar.event']
         recurrence_update_setting = values.pop('recurrence_update', None)
         update_recurrence = recurrence_update_setting in ('all_events', 'future_events') and len(self) == 1 and self.recurrence_id
@@ -756,13 +805,14 @@ class CalendarEvent(models.Model):
             attendee_update_events.attendee_ids.filtered(lambda att: self.user_id.partner_id == att.partner_id).write({'state': 'needsAction'})
 
         current_attendees = self.filtered('active').attendee_ids
-        if 'partner_ids' in values:
+        skip_attendee_notification = self.env.context.get('skip_attendee_notification')
+        if not skip_attendee_notification and 'partner_ids' in values:
             # we send to all partners and not only the new ones
             (current_attendees - previous_attendees)._notify_attendees(
                 self.env.ref('calendar.calendar_template_meeting_invitation', raise_if_not_found=False),
                 force_send=True,
             )
-        if not self.env.context.get('is_calendar_event_new') and 'start' in values:
+        if not skip_attendee_notification and not self.env.context.get('is_calendar_event_new') and 'start' in values:
             start_date = fields.Datetime.to_datetime(values.get('start'))
             # Only notify on future events
             if start_date and start_date >= fields.Datetime.now():
@@ -823,6 +873,19 @@ class CalendarEvent(models.Model):
         if not self.env.su and private_fields:
             domain = Domain.AND([domain, self._get_default_privacy_domain()])
         return super()._read_group(domain, groupby, aggregates, having=having, offset=offset, limit=limit, order=order)
+
+    @api.model
+    def _read_grouping_sets(self, domain, grouping_sets, aggregates=(), order=None) -> list[tuple]:
+        fnames = {
+            spec.split(':')[0] for spec in itertools.chain(
+                *grouping_sets,
+                aggregates,
+            )
+        }
+        private_fields = fnames - self._get_public_fields()
+        if not self.env.su and private_fields:
+            domain = Domain.AND([domain, self._get_default_privacy_domain()])
+        return super()._read_grouping_sets(domain, grouping_sets, aggregates, order=order)
 
     def unlink(self):
         if not self:
@@ -906,13 +969,14 @@ class CalendarEvent(models.Model):
                 'views': [(False, 'form')],
             }
 
-    @api.model
-    def _get_mail_message_access(self, res_ids, operation, model_name=None):
-        if operation == 'read' and (not model_name or model_name == 'event.event'):
-            for event in self.browse(res_ids):
-                if event.privacy == "private" and self.env.user.partner_id not in event.attendee_ids.partner_id:
-                    return 'write'
-        return super()._get_mail_message_access(res_ids, operation, model_name=model_name)
+    def _mail_get_operation_for_mail_message_operation(self, message_operation):
+        # reading messages on private events requires write access, not just read access
+        private = self.filtered(
+            lambda event: event.privacy == "private" and self.env.user.partner_id not in event.attendee_ids.partner_id
+        ) if message_operation == "read" else self.browse()
+        result = super(CalendarEvent, self - private)._mail_get_operation_for_mail_message_operation(message_operation)
+        result.update(dict.fromkeys(private, 'write'))
+        return result
 
     def _attendees_values(self, partner_commands):
         """
@@ -979,7 +1043,7 @@ class CalendarEvent(models.Model):
 
     def _get_default_privacy_domain(self):
         # Sub query user settings from calendars that are not private ('public' and 'confidential').
-        public_calendars_settings = self.env['res.users.settings'].sudo()._where_calc([('calendar_default_privacy', '!=', 'private')]).select('user_id')
+        public_calendars_settings = self.env['res.users.settings'].sudo()._search([('calendar_default_privacy', '!=', 'private')]).select('user_id')
         # display public, confidential events and events with default privacy when owner's default privacy is not private
         return [
             '|',
@@ -1118,20 +1182,25 @@ class CalendarEvent(models.Model):
                     activity_values['summary'] = event.name
                 if 'description' in fields:
                     activity_values['note'] = event.description
-                if 'start' in fields:
-                    # self.start is a datetime UTC *only when the event is not allday*
-                    # activty.date_deadline is a date (No TZ, but should represent the day in which the user's TZ is)
-                    # See 72254129dbaeae58d0a2055cba4e4a82cde495b7 for the same issue, but elsewhere
-                    deadline = event.start
-                    user_tz = self.env.context.get('tz')
-                    if user_tz and not event.allday:
-                        deadline = pytz.utc.localize(deadline)
-                        deadline = deadline.astimezone(pytz.timezone(user_tz))
-                    activity_values['date_deadline'] = deadline.date()
+                # protect against loops in case of ill-managed timezones
+                if 'start' in fields and not self.env.context.get('mail_activity_meeting_update'):
+                    activity_values['date_deadline'] = self._get_activity_deadline_from_start(event.start, event.allday)
                 if 'user_id' in fields:
                     activity_values['user_id'] = event.user_id.id
                 if activity_values.keys():
                     event.activity_ids.write(activity_values)
+
+    @api.model
+    def _get_activity_deadline_from_start(self, start, allday):
+        # self.start is a datetime UTC *only when the event is not allday*
+        # activty.date_deadline is a date (No TZ, but should represent the day in which the user's TZ is)
+        # See 72254129dbaeae58d0a2055cba4e4a82cde495b7 for the same issue, but elsewhere
+        deadline = start
+        user_tz = self.env.context.get('tz')
+        if user_tz and not allday:
+            deadline = pytz.utc.localize(deadline)
+            deadline = deadline.astimezone(pytz.timezone(user_tz))
+        return deadline.date()
 
     # ------------------------------------------------------------
     # ALARMS
@@ -1374,7 +1443,7 @@ class CalendarEvent(models.Model):
             # Archive all events and delete recurrence, reactivate base event and apply updated values.
             base_event.action_mass_archive("all_events")
             base_event.recurrence_id.unlink()
-            base_event.write({
+            base_event.with_context(skip_attendee_notification=True).write({
                 'active': True,
                 'recurrence_id': False,
                 **values, **time_values
@@ -1491,7 +1560,6 @@ class CalendarEvent(models.Model):
 
         for meeting in self:
             cal = vobject.iCalendar()
-            cal.add('method').value = 'REQUEST'
             event = cal.add('vevent')
 
             if not meeting.start or not meeting.stop:
@@ -1552,7 +1620,7 @@ class CalendarEvent(models.Model):
                 1) if user add duration for 2 hours, return : August-23-2013 at (04-30 To 06-30) (Europe/Brussels)
                 2) if event all day ,return : AllDay, July-31-2013
         """
-        timezone = self._context.get('tz') or self.env.user.partner_id.tz or 'UTC'
+        timezone = self.env.context.get('tz') or self.env.user.partner_id.tz or 'UTC'
 
         # get date/time format according to context
         format_date, format_time = self._get_date_formats()

@@ -9,6 +9,7 @@ import {
     defineWebsiteModels,
     setupWebsiteBuilder,
 } from "../../website_helpers";
+import { BuilderAction } from "@html_builder/core/builder_action";
 
 class Test extends models.Model {
     _name = "test";
@@ -24,7 +25,7 @@ defineWebsiteModels();
 defineModels([Test]);
 
 test("many2many: find tag, select tag, unselect tag", async () => {
-    onRpc("/web/dataset/call_kw/test/name_search", async (args) => [
+    onRpc("test", "name_search", () => [
         [1, "First"],
         [2, "Second"],
         [3, "Third"],
@@ -56,7 +57,6 @@ test("many2many: find tag, select tag, unselect tag", async () => {
     expect("table tr").toHaveCount(1);
 
     await contains(".btn.o-dropdown").click();
-    await contains("input[placeholder]").click();
     await delay(300); // debounce
     await animationFrame();
     expect("span.o-dropdown-item").toHaveCount(2);
@@ -77,23 +77,26 @@ test("many2many: find tag, select tag, unselect tag", async () => {
 test("many2many: async load", async () => {
     const defWillLoad = new Deferred();
     const defDidApply = new Deferred();
-    onRpc("/web/dataset/call_kw/test/name_search", async (args) => [
+    onRpc("test", "name_search", () => [
         [1, "First"],
         [2, "Second"],
         [3, "Third"],
     ]);
     addActionOption({
-        testAction: {
-            load: async ({ value }) => {
+        testAction: class extends BuilderAction {
+            static id = "testAction";
+            async load({ value }) {
                 expect.step("load");
                 await defWillLoad;
                 return value;
-            },
-            apply: ({ editingElement, value }) => {
+            }
+            apply({ editingElement, value }) {
                 editingElement.dataset.test = value;
                 defDidApply.resolve();
-            },
-            getValue: ({ editingElement }) => editingElement.dataset.test,
+            }
+            getValue({ editingElement }) {
+                return editingElement.dataset.test;
+            }
         },
     });
     addOption({

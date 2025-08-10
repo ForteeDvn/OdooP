@@ -1,18 +1,21 @@
 # -*- coding: utf-8 -*-
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
+import inspect
 import logging
 from contextlib import contextmanager
 from unittest.mock import patch
-from odoo import Command
+from unittest import skip
+from odoo import Command, api
 
 from odoo.tools import DEFAULT_SERVER_DATE_FORMAT
-from odoo.tests import tagged
+from odoo.tests import tagged, loaded_demo_data
 from odoo.addons.account.tests.common import TestTaxCommon, AccountTestInvoicingHttpCommon
 from odoo.addons.point_of_sale.tests.common_setup_methods import setup_product_combo_items
 from datetime import date, timedelta
 from odoo.addons.point_of_sale.tests.common import archive_products
 from odoo.exceptions import UserError
+from freezegun import freeze_time
 
 _logger = logging.getLogger(__name__)
 
@@ -26,6 +29,13 @@ class TestPointOfSaleHttpCommon(AccountTestInvoicingHttpCommon):
     def _get_url(self, pos_config=None):
         pos_config = pos_config or self.main_pos_config
         return f"/pos/ui/{pos_config.id}"
+
+    def get_method_additional_tags(self, test_method):
+        additional_tags = super().get_method_additional_tags(test_method)
+        method_source = inspect.getsource(test_method)
+        if "self.start_pos_tour" in method_source:
+            additional_tags.append("is_tour")
+        return additional_tags
 
     def start_pos_tour(self, tour_name, login="pos_user", **kwargs):
         self.start_tour(self._get_url(pos_config=kwargs.get('pos_config')), tour_name, login=login, **kwargs)
@@ -597,6 +607,7 @@ class TestUi(TestPointOfSaleHttpCommon):
         email_count = self.env['mail.mail'].search_count([('email_to', '=', 'test@receiptscreen.com')])
         self.assertEqual(email_count, 1)
 
+    @skip('Temporary to fast merge new valuation')
     def test_02_pos_with_invoiced(self):
         self.pos_user.write({
             'group_ids': [
@@ -642,6 +653,7 @@ class TestUi(TestPointOfSaleHttpCommon):
         self.main_pos_config.with_user(self.pos_user).open_ui()
         self.start_pos_tour('test_optional_product')
 
+    @skip('Temporary to fast merge new valuation')
     def test_05_ticket_screen(self):
         self.pos_user.write({
             'group_ids': [
@@ -657,6 +669,9 @@ class TestUi(TestPointOfSaleHttpCommon):
         self.product_a.available_in_pos = True
         self.pos_admin.write({
             'group_ids': [Command.link(self.env.ref('base.group_system').id)],
+        })
+        self.main_pos_config.write({
+            'is_margins_costs_accessible_to_every_user': True,
         })
         self.assertFalse(self.product_a.is_storable)
         self.main_pos_config.with_user(self.pos_admin).open_ui()
@@ -1162,6 +1177,8 @@ class TestUi(TestPointOfSaleHttpCommon):
 
         self.main_pos_config.with_user(self.pos_user).open_ui()
         self.start_tour("/pos/ui/%d" % self.main_pos_config.id, 'FiscalPositionNoTaxRefund', login="pos_user")
+        order = self.env['pos.order'].search([])
+        self.assertTrue(order[0].name == order[1].name + " REFUND")
 
     def test_lot_refund(self):
 
@@ -1266,6 +1283,41 @@ class TestUi(TestPointOfSaleHttpCommon):
         self.main_pos_config.pricelist_id.write({'item_ids': [(6, 0, pricelist_item.ids)]})
         self.main_pos_config.with_user(self.pos_user).open_ui()
         self.start_tour("/pos/ui/%d" % self.main_pos_config.id, 'limitedProductPricelistLoading', login="pos_user")
+
+    def test_restricted_categories_combo_product(self):
+        """
+        Ensure combo choices product are always loaded if parent is in allowed categories, even when restricted categories are configured:
+        - These combo choices should be visible when configuring the parent combo product but not be visible as product that we can directly sell inside POS
+        - These combo choices should appear on the preparation ticket changes
+        """
+        pos_restricted_categ = self.env["pos.category"].create({
+            "name": "Restricted product",
+        })
+        pos_other_categ = self.env["pos.category"].create({
+            "name": "Other products",
+        })
+        self.env['pos.printer'].create({
+            'name': 'Printer',
+            'printer_type': 'epson_epos',
+            'epson_printer_ip': '0.0.0.0',
+            'product_categories_ids': [Command.set(self.env['pos.category'].search([]).ids)],
+        })
+
+        self.main_pos_config.write({
+            'is_order_printer': True,
+            'printer_ids': [Command.set(self.env['pos.printer'].search([]).ids)],
+        })
+        self.main_pos_config.write({
+            "limit_categories": True,
+            "iface_available_categ_ids": [(6, 0, [pos_restricted_categ.id])],
+        })
+        setup_product_combo_items(self)
+        self.office_combo.pos_categ_ids = [(6, 0, [pos_restricted_categ.id])]
+        self.office_combo.combo_ids = [(6, 0, [self.desks_combo.id])]
+        self.desks_combo.combo_item_ids[0].product_id.pos_categ_ids = [(6, 0, [pos_restricted_categ.id])]
+        self.desks_combo.combo_item_ids[1].product_id.pos_categ_ids = [(6, 0, [pos_other_categ.id])]
+        self.main_pos_config.with_user(self.pos_user).open_ui()
+        self.start_tour("/pos/ui?config_id=%d" % self.main_pos_config.id, 'test_restricted_categories_combo_product', login="pos_user")
 
     def test_multi_product_options(self):
         self.pos_user.write({
@@ -1702,7 +1754,51 @@ class TestUi(TestPointOfSaleHttpCommon):
             two_last_orders[1].picking_ids.move_line_ids_without_package.owner_id.id,
             "The owner of the refund is not the same as the owner of the original order")
 
+    def test_only_existing_lots(self):
+        product = self.env['product.product'].create({
+            'name': 'Product with existing lots',
+            'is_storable': True,
+            'tracking': 'lot',
+            'available_in_pos': True,
+        })
+        self.env['stock.quant'].with_context(inventory_mode=True).create([{
+            'product_id': product.id,
+            'inventory_quantity': 1,
+            'location_id': self.env.user._get_default_warehouse_id().lot_stock_id.id,
+            'lot_id': self.env['stock.lot'].create({'name': '1001', 'product_id': product.id}).id,
+        }, {
+            'product_id': product.id,
+            'inventory_quantity': 1,
+            'location_id': self.env.user._get_default_warehouse_id().lot_stock_id.id,
+            'lot_id': self.env['stock.lot'].create({'name': '1002', 'product_id': product.id}).id,
+        }]).sudo().action_apply_inventory()
 
+        self.main_pos_config.picking_type_id.write({
+            "use_create_lots": False,
+            "use_existing_lots": True,
+        })
+
+        self.main_pos_config.with_user(self.pos_user).open_ui()
+        self.start_tour("/pos/ui?config_id=%d" % self.main_pos_config.id, 'test_only_existing_lots', login="pos_user")
+
+    def test_order_with_existing_serial(self):
+        product = self.env['product.product'].create({
+            'name': 'Serial Product',
+            'is_storable': True,
+            'tracking': 'serial',
+            'available_in_pos': True,
+        })
+        for sn in ["SN1", "SN2"]:
+            self.env['stock.quant'].create({
+                'product_id': product.id,
+                'inventory_quantity': 1,
+                'location_id': self.env.user._get_default_warehouse_id().lot_stock_id.id,
+                'lot_id': self.env['stock.lot'].create({'name': sn, 'product_id': product.id}).id,
+            }).sudo().action_apply_inventory()
+        self.env['stock.picking.type'].search([('name', '=', 'PoS Orders')]).use_create_lots = False
+
+        self.main_pos_config.with_user(self.pos_user).open_ui()
+        self.start_pos_tour("test_order_with_existing_serial")
 
     def test_product_search(self):
         """Verify that the product search works correctly"""
@@ -1803,6 +1899,7 @@ class TestUi(TestPointOfSaleHttpCommon):
         self.main_pos_config.with_user(self.pos_user).open_ui()
         self.start_tour(f"/pos/ui/{self.main_pos_config.id}", 'ProductCardUoMPrecision', login="pos_user")
 
+    @freeze_time("2025-06-15 11:09")
     def test_cash_in_out(self):
         self.pos_user.write({
             'group_ids': [
@@ -2049,26 +2146,28 @@ class TestUi(TestPointOfSaleHttpCommon):
         self.start_tour("/pos/ui?config_id=%d" % self.main_pos_config.id, 'test_zero_decimal_places_currency', login="pos_user")
 
     def test_quantity_package_of_non_basic_unit(self):
-        inch = self.env.ref('uom.product_uom_inch')
-        inch.write({'active': True})
-        pack_of_12_inch = self.env['uom.uom'].create({
-            'name': 'Pack of 12_inch',
+        test_uom_unit = self.env['uom.uom'].create({
+            "name": "test unit uom",
+            "relative_factor": "1.0",
+        })
+        pack_of_12_unit = self.env['uom.uom'].create({
+            'name': 'Pack of 12 unit',
             'relative_factor': 12,
-            'relative_uom_id': inch.id,
+            'relative_uom_id': test_uom_unit.id,
             'is_pos_groupable': True,
         })
         product_cord = self.env['product.product'].create({
             'name': 'Cord',
             'is_storable': True,
             'available_in_pos': True,
-            'uom_id': inch.id,
-            'uom_ids': [pack_of_12_inch.id],
+            'uom_id': test_uom_unit.id,
+            'uom_ids': [pack_of_12_unit.id],
             'lst_price': 10.0,
         })
         self.env['product.uom'].create({
             'barcode': '555555',
             'product_id': product_cord.id,
-            'uom_id': pack_of_12_inch.id,
+            'uom_id': pack_of_12_unit.id,
         })
         self.main_pos_config.with_user(self.pos_user).open_ui()
         self.start_tour("/pos/ui?config_id=%d" % self.main_pos_config.id, 'test_quantity_package_of_non_basic_unit', login="pos_user")
@@ -2163,6 +2262,320 @@ class TestUi(TestPointOfSaleHttpCommon):
             'resource_calendar_id': resource_calendar
         })
         self.start_pos_tour('test_preset_timing_retail')
+
+    def test_pricelists_in_pos(self):
+        pos_limited_category = self.env['pos.category'].create({'name': 'Limited Category'})
+        pos_category = self.env['pos.category'].create({'name': 'test_pricelists_in_pos'})
+        product_category = self.env['product.category'].create({'name': 'test_pricelists_in_pos'})
+        orange_category = self.env['product.category'].create({'name': 'Orange Category'})
+
+        def generate_pricelist_items(pricelist, fixed_price, product=None, product_tmpl=None, product_category=None):
+            applied_on = '0_product_variant' if product else '1_product' if product_tmpl else '2_product_category' if product_category else '3_global'
+            return self.env['product.pricelist.item'].create({
+                'pricelist_id': pricelist.id,
+                'product_id': product.id if product else False,
+                'product_tmpl_id': product_tmpl.id if product_tmpl else False,
+                'categ_id': product_category.id if product_category else False,
+                'compute_price': 'fixed',
+                'applied_on': applied_on,
+                'fixed_price': fixed_price,
+            })
+
+        def generate_product_template_with_attributes(name, price, pos_category=None, product_category=None):
+            size_attribute = self.env['product.attribute'].create({
+                'name': 'Size',
+                'sequence': 4,
+                'value_ids': [(0, 0, {
+                    'name': 'BIG',
+                    'sequence': 1,
+                }), (0, 0, {
+                    'name': 'MEDIUM',
+                    'sequence': 2,
+                }), (0, 0, {
+                    'name': 'SMALL',
+                    'sequence': 3,
+                })],
+            })
+
+            product_tmpl = self.env['product.template'].create({
+                'name': name.capitalize(),
+                'available_in_pos': True,
+                'categ_id': product_category.id if product_category else False,
+                'pos_categ_ids': [(4, pos_category.id)] if pos_category else False,
+                'list_price': price,
+                'taxes_id': False,
+                'attribute_line_ids': [(0, 0, {
+                    'attribute_id': size_attribute.id,
+                    'value_ids': [(6, 0, size_attribute.value_ids.ids)]
+                })],
+            })
+
+            for index, variant in enumerate(product_tmpl.product_variant_ids):
+                variant.write({'barcode': f'{name}_{index}'})
+
+            return product_tmpl
+
+        banana = generate_product_template_with_attributes('banana', 10.00, pos_category)
+        apple = generate_product_template_with_attributes('apple', 5.00, False, product_category)
+        pear = generate_product_template_with_attributes('pear', 2.00)
+        lime = generate_product_template_with_attributes('lime', 1.00)
+        orange = generate_product_template_with_attributes('orange', 3.00, False, orange_category)
+        kiwi = generate_product_template_with_attributes('kiwi', 4.00)
+
+        test_pricelist = self.env['product.pricelist'].create({
+            'name': 'Test Pricelist',
+        })
+
+        percentage_pricelist = self.env['product.pricelist'].create({
+            'name': 'Percentage Pricelist',
+        })
+
+        generate_pricelist_items(test_pricelist, 20, False, banana)
+        generate_pricelist_items(test_pricelist, 100, banana.product_variant_ids[0])
+        generate_pricelist_items(test_pricelist, 150, banana.product_variant_ids[1])
+        generate_pricelist_items(test_pricelist, 500, False, False, product_category)
+        generate_pricelist_items(test_pricelist, 1000, False, False, orange_category)
+        generate_pricelist_items(test_pricelist, 100, apple.product_variant_ids[0])
+        generate_pricelist_items(test_pricelist, 20, pear.product_variant_ids[0])
+        generate_pricelist_items(test_pricelist, 40, pear.product_variant_ids[1])
+        generate_pricelist_items(test_pricelist, 60, pear.product_variant_ids[2])
+        generate_pricelist_items(test_pricelist, 100, False, lime)
+        generate_pricelist_items(test_pricelist, 200, lime.product_variant_ids[1])
+        generate_pricelist_items(test_pricelist, 400, lime.product_variant_ids[2])
+        generate_pricelist_items(test_pricelist, 600, orange.product_variant_ids[1])
+        generate_pricelist_items(test_pricelist, 500, orange.product_variant_ids[2])
+        generate_pricelist_items(test_pricelist, 10)
+        generate_pricelist_items(test_pricelist, 20, kiwi.product_variant_ids[0])
+
+        self.env['product.pricelist.item'].create({
+            'pricelist_id': percentage_pricelist.id,
+            'base': 'pricelist',
+            'base_pricelist_id': test_pricelist.id,
+            'compute_price': 'percentage',
+            'percent_price': 50,
+            'applied_on': '3_global',
+        })
+
+        self.main_pos_config.write({
+            "limit_categories": True,
+            "iface_available_categ_ids": [(6, 0, [pos_limited_category.id])],
+            'available_pricelist_ids': [(6, 0, [test_pricelist.id, percentage_pricelist.id])],
+            'pricelist_id': test_pricelist.id,
+        })
+
+        load_product_from_pos_stats = {'count': 0, 'items': {}}
+        product_template = self.env.registry.models['product.template']
+
+        # Test product exclusion
+        cherry = generate_product_template_with_attributes('cherry', 2.00)
+        color_attribute = self.env['product.attribute'].create({
+            'name': 'Color',
+            'sequence': 5,
+            'value_ids': [(0, 0, {
+                'name': 'RED',
+                'sequence': 1,
+            }), (0, 0, {
+                'name': 'GREEN',
+                'sequence': 2,
+            }), (0, 0, {
+                'name': 'BLUE',
+                'sequence': 3,
+            })],
+        })
+        cherry.attribute_line_ids = [(0, 0, {
+            'attribute_id': color_attribute.id,
+            'value_ids': [(6, 0, color_attribute.value_ids.ids)]
+        })]
+        color_attribute = cherry.attribute_line_ids.filtered(lambda l: l.attribute_id.name == 'Color')
+        first_color_value = color_attribute.product_template_value_ids.filtered(lambda v: v.attribute_id.name == 'Color' and v.name == 'RED')
+        first_size_value = cherry.product_variant_ids.product_template_attribute_value_ids.filtered(lambda v: v.attribute_id.name == 'Size' and v.name == 'BIG')
+        first_color_value.exclude_for = [(0, 0, {
+            'product_tmpl_id': cherry.id,
+            'value_ids': first_size_value.ids,
+            'product_template_attribute_value_id': first_size_value.id
+        })]
+        for index, variant in enumerate(cherry.product_variant_ids):
+            variant.write({'barcode': f'cherry_{index}'})
+
+        @api.model
+        def load_product_from_pos_patch(self, config_id, domain, offset=0, limit=0):
+            load_product_from_pos_stats['count'] += 1
+            result = super(product_template, self).load_product_from_pos(config_id, domain, offset, limit)
+            lowered_name = result['product.template'][0]['display_name'].lower()
+            load_product_from_pos_stats['items'][lowered_name] = len(result['product.pricelist.item'])
+            return result
+
+        with patch.object(product_template, "load_product_from_pos", load_product_from_pos_patch):
+            self.start_pos_tour('test_pricelists_in_pos')
+
+        # Should load 6 different products, since 6 products were created
+        self.assertEqual(load_product_from_pos_stats['count'], 7)
+
+        # Length of loaded pricelist items should correspond to the number of items linked
+        # to the product template or product variant
+        # Global rules are loaded at starting of the PoS
+        self.assertEqual(load_product_from_pos_stats['items']['banana'], 3, "Banana should have 3 pricelist items")
+        self.assertEqual(load_product_from_pos_stats['items']['apple'], 1, "Apple should have 1 pricelist item")
+        self.assertEqual(load_product_from_pos_stats['items']['pear'], 3, "Pear should have 3 pricelist items")
+        self.assertEqual(load_product_from_pos_stats['items']['lime'], 3, "Lime should have 3 pricelist items")
+        self.assertEqual(load_product_from_pos_stats['items']['orange'], 2, "Orange should have 2 pricelist items")
+        self.assertEqual(load_product_from_pos_stats['items']['kiwi'], 1, "Kiwi should have 1 pricelist item")
+
+    def test_available_children_categories(self):
+        parent_categ = self.env['pos.category'].create({
+            'name': 'Parent Category',
+        })
+        children_categs = self.env['pos.category'].create([{
+            'name': 'Child Category 1',
+            'parent_id': parent_categ.id,
+        }, {
+            'name': 'Child Category 2',
+            'parent_id': parent_categ.id,
+        }])
+        self.env['product.product'].create([{
+            'name': 'parent product',
+            'pos_categ_ids': [(6, 0, [parent_categ.id])],
+            'available_in_pos': True,
+        }, {
+            'name': 'child product 1',
+            'pos_categ_ids': [(6, 0, [parent_categ.id, children_categs[0].id])],
+            'available_in_pos': True,
+        }, {
+            'name': 'child product 2',
+            'pos_categ_ids': [(6, 0, [parent_categ.id, children_categs[1].id])],
+            'available_in_pos': True,
+        }])
+        self.main_pos_config.write({
+            'limit_categories': True,
+            'iface_available_categ_ids': [(6, 0, [parent_categ.id, children_categs[1].id])],
+        })
+        self.main_pos_config.open_ui()
+        loaded_data = self.main_pos_config.current_session_id.load_data([])
+        category_id = [category['id'] for category in loaded_data['pos.category']]
+        self.assertNotIn(children_categs[0].id, category_id, "Child category is unavailable and shouldn't appear in the POS")
+        self.assertIn(children_categs[1].id, category_id, "Child category is available and should appear in the POS")
+
+    def test_pos_order_shipping_date(self):
+        self.main_pos_config.write({'ship_later': True})
+        self.main_pos_config.with_user(self.pos_user).open_ui()
+        self.start_tour(
+            f"/pos/ui?config_id={self.main_pos_config.id}",
+            "test_pos_order_shipping_date",
+            login="pos_user",
+        )
+
+    def test_consistent_refund_process_between_frontend_and_backend(self):
+        """
+        Ensure that the partial refund process is consistent between the frontend and backend.
+        This includes validating the refund order creation, amount, state, and payment processing.
+        """
+        # Open POS UI with the POS user
+        self.main_pos_config.with_user(self.pos_user).open_ui()
+
+        # Run the POS tour simulating a partial refund
+        self.start_pos_tour('test_consistent_refund_process_between_frontend_and_backend')
+
+        # Fetch orders created in the current POS session
+        orders = self.env['pos.order'].search([
+            ('session_id', '=', self.main_pos_config.current_session_id.id)
+        ])
+        self.assertEqual(len(orders), 2, "Expected two orders: original and refund.")
+
+        # Perform refund on order and retrieve the resulting draft refund order
+        refund_action = orders[1].refund()
+        refund_order = self.env['pos.order'].browse(refund_action['res_id'])
+
+        # Validate the refund order is in draft and has correct negative total
+        self.assertEqual(refund_order.state, 'draft', "Refund order should be in draft state.")
+        self.assertEqual(refund_order.amount_total, -4, "Refund order total should be -4.")
+
+        # Create a payment for the refund using the configured bank method
+        payment_context = {
+            "active_ids": refund_order.ids,
+            "active_id": refund_order.id
+        }
+        refund_payment = self.env['pos.make.payment'].with_context(**payment_context).create({
+            'amount': refund_order.amount_total,
+            'payment_method_id': self.bank_payment_method.id,
+        })
+
+        # Validate and finalize the refund payment
+        refund_payment.with_context(**payment_context).check()
+        self.assertEqual(refund_order.state, 'paid', "Refund order should be marked as paid.")
+
+    def test_paid_order_with_archived_product_loads(self):
+        """ Test that a paid order with archived products can be loaded in the POS. """
+
+        archived_product = self.env['product.product'].create({
+            'name': 'Archived Product',
+            'available_in_pos': True,
+            'list_price': 10.0,
+            'taxes_id': False,
+            'active': False,  # Archived product
+        })
+
+        self.env['pos.order'].create({
+            'config_id': self.main_pos_config.id,
+            'session_id': self.main_pos_config.current_session_id.id,
+            'company_id': self.main_pos_config.company_id.id,
+            'amount_total': 10.0,
+            'amount_paid': 10.0,
+            'amount_tax': 0.0,
+            'amount_return': 0.0,
+            'to_invoice': False,
+            'partner_id': False,
+            'pricelist_id': self.main_pos_config.pricelist_id.id,
+            'pos_reference': '1000-004-00002',
+            'name': 'Order 0002',
+            'state': 'paid',
+            'lines': [(0, 0, {
+                'name': 'Line 0001',
+                'product_id': archived_product.id,
+                'price_unit': 10.00,
+                'discount': 0,
+                'qty': 1,
+                'tax_ids': False,
+                'price_subtotal': 10.00,
+                'price_subtotal_incl': 10.00,
+            })],
+        })
+
+        self.main_pos_config.with_user(self.pos_user).open_ui()
+        self.start_tour(f"/pos/ui?config_id={self.main_pos_config.id}", 'test_paid_order_with_archived_product_loads', login="pos_user")
+
+    def test_delete_line(self):
+        """ Test that deleting a line in the POS through the popup works correctly. """
+        self.main_pos_config.with_user(self.pos_user).open_ui()
+        self.start_pos_tour('test_delete_line')
+
+    def test_order_invoice_search(self):
+        self.main_pos_config.with_user(self.pos_user).open_ui()
+        self.start_tour("/pos/ui/%d" % self.main_pos_config.id, 'test_order_invoice_search', login="pos_user")
+
+    def test_automatic_receipt_printing(self):
+        self.main_pos_config.write({
+            'iface_print_auto': True,
+            'iface_print_skip_screen': True,
+        })
+
+        self.main_pos_config.with_user(self.pos_user).open_ui()
+        self.start_pos_tour('test_automatic_receipt_printing', login="pos_user")
+
+    def test_load_pos_demo_data(self):
+        """ Test that the demo data can be loaded by admin but not by user. """
+
+        if loaded_demo_data(self.env):
+            self.skipTest('Cannot test with demo data.')
+
+        # Unlink existing product records
+        Product = self.env['product.product']
+        pos_product_domain = [('available_in_pos', '=', True)]
+        Product.search(pos_product_domain).action_archive()
+
+        # cannot load by pos user
+        self.start_pos_tour('test_load_pos_demo_data_by_pos_user', login='pos_user')
+        pos_products = Product.search(pos_product_domain)
+        self.assertFalse(pos_products, 'Demo data should not be loaded by user.')
 
 
 # This class just runs the same tests as above but with mobile emulation

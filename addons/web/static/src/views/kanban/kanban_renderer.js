@@ -17,6 +17,8 @@ import { KanbanColumnQuickCreate } from "./kanban_column_quick_create";
 import { KanbanHeader } from "./kanban_header";
 import { KanbanRecord } from "./kanban_record";
 import { KanbanRecordQuickCreate } from "./kanban_record_quick_create";
+import { Widget } from "@web/views/widgets/widget";
+import { ActionHelper } from "@web/views/action_helper";
 
 const DRAGGABLE_GROUP_TYPES = ["many2one"];
 
@@ -44,6 +46,8 @@ export class KanbanRenderer extends Component {
         KanbanHeader,
         KanbanRecord,
         KanbanRecordQuickCreate,
+        Widget,
+        ActionHelper,
     };
     static props = [
         "archInfo",
@@ -425,8 +429,12 @@ export class KanbanRenderer extends Component {
     // ------------------------------------------------------------------------
 
     canCreateGroup() {
-        const { activeActions } = this.props.archInfo;
-        return activeActions.createGroup && this.props.list.groupByField.type === "many2one";
+        const { activeActions, defaultGroupBy } = this.props.archInfo;
+        return (
+            activeActions.createGroup &&
+            this.props.list.groupByField.type === "many2one" &&
+            this.props.list.groupByField.name === defaultGroupBy?.[0]
+        );
     }
 
     canQuickCreate() {

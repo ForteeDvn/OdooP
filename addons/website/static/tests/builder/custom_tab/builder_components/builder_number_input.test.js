@@ -1,5 +1,15 @@
+import { BuilderAction } from "@html_builder/core/builder_action";
 import { describe, expect, test } from "@odoo/hoot";
-import { advanceTime, animationFrame, clear, click, fill, queryFirst } from "@odoo/hoot-dom";
+import {
+    advanceTime,
+    animationFrame,
+    clear,
+    click,
+    fill,
+    freezeTime,
+    queryFirst,
+} from "@odoo/hoot-dom";
+import { Deferred } from "@odoo/hoot-mock";
 import { xml } from "@odoo/owl";
 import { contains } from "@web/../tests/web_test_helpers";
 import { delay } from "@web/core/utils/concurrency";
@@ -14,11 +24,14 @@ defineWebsiteModels();
 
 test("should get the initial value of the input", async () => {
     addActionOption({
-        customAction: {
-            getValue: ({ editingElement }) => editingElement.innerHTML,
-            apply: ({ params }) => {
+        customAction: class extends BuilderAction {
+            static id = "customAction";
+            getValue({ editingElement }) {
+                return editingElement.innerHTML;
+            }
+            apply({ params }) {
                 expect.step(`customAction ${params}`);
-            },
+            }
         },
     });
     addOption({
@@ -43,8 +56,11 @@ test("hide/display base on applyTo", async () => {
         template: xml`<BuilderNumberInput applyTo="'.my-custom-class'" action="'customAction'"/>`,
     });
     addActionOption({
-        customAction: {
-            getValue: () => "10",
+        customAction: class extends BuilderAction {
+            static id = "customAction";
+            getValue() {
+                return "10";
+            }
         },
     });
 
@@ -76,21 +92,106 @@ test("input with classAction and styleAction", async () => {
                 <div class="test-options-target">10</div>
             `);
     await contains(":iframe .test-options-target").click();
-    await click(".options-container input");
-    await fill(2);
+    await contains(".options-container input").edit("2");
     expect(":iframe .test-options-target").toHaveStyle({
         "--custom-property": "2",
     });
 });
 
+test("input kept on async action", async () => {
+    const def = new Deferred();
+    addActionOption({
+        customAction: class extends BuilderAction {
+            static id = "customAction";
+            getValue({ editingElement }) {
+                return editingElement.dataset.test;
+            }
+            async apply({ editingElement, value }) {
+                await def;
+                editingElement.dataset.test = value;
+            }
+        },
+    });
+    addOption({
+        selector: ".test-options-target",
+        template: xml`<BuilderNumberInput action="'customAction'"/>`,
+    });
+    await setupWebsiteBuilder(`<div class="test-options-target" data-test="1">Hello</div>`);
+    await contains(":iframe .test-options-target").click();
+    await contains(".options-container input").edit("2");
+    await contains(".options-container input").fill(3, { confirm: false });
+    def.resolve();
+    await animationFrame();
+    expect(".options-container input").toHaveValue("23");
+});
+
+test("input should remove invalid char", async () => {
+    addActionOption({
+        customAction: class extends BuilderAction {
+            static id = "customAction";
+            setup() {
+                this.preview = false;
+            }
+            getValue({ editingElement }) {
+                return editingElement.dataset.test;
+            }
+            async apply({ editingElement, value }) {
+                editingElement.dataset.test = value;
+            }
+        },
+    });
+    addOption({
+        selector: ".test-options-target",
+        template: xml`<BuilderNumberInput action="'customAction'"/>`,
+    });
+    addOption({
+        selector: ".test-options-target-composable",
+        template: xml`<BuilderNumberInput action="'customAction'" composable="true"/>`,
+    });
+    await setupWebsiteBuilder(`<div class="test-options-target" data-test="1">Hello</div><div class="test-options-target-composable" data-test="2">World</div>`);
+    
+    // Single
+    await contains(":iframe .test-options-target").click();
+
+    await contains(".options-container:first input").edit("-1-2-");
+    await animationFrame();
+    expect(".options-container:first input").toHaveValue("-12");
+
+    await contains(".options-container:first input").edit("3-4-5");
+    await animationFrame();
+    expect(".options-container:first input").toHaveValue("345");
+
+    await contains(".options-container:first input").edit(" .$a?,6.b$?,7.$?c,  ");
+    await animationFrame();
+    expect(".options-container:first input").toHaveValue(".67");
+
+    // Composable 
+    await contains(":iframe .test-options-target-composable").click();
+
+    await contains(".options-container:last input").edit("-12 12 -12 12");
+    await animationFrame();
+    expect(".options-container:last input").toHaveValue("-12 12 -12 12");
+
+    await contains(".options-container:last input").edit("3?/4.5 34,/?5");
+    await animationFrame();
+    expect(".options-container:last input").toHaveValue("34.5 34.5");
+
+    await contains(".options-container:last input").edit("  6bc7 6//7 6$a7 6d7  ");
+    await animationFrame();
+    expect(".options-container:last input").toHaveValue("67 67 67 67");
+});
+
 describe("default value", () => {
     test("should use the default value when there is no value onChange", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ value }) {
                     expect.step(`customAction ${value}`);
-                },
+                }
             },
         });
         addOption({
@@ -112,11 +213,14 @@ describe("default value", () => {
     });
     test("clear BuilderNumberInput without default value", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ editingElement, value }) {
                     editingElement.innerHTML = value;
-                },
+                }
             },
         });
         addOption({
@@ -132,16 +236,19 @@ describe("default value", () => {
 
         await clear();
         await click(".options-container");
-        expect("[data-action-id='customAction'] input").toHaveValue("");
-        expect(":iframe .test-options-target").toHaveInnerHTML("");
+        expect("[data-action-id='customAction'] input").toHaveValue("0");
+        expect(":iframe .test-options-target").toHaveInnerHTML("0");
     });
     test("clear BuilderNumberInput with default value", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ editingElement, value }) {
                     editingElement.innerHTML = value;
-                },
+                }
             },
         });
         addOption({
@@ -160,16 +267,54 @@ describe("default value", () => {
         expect("[data-action-id='customAction'] input").toHaveValue("1");
         expect(":iframe .test-options-target").toHaveInnerHTML("1");
     });
+    test("clear BuilderNumberInput with null default value", async () => {
+        addActionOption({
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerText;
+                }
+                apply({ editingElement, value }) {
+                    editingElement.innerText = value;
+                    if (value === null) {
+                        editingElement.innerText = "10";
+                    }
+                }
+            },
+        });
+        addOption({
+            selector: ".test-options-target",
+            template: xml`<BuilderNumberInput action="'customAction'" default="null"/>`,
+        });
+        await setupWebsiteBuilder(`
+                    <div class="test-options-target">10</div>
+                `);
+        await contains(":iframe .test-options-target").click();
+        await click("[data-action-id='customAction'] input");
+        expect("[data-action-id='customAction'] input").toHaveValue(10);
+
+        await contains("[data-action-id='customAction'] input").edit("5");
+        expect(":iframe .test-options-target").toHaveInnerHTML("5");
+
+        await clear();
+        await click(".options-container");
+        await animationFrame();
+        expect(":iframe .test-options-target").toHaveInnerHTML("10");
+        expect("[data-action-id='customAction'] input").toHaveValue("10");
+    });
 });
 describe("operations", () => {
     test("should preview changes", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ editingElement, value }) {
                     expect.step(`customAction ${value}`);
                     editingElement.innerHTML = value;
-                },
+                }
             },
         });
         addOption({
@@ -190,12 +335,15 @@ describe("operations", () => {
     });
     test("should commit changes", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ editingElement, value }) {
                     expect.step(`customAction ${value}`);
                     editingElement.innerHTML = value;
-                },
+                }
             },
         });
         addOption({
@@ -219,12 +367,15 @@ describe("operations", () => {
     });
     test("should commit changes after an undo", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ editingElement, value }) {
                     expect.step(`customAction ${value}`);
                     editingElement.innerHTML = value;
-                },
+                }
             },
         });
         addOption({
@@ -252,12 +403,15 @@ describe("operations", () => {
     });
     test("should not commit on input if no preview", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ editingElement, value }) {
                     expect.step(`customAction ${value}`);
                     editingElement.innerHTML = value;
-                },
+                }
             },
         });
         addOption({
@@ -279,12 +433,15 @@ describe("operations", () => {
 describe("keyboard triggers", () => {
     test("input should step up or down from by the step prop", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ editingElement, value }) {
                     expect.step(`customAction ${value}`);
                     editingElement.innerHTML = value;
-                },
+                }
             },
         });
         addOption({
@@ -310,12 +467,15 @@ describe("keyboard triggers", () => {
     });
     test("multi values: apply change on each value with up or down", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ editingElement, value }) {
                     expect.step(`customAction ${value}`);
                     editingElement.innerHTML = value;
-                },
+                }
             },
         });
         addOption({
@@ -342,11 +502,14 @@ describe("keyboard triggers", () => {
     });
     test("up on empty BuilderNumberInput gives 1", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.dataset.number,
-                apply: ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.dataset.number;
+                }
+                apply({ editingElement, value }) {
                     editingElement.dataset.number = value;
-                },
+                }
             },
         });
         addOption({
@@ -356,6 +519,7 @@ describe("keyboard triggers", () => {
         await setupWebsiteBuilder(`<div class="test-options-target">Non empty div.</div>`);
         await contains(":iframe .test-options-target").click();
         await click("[data-action-id='customAction'] input");
+        await clear();
         expect("[data-action-id='customAction'] input").toHaveValue("");
 
         await contains("[data-action-id='customAction'] input").keyDown("ArrowUp");
@@ -364,11 +528,14 @@ describe("keyboard triggers", () => {
     });
     test("down on empty BuilderNumberInput gives -1", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.dataset.number,
-                apply: ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.dataset.number;
+                }
+                apply({ editingElement, value }) {
                     editingElement.dataset.number = value;
-                },
+                }
             },
         });
         addOption({
@@ -378,6 +545,7 @@ describe("keyboard triggers", () => {
         await setupWebsiteBuilder(`<div class="test-options-target">Non empty div.</div>`);
         await contains(":iframe .test-options-target").click();
         await click("[data-action-id='customAction'] input");
+        await clear();
         expect("[data-action-id='customAction'] input").toHaveValue("");
 
         await contains("[data-action-id='customAction'] input").keyDown("ArrowDown");
@@ -386,13 +554,17 @@ describe("keyboard triggers", () => {
         expect(":iframe .test-options-target").toHaveAttribute("data-number", "-1");
     });
     test("apply preview on keydown and debounce commit operation", async () => {
+        freezeTime();
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ editingElement, value }) {
                     expect.step(`customAction ${value}`);
                     editingElement.innerHTML = value;
-                },
+                }
             },
         });
         addOption({
@@ -408,9 +580,9 @@ describe("keyboard triggers", () => {
         await contains(".options-container input").keyDown("ArrowUp");
         await advanceTime(500); // Default browser delay between 1st & 2nd keydown.
         await contains(".options-container input").keyDown("ArrowUp");
-        await advanceTime();
+        await advanceTime(50);
         await contains(".options-container input").keyDown("ArrowUp");
-        await advanceTime();
+        await advanceTime(50);
         expect(":iframe .test-options-target").toHaveInnerHTML("13");
         // 3 previews
         expect.verifySteps(["customAction 11", "customAction 12", "customAction 13"]);
@@ -422,12 +594,15 @@ describe("keyboard triggers", () => {
 describe("unit & saveUnit", () => {
     test("should handle unit", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ editingElement, value }) {
                     expect.step(`customAction ${value}`);
                     editingElement.innerHTML = value;
-                },
+                }
             },
         });
         addOption({
@@ -448,12 +623,15 @@ describe("unit & saveUnit", () => {
     });
     test("should handle saveUnit", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ editingElement, value }) {
                     expect.step(`customAction ${value}`);
                     editingElement.innerHTML = value;
-                },
+                }
             },
         });
         addOption({
@@ -472,14 +650,40 @@ describe("unit & saveUnit", () => {
         expect.verifySteps(["customAction 57000ms"]);
         expect(":iframe .test-options-target").toHaveInnerHTML("57000ms");
     });
+    test("should handle saveUnit even without explicit unit", async () => {
+        addActionOption({
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+            },
+        });
+        addOption({
+            selector: ".test-options-target",
+            template: xml`<BuilderNumberInput action="'customAction'" unit="'s'" saveUnit="'ms'"/>`,
+        });
+        // note that 5000 has no unit of measure
+        await setupWebsiteBuilder(`
+                    <div class="test-options-target">5000</div>
+                `);
+        await contains(":iframe .test-options-target").click();
+        expect(".options-container").toBeDisplayed();
+        await click(".options-container input");
+        const input = queryFirst(".options-container input");
+        expect(input).toHaveValue("5");
+    });
     test("should handle empty saveUnit", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ editingElement, value }) {
                     expect.step(`customAction ${value}`);
                     editingElement.innerHTML = value;
-                },
+                }
             },
         });
         addOption({
@@ -498,15 +702,47 @@ describe("unit & saveUnit", () => {
         expect.verifySteps(["customAction 51"]);
         expect(":iframe .test-options-target").toHaveInnerHTML("51");
     });
+    test("should handle savedUnit", async () => {
+        addActionOption({
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerText;
+                }
+                apply({ editingElement, value }) {
+                    expect.step(`customAction ${value}`);
+                    editingElement.innerText = value;
+                }
+            },
+        });
+        addOption({
+            selector: ".test-options-target",
+            template: xml`<BuilderNumberInput action="'customAction'" unit="'s'" saveUnit="'ms'"/>`,
+        });
+        await setupWebsiteBuilder(`
+                    <div class="test-options-target">5s</div>
+                `);
+        await contains(":iframe .test-options-target").click();
+        expect(".options-container").toBeDisplayed();
+        await click(".options-container input");
+        const input = queryFirst(".options-container input");
+        expect(input).toHaveValue("5");
+        await fill("7");
+        expect.verifySteps(["customAction 57000ms"]);
+        expect(":iframe .test-options-target").toHaveInnerHTML("57000ms");
+    });
 });
 describe("sanitized values", () => {
     test("don't allow multi values by default", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ editingElement, value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ editingElement, value }) {
                     editingElement.innerHTML = value;
-                },
+                }
             },
         });
         addOption({
@@ -523,11 +759,14 @@ describe("sanitized values", () => {
     });
     test("use min when the given value is smaller", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ value }) {
                     expect.step(`customAction ${value}`);
-                },
+                }
             },
         });
         addOption({
@@ -544,11 +783,14 @@ describe("sanitized values", () => {
     });
     test("use max when the given value is bigger", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ value }) {
                     expect.step(`customAction ${value}`);
-                },
+                }
             },
         });
         addOption({
@@ -566,11 +808,14 @@ describe("sanitized values", () => {
     });
     test("multi values: trailing space in BuilderNumberInput is ignored", async () => {
         addActionOption({
-            customAction: {
-                getValue: ({ editingElement }) => editingElement.innerHTML,
-                apply: ({ value }) => {
+            customAction: class extends BuilderAction {
+                static id = "customAction";
+                getValue({ editingElement }) {
+                    return editingElement.innerHTML;
+                }
+                apply({ value }) {
                     expect.step(`customAction ${value}`);
-                },
+                }
             },
         });
         addOption({
@@ -595,7 +840,7 @@ describe("sanitized values", () => {
         `);
         await contains(":iframe .test-options-target").click();
         await contains(".options-container input").edit(" a&$*+>");
-        expect(".options-container input").toHaveValue("");
+        expect(".options-container input").toHaveValue("0");
         expect(":iframe .test-options-target").not.toHaveAttribute("data-number");
     });
     test("after copy / pasting, displayed value is cleaned to match only numbers", async () => {

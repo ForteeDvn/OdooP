@@ -1,10 +1,9 @@
-# -*- coding: utf-8 -*-
 # pylint: disable=bad-whitespace
 from freezegun import freeze_time
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 from odoo.tests import Form, tagged
-from odoo import fields, Command
-from odoo.osv import expression
+from odoo import fields
+from odoo.fields import Command, Domain
 from odoo.exceptions import ValidationError, UserError
 from datetime import date
 
@@ -2292,7 +2291,7 @@ class TestAccountMoveInInvoiceOnchanges(AccountTestInvoicingCommon):
 
     def _assert_payment_move_state(self, move_type, amount, counterpart_values_list, payment_state, post_move=True):
         def assert_partial(line1, line2):
-            partial = self.env['account.partial.reconcile'].search(expression.OR([
+            partial = self.env['account.partial.reconcile'].search(Domain.OR([
                 [('debit_move_id', '=', line1.id), ('credit_move_id', '=', line2.id)],
                 [('debit_move_id', '=', line2.id), ('credit_move_id', '=', line1.id)],
             ]), limit=1)
@@ -2763,6 +2762,43 @@ class TestAccountMoveInInvoiceOnchanges(AccountTestInvoicingCommon):
         bill_uom = bill.invoice_line_ids[0].product_uom_id
         self.assertEqual(bill_uom, uom_kgm)
 
+    def test_vendor_uom_per_company(self):
+        """Vendor bill should use correct seller UoM per company."""
+        uom_unit = self.env.ref('uom.product_uom_unit')
+        uom_gram = self.env.ref('uom.product_uom_gram')
+        uom_kgm = self.env.ref('uom.product_uom_kgm')
+        other_company = self.setup_other_company()['company']
+
+        product = self.env['product.product'].create({
+            'name': "Shared Product",
+            'uom_id': uom_kgm.id,
+            'standard_price': 100.0,
+            'seller_ids': [
+                Command.create({
+                    'partner_id': self.partner_a.id,
+                    'company_id': self.env.company.id,
+                    'product_uom_id': uom_unit.id,
+                }),
+                Command.create({
+                    'partner_id': self.partner_a.id,
+                    'company_id': self.env.company.id,
+                    'product_uom_id': uom_gram.id,
+                }),
+                Command.create({
+                    'partner_id': self.partner_a.id,
+                    'company_id': other_company.id,
+                    'product_uom_id': uom_kgm.id,
+                }),
+            ]
+        })
+
+        bill_1 = self.init_invoice(move_type='in_invoice', products=[product])
+        self.assertIn(
+            bill_1.invoice_line_ids[0].product_uom_id,
+            [uom_unit, uom_gram],
+            "The selected UoM should be either Unit or Gram for the seller in the bill's company."
+        )
+
     def test_manual_label_change_on_payment_term_line(self):
         """
         Ensure label of the payment term line can be changed manually
@@ -2816,3 +2852,43 @@ class TestAccountMoveInInvoiceOnchanges(AccountTestInvoicingCommon):
 
         with self.assertRaisesRegex(UserError, 'Any journal item on a payable account must have a due date and vice versa.'):
             move_form.save()
+
+    def test_default_tax(self):
+        ''' Tests that for invoices the default product tax is used. If none, the account default tax should be used.
+
+            In the case of receipts, the default receipt tax in the COA should take priority over the previous statement.
+        '''
+        receipt_tax = self.env['account.tax'].create({
+            'name': 'Default receipt tax',
+            'type_tax_use': 'purchase',
+            'amount_type': 'percent',
+            'amount': 10,
+            'company_id': self.env.company.id,
+        })
+        product_tax = receipt_tax.copy({'name': 'Default product tax'})
+        account_tax = receipt_tax.copy({'name': 'Default account tax'})
+        invoice = self.init_invoice('in_invoice', products=self.product_a)
+        receipt = self.init_invoice('in_receipt', products=self.product_a)
+        moves = invoice + receipt
+
+        # Set up the default taxes
+        self.env.company.account_purchase_receipt_tax_id = receipt_tax
+        self.product_a.supplier_taxes_id = product_tax
+        moves.invoice_line_ids.account_id.tax_ids = account_tax
+
+        # Receipt tax (for the receipt only)
+        moves.invoice_line_ids._compute_tax_ids()
+        self.assertEqual(invoice.invoice_line_ids.tax_ids, product_tax)
+        self.assertEqual(receipt.invoice_line_ids.tax_ids, receipt_tax)
+
+        # Product tax
+        self.env.company.account_purchase_receipt_tax_id = False
+        moves.invoice_line_ids._compute_tax_ids()
+        self.assertEqual(invoice.invoice_line_ids.tax_ids, product_tax)
+        self.assertEqual(receipt.invoice_line_ids.tax_ids, product_tax)
+
+        # Account tax
+        self.product_a.supplier_taxes_id = False
+        moves.invoice_line_ids._compute_tax_ids()
+        self.assertEqual(invoice.invoice_line_ids.tax_ids, account_tax)
+        self.assertEqual(receipt.invoice_line_ids.tax_ids, account_tax)

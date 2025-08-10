@@ -15,7 +15,6 @@ import { debounce } from "@web/core/utils/timing";
 import { loadBundle, loadJS } from "@web/core/assets";
 import { memoize } from "@web/core/utils/functions";
 import { url } from "@web/core/utils/urls";
-import { callActionsRegistry } from "./call_actions";
 
 let sequence = 1;
 const getSequence = () => sequence++;
@@ -53,22 +52,16 @@ const SCREEN_CONFIG = {
         max: 24,
     },
 };
-const CAMERA_CONFIG = {
-    width: { max: 1280 },
-    height: { max: 720 },
-    aspectRatio: 16 / 9,
-    frameRate: {
-        max: 30,
-    },
-};
+
 const IS_CLIENT_RTC_COMPATIBLE = Boolean(window.RTCPeerConnection && window.MediaStream);
-const DEFAULT_ICE_SERVERS = [
-    { urls: ["stun:stun1.l.google.com:19302", "stun:stun2.l.google.com:19302"] },
-];
+function GET_DEFAULT_ICE_SERVERS() {
+    return [{ urls: ["stun:stun1.l.google.com:19302", "stun:stun2.l.google.com:19302"] }];
+}
 export const CROSS_TAB_HOST_MESSAGE = {
     PING: "PING", // signals that the host is still active
     UPDATE_REMOTE: "UPDATE_REMOTE", // sent with updated state of the remote rtc sessions of the call
     CLOSE: "CLOSE", // sent when the host ends the call
+    PIP_CHANGE: "PIP_CHANGE", // sent when the host changes the pip mode
 };
 export const CROSS_TAB_CLIENT_MESSAGE = {
     INIT: "INIT", // sent by a tab to signal its presence and receive a state update
@@ -77,6 +70,8 @@ export const CROSS_TAB_CLIENT_MESSAGE = {
     UPDATE_VOLUME: "UPDATE_VOLUME", // sent by a tab to signal a volume change
 };
 const PING_INTERVAL = 30_000;
+const UNAVAILABLE_AS_REMOTE = _t("This action can only be done in the call tab.");
+const CALL_FULLSCREEN_ID = Symbol("CALL_FULLSCREEN");
 
 /**
  * @param {Array<RTCIceServer>} iceServers
@@ -225,7 +220,7 @@ export class Rtc extends Record {
     /** @type {{urls: string[]}[]} */
     iceServers = fields.Attr(undefined, {
         compute() {
-            return this.iceServers ? this.iceServers : DEFAULT_ICE_SERVERS;
+            return this.iceServers ? this.iceServers : GET_DEFAULT_ICE_SERVERS();
         },
     });
     /**
@@ -323,14 +318,18 @@ export class Rtc extends Record {
 
     callActions = fields.Attr([], {
         compute() {
-            return callActionsRegistry
+            return registry
+                .category("discuss.call/actions")
                 .getEntries()
                 .filter(([key, action]) => action.condition({ rtc: this }))
-                .map(([key, action]) => [key, action.isActive({ rtc: this })]);
+                .map(([key, action]) => [key, action.isActive({ rtc: this }), action.isTracked]);
         },
         onUpdate() {
-            for (const [key, isActive] of this.callActions) {
+            for (const [key, isActive, isTracked] of this.callActions) {
                 if (isActive === this.lastActions[key]) {
+                    continue;
+                }
+                if (!isTracked) {
                     continue;
                 }
                 if (isActive) {
@@ -376,6 +375,8 @@ export class Rtc extends Record {
              * Whether the network fell back to p2p mode in a SFU call.
              */
             fallbackMode: false,
+            isPipMode: false,
+            isFullscreen: false,
         });
         this.blurManager = undefined;
     }
@@ -396,7 +397,7 @@ export class Rtc extends Record {
         this.p2pService = services["discuss.p2p"];
         onChange(this.store.settings, "useBlur", () => {
             if (this.state.sendCamera) {
-                this.toggleVideo("camera", true);
+                this.toggleVideo("camera", { force: true });
             }
         });
         onChange(this.store.settings, ["edgeBlurAmount", "backgroundBlurAmount"], () => {
@@ -413,6 +414,16 @@ export class Rtc extends Record {
                 await this.resetMicAudioTrack({ force: true });
             }
         });
+        onChange(this.store.settings, "audioOutputDeviceId", async () => {
+            if (this.localSession) {
+                await this.setOutputDevice(this.store.settings.audioOutputDeviceId);
+            }
+        });
+        onChange(this.store.settings, "cameraInputDeviceId", async () => {
+            if (this.localSession && this.state.cameraTrack) {
+                await this.toggleVideo("camera", { force: true, refreshStream: true });
+            }
+        });
         this.store.env.bus.addEventListener("RTC-SERVICE:PLAY_MEDIA", () => {
             const channel = this.state.channel;
             if (!channel) {
@@ -425,25 +436,14 @@ export class Rtc extends Record {
         browser.addEventListener(
             "keydown",
             (ev) => {
-                if (!this.store.settings.isPushToTalkKey(ev)) {
-                    return;
-                }
-                this.onPushToTalk();
+                this.onKeyDown(ev);
             },
             { capture: true }
         );
         browser.addEventListener(
             "keyup",
             (ev) => {
-                if (
-                    !this.state.channel ||
-                    !this.store.settings.use_push_to_talk ||
-                    !this.store.settings.isPushToTalkKey(ev) ||
-                    !this.localSession.isTalking
-                ) {
-                    return;
-                }
-                this.setPttReleaseTimeout();
+                this.onKeyUp(ev);
             },
             { capture: true }
         );
@@ -487,6 +487,25 @@ export class Rtc extends Record {
 
     get displaySurface() {
         return this.state.sourceScreenStream?.getVideoTracks()[0]?.getSettings().displaySurface;
+    }
+
+    onKeyDown(ev) {
+        if (!this.store.settings.isPushToTalkKey(ev)) {
+            return;
+        }
+        this.onPushToTalk();
+    }
+
+    onKeyUp(ev) {
+        if (
+            !this.state.channel ||
+            !this.store.settings.use_push_to_talk ||
+            !this.store.settings.isPushToTalkKey(ev) ||
+            !this.localSession.isTalking
+        ) {
+            return;
+        }
+        this.setPttReleaseTimeout();
     }
 
     showMirroringWarning() {
@@ -536,6 +555,24 @@ export class Rtc extends Record {
         this.setTalking(true);
     }
 
+    async openPip(options) {
+        if (this.isHost) {
+            await this.pipService.openPip(options);
+            return;
+        }
+        this.notification.add(UNAVAILABLE_AS_REMOTE, {
+            type: "warning",
+        });
+    }
+
+    closePip() {
+        if (this.isHost) {
+            this.pipService.closePip();
+        } else {
+            this._remoteAction({ pip: false });
+        }
+    }
+
     /**
      * @param {Object} param0
      * @param {any} param0.id
@@ -580,7 +617,9 @@ export class Rtc extends Record {
      */
     endCall(channel = this.state.channel) {
         this._endHost();
-        channel.rtcInvitingSession = undefined;
+        if (channel.selfMember) {
+            channel.selfMember.rtc_inviting_session_id = undefined;
+        }
         channel.activeRtcSession = undefined;
         if (channel.eq(this.state.channel)) {
             this.state.logs.end = new Date().toISOString();
@@ -626,8 +665,8 @@ export class Rtc extends Record {
     setVolume(session, volume) {
         session.volume = volume;
         this.store.settings.saveVolumeSetting({
-            guestId: session?.guestId,
-            partnerId: session?.partnerId,
+            guestId: session?.guest_id?.id,
+            partnerId: session?.partner_id?.id,
             volume,
         });
         this._postToTabs({
@@ -645,15 +684,22 @@ export class Rtc extends Record {
         this.soundEffectsService.play("mic-off");
     }
 
+    async enterFullscreen() {
+        const Call = registry.category("discuss.call/components").get("Call");
+        await this.fullscreen.enter(Call, { id: CALL_FULLSCREEN_ID });
+    }
+
+    async exitFullscreen() {
+        await this.fullscreen.exit(CALL_FULLSCREEN_ID);
+    }
+
     /**
      * @param {import("models").Thread} channel
      * @param {Object} [initialState={}]
      * @param {boolean} [initialState.audio]
-     * @param {{ exit: () => {} }} [initialState.fullscreen] if set, the call view is using fullscreen.
-     *   Providing fullscreen object allows to exit on call leave.
      * @param {boolean} [initialState.camera]
      */
-    async toggleCall(channel, { audio = true, fullscreen, camera } = {}) {
+    async toggleCall(channel, { audio = true, camera } = {}) {
         if (channel.id === this._remotelyHostedChannelId) {
             this._postToTabs({ type: CROSS_TAB_CLIENT_MESSAGE.LEAVE });
             this.clear();
@@ -669,7 +715,6 @@ export class Rtc extends Record {
         }
         const isActiveCall = channel.eq(this.state.channel);
         if (this.state.channel) {
-            fullscreen?.exit();
             await this.leaveCall(this.state.channel);
         }
         if (!isActiveCall) {
@@ -771,7 +816,7 @@ export class Rtc extends Record {
         if (this.serverInfo) {
             this.log(this.localSession, "loading sfu server", {
                 step: "loading sfu server",
-                serverInfo: this.serverInfo,
+                serverInfo: toRaw(this.serverInfo),
             });
             this.localSession.connectionState = "loading SFU assets";
             try {
@@ -894,6 +939,13 @@ export class Rtc extends Record {
                 this.clear();
                 return;
             }
+            case CROSS_TAB_HOST_MESSAGE.PIP_CHANGE: {
+                if (this.isHost) {
+                    return;
+                }
+                this.state.isPipMode = changes.isPipMode;
+                return;
+            }
             case CROSS_TAB_HOST_MESSAGE.PING: {
                 this._refreshCrossTabTimeout();
                 return;
@@ -903,6 +955,10 @@ export class Rtc extends Record {
                     return;
                 }
                 this._updateRemoteTabs({ [this.localSession.id]: toRaw(this.formatInfo()) });
+                this._postToTabs({
+                    type: CROSS_TAB_HOST_MESSAGE.PIP_CHANGE,
+                    changes: { isPipMode: this.state.isPipMode },
+                });
                 return;
             }
             case CROSS_TAB_CLIENT_MESSAGE.REQUEST_ACTION: {
@@ -952,6 +1008,16 @@ export class Rtc extends Record {
                         break;
                     }
                     promises.push(this.raiseHand(value));
+                    break;
+                case "pip":
+                    if (value === this.state.isPipMode) {
+                        break;
+                    }
+                    if (value) {
+                        promises.push(this.openPip());
+                    } else {
+                        this.closePip();
+                    }
                     break;
             }
         }
@@ -1098,7 +1164,7 @@ export class Rtc extends Record {
                 const { id } = payload;
                 const session = this.store["discuss.channel.rtc.session"].get(id);
                 if (
-                    !this.selfSession?.persona.isInternalUser ||
+                    this.selfSession?.persona.main_user_id?.share !== false ||
                     this.serverInfo ||
                     this.state.fallbackMode ||
                     !session?.channel.eq(this.state.channel)
@@ -1106,7 +1172,7 @@ export class Rtc extends Record {
                     return;
                 }
                 this._p2pRecoveryCount++;
-                if (this._p2pRecoveryCount > 1) {
+                if (this._p2pRecoveryCount > 1 || !hasTurn(this.iceServers)) {
                     this.upgradeConnectionDebounce();
                 }
             }
@@ -1246,7 +1312,6 @@ export class Rtc extends Record {
             if (session.eq(this.localSession)) {
                 continue;
             }
-            this.log(session, "init call", { step: "init call" });
             this.p2pService.addPeer(session.id, { sequence });
         }
     }
@@ -1317,9 +1382,14 @@ export class Rtc extends Record {
             3000,
             { leading: true, trailing: true }
         );
-        this.state.channel.rtcInvitingSession = undefined;
+        if (this.state.channel.selfMember) {
+            this.state.channel.selfMember.rtc_inviting_session_id = undefined;
+        }
         if (camera) {
             await this.toggleVideo("camera");
+        }
+        if (!this.selfSession) {
+            return;
         }
         await this._initConnection();
         await this.resetMicAudioTrack({ force: audio });
@@ -1486,6 +1556,7 @@ export class Rtc extends Record {
                 session.isTalking = false;
             }
         }
+        this.exitFullscreen();
         this._remotelyHostedSessionId = undefined;
         this._remotelyHostedChannelId = undefined;
         browser.clearTimeout(this._crossTabTimeoutId);
@@ -1504,6 +1575,7 @@ export class Rtc extends Record {
         this.state.cameraTrack?.stop();
         this.state.screenTrack?.stop();
         this.state.fallbackMode = undefined;
+        this.state.isPipMode = false;
         closeStream(this.state.sourceCameraStream);
         this.state.sourceCameraStream = null;
         closeStream(this.state.sourceScreenStream);
@@ -1530,6 +1602,7 @@ export class Rtc extends Record {
             channel: undefined,
             fallbackMode: false,
         });
+        this.pipService?.closePip();
     }
 
     /**
@@ -1544,6 +1617,17 @@ export class Rtc extends Record {
             session.audioElement.muted = is_deaf;
         }
         await this.refreshMicAudioStatus();
+    }
+
+    async setOutputDevice(deviceId) {
+        const promises = [];
+        for (const session of this.state.channel.rtc_session_ids) {
+            if (!session.audioElement) {
+                continue;
+            }
+            promises.push(session.audioElement.setSinkId(deviceId));
+        }
+        await Promise.all(promises);
     }
 
     /**
@@ -1585,11 +1669,24 @@ export class Rtc extends Record {
 
     /**
      * @param {string} type
-     * @param {boolean} [force]
+     * @param {Object} [param1]
+     * @param {boolean} [param1.force]
+     * @param {boolean} [param1.env]
+     * @param {boolean} [param1.refreshStream]
      */
-    async toggleVideo(type, force) {
+    async toggleVideo(type, options) {
+        let force;
+        let env;
+        let refreshStream;
+        if (typeof options === "boolean") {
+            force = options;
+        } else {
+            force = options?.force;
+            env = options?.env;
+            refreshStream = options?.refreshStream;
+        }
         if (this.isRemote) {
-            this.notification.add(_t("This action can only be done in the call tab."), {
+            this.notification.add(UNAVAILABLE_AS_REMOTE, {
                 type: "warning",
             });
             return;
@@ -1602,14 +1699,14 @@ export class Rtc extends Record {
                 const track = this.state.cameraTrack;
                 const sendCamera = force ?? !this.state.sendCamera;
                 this.state.sendCamera = false;
-                await this.setVideo(track, type, sendCamera);
+                await this.setVideo(track, type, { activateVideo: sendCamera, env, refreshStream });
                 break;
             }
             case "screen": {
                 const track = this.state.screenTrack;
                 const sendScreen = force ?? !this.state.sendScreen;
                 this.state.sendScreen = false;
-                await this.setVideo(track, type, sendScreen);
+                await this.setVideo(track, type, { activateVideo: sendScreen, env });
                 break;
             }
         }
@@ -1679,8 +1776,20 @@ export class Rtc extends Record {
 
     /**
      * @param {String} type 'camera' or 'screen'
+     * @param {Object} [param1] options
+     * @param {Boolean} [param1.activateVideo=false] options
+     * @param {Env} [param1.env]
+     * @param {Boolean} [param1.refreshStream] whether we are requesting a new stream
      */
-    async setVideo(track, type, activateVideo = false) {
+    async setVideo(track, type, options) {
+        let activateVideo;
+        let env;
+        if (typeof options === "boolean") {
+            activateVideo = options ?? false;
+        } else {
+            activateVideo = options?.activateVideo ?? false;
+            env = options?.env;
+        }
         const stopVideo = () => {
             if (track) {
                 track.stop();
@@ -1712,13 +1821,15 @@ export class Rtc extends Record {
             return;
         }
         let sourceStream;
+        const sourceWindow = env?.pipWindow ?? browser;
         try {
             if (type === "camera") {
-                if (this.state.sourceCameraStream) {
+                if (this.state.sourceCameraStream && !options?.refreshStream) {
                     sourceStream = this.state.sourceCameraStream;
                 } else {
-                    sourceStream = await browser.navigator.mediaDevices.getUserMedia({
-                        video: CAMERA_CONFIG,
+                    closeStream(this.state.sourceCameraStream);
+                    sourceStream = await sourceWindow.navigator.mediaDevices.getUserMedia({
+                        video: this.store.settings.cameraConstraints,
                     });
                 }
             }
@@ -1726,7 +1837,7 @@ export class Rtc extends Record {
                 if (this.state.sourceScreenStream) {
                     sourceStream = this.state.sourceScreenStream;
                 } else {
-                    sourceStream = await browser.navigator.mediaDevices.getDisplayMedia({
+                    sourceStream = await sourceWindow.navigator.mediaDevices.getDisplayMedia({
                         video: SCREEN_CONFIG,
                         audio: true,
                     });
@@ -1742,11 +1853,15 @@ export class Rtc extends Record {
             stopVideo();
             return;
         }
+        if (!this.selfSession) {
+            closeStream(sourceStream);
+            return;
+        }
         let outputTrack = sourceStream ? sourceStream.getVideoTracks()[0] : undefined;
         const screenAudioTrack = sourceStream ? sourceStream.getAudioTracks()[0] : undefined;
         if (outputTrack) {
             outputTrack.addEventListener("ended", async () => {
-                await this.toggleVideo(type, false);
+                await this.toggleVideo(type, { force: false });
             });
         }
         if (this.store.settings.useBlur && type === "camera") {
@@ -1772,6 +1887,7 @@ export class Rtc extends Record {
                     sourceCameraStream: sourceStream,
                     cameraTrack: outputTrack,
                     sendCamera: Boolean(outputTrack),
+                    isCameraSourceExternal: Boolean(sourceStream) && env?.pipWindow,
                 });
                 break;
             }
@@ -1781,6 +1897,7 @@ export class Rtc extends Record {
                     screenTrack: outputTrack,
                     screenAudioTrack: screenAudioTrack,
                     sendScreen: Boolean(outputTrack),
+                    isScreenSourceExternal: Boolean(sourceStream) && env?.pipWindow,
                 });
                 break;
             }
@@ -2083,10 +2200,12 @@ export const rtcService = {
     dependencies: [
         "bus_service",
         "discuss.p2p",
+        "discuss.pip_service",
         "discuss.ptt_extension",
+        "mail.fullscreen",
         "mail.sound_effects",
         "mail.store",
-        "multi_tab",
+        "legacy_multi_tab",
         "notification",
         "presence",
     ],
@@ -2095,12 +2214,27 @@ export const rtcService = {
      * @param {import("services").ServiceFactories} services
      */
     start(env, services) {
-        const rtc = env.services["mail.store"].rtc;
+        const store = env.services["mail.store"];
+        const rtc = store.rtc;
+        rtc.pipService = services["discuss.pip_service"];
+        onChange(rtc.pipService.state, "active", () => {
+            const isPipMode = rtc.pipService.state.active;
+            if (!isPipMode) {
+                rtc.channel?.openChatWindow();
+            }
+            rtc.state.isPipMode = isPipMode;
+            rtc._postToTabs({
+                type: CROSS_TAB_HOST_MESSAGE.PIP_CHANGE,
+                changes: { isPipMode },
+            });
+        });
+        rtc.fullscreen = services["mail.fullscreen"];
+        onChange(rtc.fullscreen, "id", () => {
+            rtc.state.isFullscreen = rtc.fullscreen.id === CALL_FULLSCREEN_ID;
+        });
         rtc.p2pService = services["discuss.p2p"];
         rtc.p2pService.acceptOffer = async (id, sequence) => {
-            const session = await this.store["discuss.channel.rtc.session"].getWhenReady(
-                Number(id)
-            );
+            const session = await store["discuss.channel.rtc.session"].getWhenReady(Number(id));
             /**
              * We only accept offers for new connections (higher sequence),
              * or offers that renegotiate an existing connection (same sequence).

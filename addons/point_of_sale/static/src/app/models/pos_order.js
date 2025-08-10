@@ -6,7 +6,7 @@ import { roundCurrency } from "@point_of_sale/app/models/utils/currency";
 import { computeComboItems } from "./utils/compute_combo_items";
 import { accountTaxHelpers } from "@account/helpers/account_tax";
 import { localization } from "@web/core/l10n/localization";
-import { formatDate } from "@web/core/l10n/dates";
+import { formatDate, deserializeDate, serializeDateTime } from "@web/core/l10n/dates";
 
 const formatCurrency = registry.subRegistries.formatters.content.monetary[1];
 const { DateTime } = luxon;
@@ -34,6 +34,7 @@ export class PosOrder extends Base {
         if (!vals.last_order_preparation_change) {
             this.last_order_preparation_change = {
                 lines: {},
+                metadata: {},
                 general_customer_note: "",
                 internal_note: "",
                 sittingMode: 0,
@@ -61,14 +62,13 @@ export class PosOrder extends Base {
         // !!Keep all uiState in one object!!
         this.uiState = {
             unmerge: {},
-            lastPrint: false,
+            lastPrints: [],
             lineToRefund: {},
             displayed: true,
             booked: false,
             screen_data: {},
             selected_orderline_uuid: undefined,
             selected_paymentline_uuid: undefined,
-            locked: this.state !== "draft",
             // Pos restaurant specific to most proper way is to override this
             TipScreen: {
                 inputTipAmount: "",
@@ -81,7 +81,7 @@ export class PosOrder extends Base {
     }
 
     get company() {
-        return this.models["res.company"].getFirst();
+        return this.config.company_id;
     }
 
     get config() {
@@ -116,6 +116,14 @@ export class PosOrder extends Base {
         return this.models["pos.order"].getBy("uuid", this.uiState.splittedOrderUuid);
     }
 
+    get presetDate() {
+        return this.preset_time?.toFormat(localization.dateFormat) || "";
+    }
+
+    get isFutureDate() {
+        return this.preset_time?.startOf("day") > DateTime.now().startOf("day");
+    }
+
     get presetTime() {
         return this.preset_time && this.preset_time.isValid
             ? this.preset_time.toFormat("HH:mm")
@@ -124,10 +132,8 @@ export class PosOrder extends Base {
     get presetDateTime() {
         return this.preset_time?.isValid
             ? this.preset_time.hasSame(this.date_order, "day")
-                ? this.preset_time.toFormat(localization.shortTimeFormat)
-                : this.preset_time.toFormat(
-                      `${localization.dateFormat} ${localization.shortTimeFormat}`
-                  )
+                ? this.preset_time.toFormat(localization.timeFormat)
+                : this.preset_time.toFormat(`${localization.dateFormat} ${localization.timeFormat}`)
             : false;
     }
 
@@ -149,8 +155,9 @@ export class PosOrder extends Base {
     }
 
     setPreset(preset) {
-        this.setPricelist(preset.pricelist_id);
-        this.fiscal_position_id = preset.fiscal_position_id;
+        this.setPricelist(preset.pricelist_id || this.config.pricelist_id);
+        this.fiscal_position_id =
+            preset.fiscal_position_id || this.config.default_fiscal_position_id;
         this.preset_id = preset;
         if (preset.is_return) {
             this.lines.forEach((l) => l.setQuantity(-Math.abs(l.getQuantity())));
@@ -331,6 +338,9 @@ export class PosOrder extends Base {
         this.last_order_preparation_change.general_customer_note = this.general_customer_note;
         this.last_order_preparation_change.internal_note = this.internal_note;
         this.last_order_preparation_change.sittingMode = this.preset_id?.id || 0;
+        this.last_order_preparation_change.metadata = {
+            serverDate: serializeDateTime(DateTime.now()),
+        };
     }
 
     isEmpty() {
@@ -622,7 +632,8 @@ export class PosOrder extends Base {
                         orderLine.getAllPrices().priceWithTax;
                     if (
                         orderLine.displayDiscountPolicy() === "without_discount" &&
-                        !(orderLine.price_type === "manual")
+                        !(orderLine.price_type === "manual") &&
+                        orderLine.discount == 0
                     ) {
                         sum +=
                             (orderLine.getTaxedlstUnitPrice() -
@@ -790,6 +801,10 @@ export class PosOrder extends Base {
         return this.partner_id ? this.partner_id.name : "";
     }
 
+    getInvoiceNumber() {
+        return this.account_move ? this.account_move.name : "";
+    }
+
     getCardHolderName() {
         const card_payment_line = this.payment_ids.find((pl) => pl.cardholder_name);
         return card_payment_line ? card_payment_line.cardholder_name : "";
@@ -864,7 +879,11 @@ export class PosOrder extends Base {
     /* ---- Ship later --- */
     //FIXME remove this
     setShippingDate(shippingDate) {
-        this.shipping_date = shippingDate;
+        if (shippingDate) {
+            this.shipping_date = serializeDateTime(deserializeDate(shippingDate), { zone: "utc" });
+        } else {
+            this.shipping_date = shippingDate;
+        }
     }
     //FIXME remove this
     getShippingDate() {
@@ -901,8 +920,8 @@ export class PosOrder extends Base {
         return this.lines;
     }
 
-    serializeForORM() {
-        const data = super.serializeForORM();
+    serializeForORM(opts = {}) {
+        const data = super.serializeForORM(opts);
         if (
             data.last_order_preparation_change &&
             typeof data.last_order_preparation_change === "object"

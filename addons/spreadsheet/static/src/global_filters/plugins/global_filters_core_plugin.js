@@ -2,7 +2,7 @@
 
 import { CommandResult } from "@spreadsheet/o_spreadsheet/cancelled_reason";
 import {
-    checkFilterValueIsValid,
+    checkFilterDefaultValueIsValid,
     globalFieldMatchingRegistry,
 } from "@spreadsheet/global_filters/helpers";
 import { _t } from "@web/core/l10n/translation";
@@ -39,10 +39,12 @@ export class GlobalFiltersCorePlugin extends OdooCorePlugin {
             case "EDIT_GLOBAL_FILTER":
                 if (!this.getGlobalFilter(cmd.filter.id)) {
                     return CommandResult.FilterNotFound;
+                } else if (!cmd.filter.label) {
+                    return CommandResult.InvalidFilterLabel;
                 } else if (this._isDuplicatedLabel(cmd.filter.id, cmd.filter.label)) {
                     return CommandResult.DuplicatedFilterLabel;
                 }
-                if (!checkFilterValueIsValid(cmd.filter, cmd.filter.defaultValue)) {
+                if (!checkFilterDefaultValueIsValid(cmd.filter, cmd.filter.defaultValue)) {
                     return CommandResult.InvalidValueTypeCombination;
                 }
                 break;
@@ -52,10 +54,12 @@ export class GlobalFiltersCorePlugin extends OdooCorePlugin {
                 }
                 break;
             case "ADD_GLOBAL_FILTER":
-                if (this._isDuplicatedLabel(cmd.filter.id, cmd.filter.label)) {
+                if (!cmd.filter.label) {
+                    return CommandResult.InvalidFilterLabel;
+                } else if (this._isDuplicatedLabel(cmd.filter.id, cmd.filter.label)) {
                     return CommandResult.DuplicatedFilterLabel;
                 }
-                if (!checkFilterValueIsValid(cmd.filter, cmd.filter.defaultValue)) {
+                if (!checkFilterDefaultValueIsValid(cmd.filter, cmd.filter.defaultValue)) {
                     return CommandResult.InvalidValueTypeCombination;
                 }
                 break;

@@ -2,6 +2,7 @@ import { Component, onWillStart, useState } from "@odoo/owl";
 import { ColorPicker } from "@web/core/color_picker/color_picker";
 import { HighlightPicker } from "./highlight_picker";
 import { normalizeColor } from "@html_builder/utils/utils_css";
+import { getHtmlStyle } from "@html_editor/utils/formatting";
 
 export const highlightIdToName = {
     underline: "Underline",
@@ -33,8 +34,8 @@ export class HighlightConfigurator extends Component {
     static props = {
         applyHighlight: Function,
         applyHighlightStyle: Function,
+        deleteHighlight: Function,
         getHighlightState: Function,
-        getSelection: Function,
         previewHighlight: Function,
         previewHighlightStyle: Function,
         revertHighlight: Function,
@@ -78,10 +79,10 @@ export class HighlightConfigurator extends Component {
                 applyColorPreview: (color) =>
                     this.props.previewHighlightStyle(
                         "--text-highlight-color",
-                        normalizeColor(color)
+                        normalizeColor(color, getHtmlStyle(document))
                     ),
                 applyColorResetPreview: this.props.revertHighlightStyle,
-                className: "w-100",
+                className: "d-contents",
             },
             "Select a color",
             true
@@ -95,7 +96,15 @@ export class HighlightConfigurator extends Component {
 
     selectHighlightColor(color) {
         this.props.componentStack.pop();
-        this.props.applyHighlightStyle("--text-highlight-color", normalizeColor(color));
+        this.props.applyHighlightStyle(
+            "--text-highlight-color",
+            normalizeColor(color, getHtmlStyle(document))
+        );
+    }
+
+    deleteHighlight() {
+        this.props.deleteHighlight();
+        this.openHighlightPicker(false);
     }
 
     onThicknessChange(ev) {

@@ -1,46 +1,25 @@
-import {
-    createDocumentFragmentFromContent,
-    htmlJoin,
-    htmlReplace,
-    htmlReplaceAll,
-    htmlTrim,
-} from "@mail/utils/common/html";
-
-import { markup } from "@odoo/owl";
+import { htmlEscape, markup } from "@odoo/owl";
 
 import { stateToUrl } from "@web/core/browser/router";
 import { loadEmoji, loader } from "@web/core/emoji_picker/emoji_picker";
 import { normalize } from "@web/core/l10n/utils";
 import {
+    createDocumentFragmentFromContent,
     createElementWithContent,
-    htmlEscape,
     htmlFormatList,
+    htmlJoin,
+    htmlReplace,
+    htmlReplaceAll,
+    htmlTrim,
     setElementContent,
 } from "@web/core/utils/html";
 import { escapeRegExp } from "@web/core/utils/strings";
+import { getOrigin } from "@web/core/utils/urls";
 import { setAttributes } from "@web/core/utils/xml";
 
 const urlRegexp =
     /\b(?:https?:\/\/\d{1,3}(?:\.\d{1,3}){3}|(?:https?:\/\/|(?:www\.))[-a-z0-9@:%._+~#=\u00C0-\u024F\u1E00-\u1EFF]{1,256}\.[a-z]{2,13})\b(?:[-a-z0-9@:%_+~#?&[\]^|{}`\\'$//=\u00C0-\u024F\u1E00-\u1EFF]|[.]*[-a-z0-9@:%_+~#?&[\]^|{}`\\'$//=\u00C0-\u024F\u1E00-\u1EFF]|,(?!$| )|\.(?!$| |\.)|;(?!$| ))*/gi;
-
-/**
- * Escape < > & as html entities
- *
- * @param {string}
- * @return {string}
- */
-const _escapeEntities = (function () {
-    const map = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
-    const escaper = function (match) {
-        return map[match];
-    };
-    const testRegexp = RegExp("(?:&|<|>)");
-    const replaceRegexp = RegExp("(?:&|<|>)", "g");
-    return function (string) {
-        string = string == null ? "" : "" + string;
-        return testRegexp.test(string) ? string.replace(replaceRegexp, escaper) : string;
-    };
-})();
+const messageUrlRegExp = new RegExp(`^${escapeRegExp(getOrigin())}/mail/message/(\\d+)$`);
 
 /**
  * @param {string|ReturnType<markup>} rawBody
@@ -52,8 +31,8 @@ export async function prettifyMessageContent(
     { validMentions = [], allowEmojiLoading = true } = {}
 ) {
     let body = htmlTrim(rawBody);
-    body = htmlReplace(body, /(\r|\n){2,}/g, () => markup("<br/><br/>"));
-    body = htmlReplace(body, /(\r|\n)/g, () => markup("<br/>"));
+    body = htmlReplace(body, /(\r|\n){2,}/g, () => markup`<br/><br/>`);
+    body = htmlReplace(body, /(\r|\n)/g, () => markup`<br/>`);
     body = htmlReplace(body, /&nbsp;/g, () => " ");
     body = htmlTrim(body);
     // This message will be received from the mail composer as html content
@@ -102,7 +81,7 @@ function _parseAndTransform(nodes, transformFunction) {
         return;
     }
     return htmlJoin(
-        ...Object.values(nodes).map((node) =>
+        Object.values(nodes).map((node) =>
             transformFunction(node, function () {
                 return _parseAndTransform(node.childNodes, transformFunction);
             })
@@ -119,21 +98,30 @@ function linkify(text) {
     let result = "";
     let match;
     while ((match = urlRegexp.exec(text)) !== null) {
-        result = htmlJoin(result, text.slice(curIndex, match.index));
+        result = htmlJoin([result, text.slice(curIndex, match.index)]);
         // Decode the url first, in case it's already an encoded url
-        const url = decodeURI(match[0]);
-        const href = encodeURI(!/^https?:\/\//i.test(url) ? "http://" + url : url);
-        result = htmlJoin(
-            result,
-            markup(
-                `<a target="_blank" rel="noreferrer noopener" href="${href}">${_escapeEntities(
-                    url
-                )}</a>`
-            )
-        );
+        const inputUrl = decodeURI(match[0]);
+        const url = !/^https?:\/\//i.test(inputUrl) ? "http://" + inputUrl : inputUrl;
+        const link = document.createElement("a");
+        setAttributes(link, {
+            target: "_blank",
+            rel: "noreferrer noopener",
+            href: encodeURI(url),
+        });
+        link.textContent = inputUrl;
+        const messageMatch = messageUrlRegExp.exec(url);
+        if (messageMatch !== null) {
+            setAttributes(link, {
+                "data-oe-id": messageMatch[1],
+                "data-oe-model": "mail.message",
+            });
+            link.classList.add("o_message_redirect");
+        }
+        // markup: outerHTML is safe when used as a node
+        result = htmlJoin([result, markup(link.outerHTML)]);
         curIndex = match.index + match[0].length;
     }
-    return htmlJoin(result, text.slice(curIndex));
+    return htmlJoin([result, text.slice(curIndex)]);
 }
 
 /**
@@ -208,7 +196,7 @@ function generateMentionsLinks(
         body = htmlReplace(
             body,
             `@${special}`,
-            markup(`<a href="#" class="o-discuss-mention">@${htmlEscape(special)}</a>`)
+            markup`<a href="#" class="o-discuss-mention">@${special}</a>`
         );
     }
     for (const role of roles) {

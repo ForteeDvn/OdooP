@@ -20,6 +20,7 @@ This is a bridge module that adds multi-website support for payment providers.
         'views/res_config_settings_views.xml',
         'views/snippets/snippets.xml',
         'views/snippets/s_donation.xml',
+        'views/snippets/s_supported_payment_methods.xml',
     ],
     'auto_install': True,
     'assets': {
@@ -40,7 +41,10 @@ This is a bridge module that adds multi-website support for payment providers.
         'web.assets_tests': [
             'website_payment/static/tests/tours/donation.js',
         ],
-        'html_builder.assets': [
+        'web.assets_unit_tests': [
+            'website_payment/static/tests/builder/**/*',
+        ],
+        'website.website_builder_assets': [
             'website_payment/static/src/website_builder/**/*',
         ],
     },

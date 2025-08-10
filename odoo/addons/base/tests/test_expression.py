@@ -541,7 +541,7 @@ class TestExpression(SavepointCaseWithUserDemo, TransactionExpressionCase):
         assert parents and leaves, "did we test something?"
 
         # check `in` condition containing False or/and an id
-        leaves_with_parent = leaves.sorted('parent_id', reverse=True) # Prioritize leaves with parents
+        leaves_with_parent = leaves.sorted('parent_id.id')  # Prioritize leaves with parents
         leaves_or_parent = self._search(categories, [('child_ids', 'in', [leaves_with_parent[0].id, False])])
         self.assertEqual(leaves_or_parent, leaves | leaves_with_parent[0].parent_id)
 
@@ -835,6 +835,14 @@ class TestExpression(SavepointCaseWithUserDemo, TransactionExpressionCase):
         # invalid operator
         with self.assertRaises(ValueError):
             Domain('foo', 'xxx', 'bar')
+
+        # special case for any! operators
+        for operator in ('any!', 'not any!'):
+            Domain('foo', operator, [])
+            with self.assertRaises(ValueError):
+                Domain([('foo', operator, [])])
+            dom = Domain([('foo', operator, [])], internal=True)
+            self.assertIsInstance(dom.value, Domain, "subdomain must be parsed")
 
         # &| operators create new instances
         and_domain_2 = and_domain
@@ -1190,8 +1198,7 @@ class TestExpression(SavepointCaseWithUserDemo, TransactionExpressionCase):
         with self.assertRaisesRegex(ValueError, r"^Invalid operator.*\('create_date', '>>', 'foo'\)$"):
             Country.search([('create_date', '>>', 'foo')])
 
-        # TODO make it "Invalid operator"" for consistency
-        with self.assertRaisesRegex(ValueError, r"^stray % in format '%'$"):
+        with self.assertRaisesRegex(ValueError, r"^Invalid operator"):
             Country.search([]).filtered_domain([('create_date', '>>', 'foo')])
 
         with self.assertRaisesRegex(ValueError, r"Invalid isoformat string"):
@@ -1417,17 +1424,17 @@ class TestExpression2(TransactionExpressionCase):
 
 
 @tagged('res_partner')
-class TestAutoJoin(TransactionExpressionCase):
+class TestBypassAccess(TransactionExpressionCase):
 
-    def test_auto_join(self):
+    def test_bypass_search_access(self):
         # Get models
         partner_obj = self.env['res.partner']
         state_obj = self.env['res.country.state']
         bank_obj = self.env['res.partner.bank']
 
         # Get test columns
-        def patch_auto_join(model, fname, value):
-            self.patch(model._fields[fname], 'auto_join', value)
+        def patch_bypass_search_access(model, fname, value):
+            self.patch(model._fields[fname], 'bypass_search_access', value)
             model.invalidate_model([fname])
 
         def patch_domain(model, fname, value):
@@ -1457,7 +1464,7 @@ class TestAutoJoin(TransactionExpressionCase):
         # Test1: basics about the attribute
         # --------------------------------------------------
 
-        patch_auto_join(partner_obj, 'category_id', True)
+        patch_bypass_search_access(partner_obj, 'category_id', True)
         with self.assertRaises(AssertionError):
             partner_obj.search([('category_id.name', '=', 'foo')])
 
@@ -1467,130 +1474,130 @@ class TestAutoJoin(TransactionExpressionCase):
 
         name_test = '12'
 
-        # Do: one2many without _auto_join
+        # Do: one2many without bypass_search_access
         partners = self._search(partner_obj, [('bank_ids.sanitized_acc_number', 'like', name_test)])
         self.assertEqual(partners, p_aa,
-            "_auto_join off: ('bank_ids.sanitized_acc_number', 'like', '..'): incorrect result")
+            "bypass_search_access off: ('bank_ids.sanitized_acc_number', 'like', '..'): incorrect result")
 
         partners = self._search(partner_obj, ['|', ('name', 'like', 'C'), ('bank_ids.sanitized_acc_number', 'like', name_test)])
         self.assertIn(p_aa, partners,
-            "_auto_join off: '|', ('name', 'like', 'C'), ('bank_ids.sanitized_acc_number', 'like', '..'): incorrect result")
+            "bypass_search_access off: '|', ('name', 'like', 'C'), ('bank_ids.sanitized_acc_number', 'like', '..'): incorrect result")
         self.assertIn(p_c, partners,
-            "_auto_join off: '|', ('name', 'like', 'C'), ('bank_ids.sanitized_acc_number', 'like', '..'): incorrect result")
+            "bypass_search_access off: '|', ('name', 'like', 'C'), ('bank_ids.sanitized_acc_number', 'like', '..'): incorrect result")
 
-        # Do: cascaded one2many without _auto_join
+        # Do: cascaded one2many without bypass_search_access
         partners = self._search(partner_obj, [('child_ids.bank_ids.id', 'in', [b_aa.id, b_ba.id])])
         self.assertEqual(partners, p_a + p_b,
-            "_auto_join off: ('child_ids.bank_ids.id', 'in', [..]): incorrect result")
+            "bypass_search_access off: ('child_ids.bank_ids.id', 'in', [..]): incorrect result")
 
-        # Do: one2many with _auto_join
-        patch_auto_join(partner_obj, 'bank_ids', True)
+        # Do: one2many with bypass_search_access
+        patch_bypass_search_access(partner_obj, 'bank_ids', True)
         partners = self._search(partner_obj, [('bank_ids.sanitized_acc_number', 'like', name_test)])
         self.assertEqual(partners, p_aa,
-            "_auto_join on: ('bank_ids.sanitized_acc_number', 'like', '..') incorrect result")
+            "bypass_search_access on: ('bank_ids.sanitized_acc_number', 'like', '..') incorrect result")
 
         partners = self._search(partner_obj, ['|', ('name', 'like', 'C'), ('bank_ids.sanitized_acc_number', 'like', name_test)])
         self.assertIn(p_aa, partners,
-            "_auto_join on: '|', ('name', 'like', 'C'), ('bank_ids.sanitized_acc_number', 'like', '..'): incorrect result")
+            "bypass_search_access on: '|', ('name', 'like', 'C'), ('bank_ids.sanitized_acc_number', 'like', '..'): incorrect result")
         self.assertIn(p_c, partners,
-            "_auto_join on: '|', ('name', 'like', 'C'), ('bank_ids.sanitized_acc_number', 'like', '..'): incorrect result")
+            "bypass_search_access on: '|', ('name', 'like', 'C'), ('bank_ids.sanitized_acc_number', 'like', '..'): incorrect result")
 
-        # Do: one2many with _auto_join, test final leaf is an id
+        # Do: one2many with bypass_search_access, test final leaf is an id
         bank_ids = [b_aa.id, b_ab.id]
         partners = self._search(partner_obj, [('bank_ids.id', 'in', bank_ids)])
         self.assertEqual(partners, p_aa + p_ab,
-            "_auto_join on: ('bank_ids.id', 'in', [..]) incorrect result")
+            "bypass_search_access on: ('bank_ids.id', 'in', [..]) incorrect result")
 
-        # Do: 2 cascaded one2many with _auto_join, test final leaf is an id
-        patch_auto_join(partner_obj, 'child_ids', True)
+        # Do: 2 cascaded one2many with bypass_search_access, test final leaf is an id
+        patch_bypass_search_access(partner_obj, 'child_ids', True)
         bank_ids = [b_aa.id, b_ba.id]
         partners = self._search(partner_obj, [('child_ids.bank_ids.id', 'in', bank_ids)])
         self.assertEqual(partners, p_a + p_b,
-            "_auto_join on: ('child_ids.bank_ids.id', 'not in', [..]): incorrect result")
+            "bypass_search_access on: ('child_ids.bank_ids.id', 'not in', [..]): incorrect result")
 
         # --------------------------------------------------
         # Test3: many2one
         # --------------------------------------------------
         name_test = 'US'
 
-        # Do: many2one without _auto_join
+        # Do: many2one without bypass_search_access
         partners = self._search(partner_obj, [('state_id.country_id.code', 'like', name_test)])
         self.assertLessEqual(p_a + p_b + p_aa + p_ab + p_ba, partners,
-            "_auto_join off: ('state_id.country_id.code', 'like', '..') incorrect result")
+            "bypass_search_access off: ('state_id.country_id.code', 'like', '..') incorrect result")
 
         partners = self._search(partner_obj, ['|', ('industry_id.name', '=', industries[0].name), ('name', 'like', 'C')])
-        self.assertIn(p_a, partners, '_auto_join off: disjunction incorrect result')
-        self.assertIn(p_c, partners, '_auto_join off: disjunction incorrect result')
+        self.assertIn(p_a, partners, 'bypass_search_access off: disjunction incorrect result')
+        self.assertIn(p_c, partners, 'bypass_search_access off: disjunction incorrect result')
 
-        # Do: many2one with 1 _auto_join on the first many2one
-        patch_auto_join(partner_obj, 'state_id', True)
+        # Do: many2one with 1 bypass_search_access on the first many2one
+        patch_bypass_search_access(partner_obj, 'state_id', True)
         partners = self._search(partner_obj, [('state_id.country_id.code', 'like', name_test)])
         self.assertLessEqual(p_a + p_b + p_aa + p_ab + p_ba, partners,
-            "_auto_join on for state_id: ('state_id.country_id.code', 'like', '..') incorrect result")
+            "bypass_search_access on for state_id: ('state_id.country_id.code', 'like', '..') incorrect result")
 
         partners = self._search(partner_obj, ['|', ('industry_id.name', '=', industries[0].name), ('name', 'like', 'C')])
-        self.assertIn(p_a, partners, '_auto_join: disjunction incorrect result')
-        self.assertIn(p_c, partners, '_auto_join: disjunction incorrect result')
+        self.assertIn(p_a, partners, 'bypass_search_access: disjunction incorrect result')
+        self.assertIn(p_c, partners, 'bypass_search_access: disjunction incorrect result')
 
-        # Do: many2one with 1 _auto_join on the second many2one
-        patch_auto_join(partner_obj, 'state_id', False)
-        patch_auto_join(state_obj, 'country_id', True)
+        # Do: many2one with 1 bypass_search_access on the second many2one
+        patch_bypass_search_access(partner_obj, 'state_id', False)
+        patch_bypass_search_access(state_obj, 'country_id', True)
         partners = self._search(partner_obj, [('state_id.country_id.code', 'like', name_test)])
         self.assertLessEqual(p_a + p_b + p_aa + p_ab + p_ba, partners,
-            "_auto_join on for country_id: ('state_id.country_id.code', 'like', '..') incorrect result")
+            "bypass_search_access on for country_id: ('state_id.country_id.code', 'like', '..') incorrect result")
 
-        # Do: many2one with 2 _auto_join
-        patch_auto_join(partner_obj, 'state_id', True)
-        patch_auto_join(state_obj, 'country_id', True)
+        # Do: many2one with 2 bypass_search_access
+        patch_bypass_search_access(partner_obj, 'state_id', True)
+        patch_bypass_search_access(state_obj, 'country_id', True)
         partners = self._search(partner_obj, [('state_id.country_id.code', 'like', name_test)])
         self.assertLessEqual(p_a + p_b + p_aa + p_ab + p_ba, partners,
-            "_auto_join on: ('state_id.country_id.code', 'like', '..') incorrect result")
+            "bypass_search_access on: ('state_id.country_id.code', 'like', '..') incorrect result")
 
         # --------------------------------------------------
         # Test4: domain attribute on one2many fields
         # --------------------------------------------------
 
-        patch_auto_join(partner_obj, 'child_ids', True)
-        patch_auto_join(partner_obj, 'bank_ids', True)
+        patch_bypass_search_access(partner_obj, 'child_ids', True)
+        patch_bypass_search_access(partner_obj, 'bank_ids', True)
         patch_domain(partner_obj, 'child_ids', lambda self: ['!', ('name', '=', self._name)])
         patch_domain(partner_obj, 'bank_ids', [('sanitized_acc_number', 'like', '2')])
 
-        # Do: 2 cascaded one2many with _auto_join, test final leaf is an id
+        # Do: 2 cascaded one2many with bypass_search_access, test final leaf is an id
         partners = self._search(partner_obj, ['&', (1, '=', 1), ('child_ids.bank_ids.id', 'in', [b_aa.id, b_ba.id])])
         self.assertLessEqual(p_a, partners,
-            "_auto_join on one2many with domains incorrect result")
+            "bypass_search_access on one2many with domains incorrect result")
         self.assertFalse((p_ab + p_ba) & partners,
-            "_auto_join on one2many with domains incorrect result")
+            "bypass_search_access on one2many with domains incorrect result")
 
         patch_domain(partner_obj, 'child_ids', lambda self: [('name', '=', '__%s' % self._name)])
         partners = self._search(partner_obj, ['&', (1, '=', 1), ('child_ids.bank_ids.id', 'in', [b_aa.id, b_ba.id])])
         self.assertFalse(partners,
-            "_auto_join on one2many with domains incorrect result")
+            "bypass_search_access on one2many with domains incorrect result")
 
         # ----------------------------------------
         # Test5: result-based tests
         # ----------------------------------------
 
-        patch_auto_join(partner_obj, 'bank_ids', False)
-        patch_auto_join(partner_obj, 'child_ids', False)
-        patch_auto_join(partner_obj, 'state_id', False)
-        patch_auto_join(partner_obj, 'parent_id', False)
-        patch_auto_join(state_obj, 'country_id', False)
+        patch_bypass_search_access(partner_obj, 'bank_ids', False)
+        patch_bypass_search_access(partner_obj, 'child_ids', False)
+        patch_bypass_search_access(partner_obj, 'state_id', False)
+        patch_bypass_search_access(partner_obj, 'parent_id', False)
+        patch_bypass_search_access(state_obj, 'country_id', False)
         patch_domain(partner_obj, 'child_ids', [])
         patch_domain(partner_obj, 'bank_ids', [])
 
-        # Do: ('child_ids.state_id.country_id.code', 'like', '..') without _auto_join
+        # Do: ('child_ids.state_id.country_id.code', 'like', '..') without bypass_search_access
         partners = self._search(partner_obj, [('child_ids.state_id.country_id.code', 'like', name_test)])
         self.assertLessEqual(p_a + p_b, partners,
-            "_auto_join off: ('child_ids.state_id.country_id.code', 'like', '..') incorrect result")
+            "bypass_search_access off: ('child_ids.state_id.country_id.code', 'like', '..') incorrect result")
 
-        # Do: ('child_ids.state_id.country_id.code', 'like', '..') with _auto_join
-        patch_auto_join(partner_obj, 'child_ids', True)
-        patch_auto_join(partner_obj, 'state_id', True)
-        patch_auto_join(state_obj, 'country_id', True)
+        # Do: ('child_ids.state_id.country_id.code', 'like', '..') with bypass_search_access
+        patch_bypass_search_access(partner_obj, 'child_ids', True)
+        patch_bypass_search_access(partner_obj, 'state_id', True)
+        patch_bypass_search_access(state_obj, 'country_id', True)
         partners = self._search(partner_obj, [('child_ids.state_id.country_id.code', 'like', name_test)])
         self.assertLessEqual(p_a + p_b, partners,
-            "_auto_join on: ('child_ids.state_id.country_id.code', 'like', '..') incorrect result")
+            "bypass_search_access on: ('child_ids.state_id.country_id.code', 'like', '..') incorrect result")
 
     def test_nullfields(self):
         obj1 = self.env['res.bank'].create({'name': 'c0'})
@@ -1754,6 +1761,39 @@ class TestQueries(TransactionCase):
         ''']):
             Model.search([])
 
+    def test_access_rules_active_test(self):
+        Model = self.env['res.partner'].with_user(self.env.ref('base.user_admin'))
+        self.env['ir.rule'].search([]).unlink()
+        self.env['ir.rule'].create([{
+            'name': 'partner users rule',
+            'model_id': self.env['ir.model']._get('res.partner').id,
+            'domain_force': str([('user_ids.login', 'like', '%@%')]),
+        }, {
+            'name': 'partners rule',
+            'model_id': self.env['ir.model']._get('res.partner').id,
+            'domain_force': str([('commercial_partner_id.name', '=', 'John')]),
+        }])
+        Model.search([])
+
+        with self.assertQueries(['''
+            SELECT "res_partner"."id"
+            FROM "res_partner"
+            WHERE "res_partner"."active" IS TRUE AND (
+            "res_partner"."commercial_partner_id" IN (
+                SELECT "res_partner"."id"
+                FROM "res_partner"
+                WHERE "res_partner"."name" IN %s
+            )
+            AND EXISTS(SELECT FROM (
+                SELECT "res_users"."partner_id" AS __inverse
+                FROM "res_users"
+                WHERE "res_users"."login" LIKE %s
+            ) AS __sub WHERE __inverse = "res_partner"."id")
+            )
+            ORDER BY "res_partner"."complete_name" ASC, "res_partner"."id" DESC
+        ''']):
+            Model.search([])
+
     def test_rec_names_search(self):
         Model = self.env['ir.model']
 
@@ -1804,8 +1844,8 @@ class TestMany2one(TransactionCase):
         ''']):
             self.User.search([('name', 'like', 'foo')])
 
-        # the field supporting the inheritance should be auto_join, too
-        # TODO: use another model, since 'res.users' has explicit auto_join
+        # the field supporting the inheritance should be bypass_search_access, too
+        # TODO: use another model, since 'res.users' has explicit bypass_search_access
         with self.assertQueries(['''
             SELECT "res_users"."id"
             FROM "res_users"
@@ -1968,10 +2008,10 @@ class TestMany2one(TransactionCase):
             company_ids = self.company._search([('name', 'like', self.company.name)], order='id')
             self.Partner.search([('company_id', 'in', company_ids.subselect())])
 
-    def test_autojoin(self):
-        # auto_join on the first many2one
-        self.patch(self.Partner._fields['company_id'], 'auto_join', True)
-        self.patch(self.company._fields['partner_id'], 'auto_join', False)
+    def testbypass_search_access(self):
+        # bypass_search_access on the first many2one
+        self.patch(self.Partner._fields['company_id'], 'bypass_search_access', True)
+        self.patch(self.company._fields['partner_id'], 'bypass_search_access', False)
         self.Partner.search([('company_id.partner_id.name', 'like', self.company.name)])
 
         with self.assertQueries(['''
@@ -2008,9 +2048,9 @@ class TestMany2one(TransactionCase):
         ''']):
             self.Partner.search([('company_id.parent_id', '=', False)])
 
-        # auto_join on the second many2one
-        self.patch(self.Partner._fields['company_id'], 'auto_join', False)
-        self.patch(self.company._fields['partner_id'], 'auto_join', True)
+        # bypass_search_access on the second many2one
+        self.patch(self.Partner._fields['company_id'], 'bypass_search_access', False)
+        self.patch(self.company._fields['partner_id'], 'bypass_search_access', True)
         self.Partner.search([('company_id.partner_id.name', 'like', self.company.name)])
 
         with self.assertQueries(['''
@@ -2027,9 +2067,9 @@ class TestMany2one(TransactionCase):
         ''']):
             self.Partner.search([('company_id.partner_id.name', 'like', self.company.name)])
 
-        # auto_join on both many2one
-        self.patch(self.Partner._fields['company_id'], 'auto_join', True)
-        self.patch(self.company._fields['partner_id'], 'auto_join', True)
+        # bypass_search_access on both many2one
+        self.patch(self.Partner._fields['company_id'], 'bypass_search_access', True)
+        self.patch(self.company._fields['partner_id'], 'bypass_search_access', True)
         self.Partner.search([('company_id.partner_id.name', 'like', self.company.name)])
 
         with self.assertQueries(['''
@@ -2044,9 +2084,9 @@ class TestMany2one(TransactionCase):
         ''']):
             self.Partner.search([('company_id.partner_id.name', 'like', self.company.name)])
 
-        # union with two auto_join
-        self.patch(self.Partner._fields['company_id'], 'auto_join', True)
-        self.patch(self.Partner._fields['country_id'], 'auto_join', True)
+        # union with two bypass_search_access
+        self.patch(self.Partner._fields['company_id'], 'bypass_search_access', True)
+        self.patch(self.Partner._fields['country_id'], 'bypass_search_access', True)
         self.Partner.search([
             '|',
             ('company_id.name', 'like', self.company.name),
@@ -2136,11 +2176,11 @@ class TestOne2many(TransactionCase):
         with self.assertQueries(['''
             SELECT "res_partner"."id"
             FROM "res_partner"
-            WHERE "res_partner"."id" IN (
-                SELECT "res_partner_bank"."partner_id"
+            WHERE EXISTS (SELECT FROM (
+                SELECT "res_partner_bank"."partner_id" AS __inverse
                 FROM "res_partner_bank"
                 WHERE "res_partner_bank"."id" IN %s
-            )
+            ) AS __sub WHERE __inverse = "res_partner"."id")
             ORDER BY "res_partner"."complete_name"asc,"res_partner"."id"desc
         ''']):
             self.Partner.search([('bank_ids', 'in', self.partner.bank_ids.ids)])
@@ -2148,11 +2188,11 @@ class TestOne2many(TransactionCase):
         with self.assertQueries(['''
             SELECT "res_partner"."id"
             FROM "res_partner"
-            WHERE "res_partner"."id" IN (
-                SELECT "res_partner_bank"."partner_id"
+            WHERE EXISTS (SELECT FROM (
+                SELECT "res_partner_bank"."partner_id" AS __inverse
                 FROM "res_partner_bank"
                 WHERE "res_partner_bank"."sanitized_acc_number" LIKE %s
-            )
+            ) AS __sub WHERE __inverse = "res_partner"."id")
             ORDER BY "res_partner"."complete_name"asc,"res_partner"."id"desc
         ''']):
             self.Partner.search([('bank_ids.sanitized_acc_number', 'like', '12')])
@@ -2160,26 +2200,26 @@ class TestOne2many(TransactionCase):
         with self.assertQueries(['''
             SELECT "res_partner"."id"
             FROM "res_partner"
-            WHERE "res_partner"."id" IN (
-                SELECT "res_partner"."parent_id"
+            WHERE EXISTS (SELECT FROM (
+                SELECT "res_partner"."parent_id" AS __inverse
                 FROM "res_partner"
                 WHERE (
                     "res_partner"."active" IS TRUE
-                    AND "res_partner"."id" IN (
-                        SELECT "res_partner_bank"."partner_id"
+                    AND EXISTS (SELECT FROM (
+                        SELECT "res_partner_bank"."partner_id" AS __inverse
                         FROM "res_partner_bank"
                         WHERE "res_partner_bank"."sanitized_acc_number" LIKE %s
-                    )
+                    ) AS __sub WHERE __inverse = "res_partner"."id")
                     AND "res_partner"."parent_id" IS NOT NULL
                 )
-            )
+            ) AS __sub WHERE __inverse = "res_partner"."id")
             ORDER BY "res_partner"."complete_name"asc,"res_partner"."id"desc
         ''']):
             self.Partner.search([('child_ids.bank_ids.sanitized_acc_number', 'like', '12')])
 
-    def test_autojoin(self):
-        self.patch(self.Partner._fields['bank_ids'], 'auto_join', True)
-        self.patch(self.Partner._fields['child_ids'], 'auto_join', True)
+    def testbypass_search_access(self):
+        self.patch(self.Partner._fields['bank_ids'], 'bypass_search_access', True)
+        self.patch(self.Partner._fields['child_ids'], 'bypass_search_access', True)
         self.Partner.search([('bank_ids', 'in', self.partner.bank_ids.ids)])
         self.Partner.search([('bank_ids.sanitized_acc_number', 'like', '12')])
         self.Partner.search([('child_ids.bank_ids.sanitized_acc_number', 'like', '12')])
@@ -2187,11 +2227,11 @@ class TestOne2many(TransactionCase):
         with self.assertQueries(['''
             SELECT "res_partner"."id"
             FROM "res_partner"
-            WHERE "res_partner"."id" IN (
-                SELECT "res_partner_bank"."partner_id"
+            WHERE EXISTS (SELECT FROM (
+                SELECT "res_partner_bank"."partner_id" AS __inverse
                 FROM "res_partner_bank"
                 WHERE "res_partner_bank"."id" IN %s
-            )
+            ) AS __sub WHERE __inverse = "res_partner"."id")
             ORDER BY "res_partner"."complete_name"asc,"res_partner"."id"desc
         ''']):
             self.Partner.search([('bank_ids', 'in', self.partner.bank_ids.ids)])
@@ -2199,11 +2239,11 @@ class TestOne2many(TransactionCase):
         with self.assertQueries(['''
             SELECT "res_partner"."id"
             FROM "res_partner"
-            WHERE "res_partner"."id" IN (
-                SELECT "res_partner_bank"."partner_id"
+            WHERE EXISTS (SELECT FROM (
+                SELECT "res_partner_bank"."partner_id" AS __inverse
                 FROM "res_partner_bank"
                 WHERE "res_partner_bank"."sanitized_acc_number" LIKE %s
-            )
+            ) AS __sub WHERE __inverse = "res_partner"."id")
             ORDER BY "res_partner"."complete_name"asc,"res_partner"."id"desc
         ''']):
             self.Partner.search([('bank_ids.sanitized_acc_number', 'like', '12')])
@@ -2211,15 +2251,16 @@ class TestOne2many(TransactionCase):
         with self.assertQueries(['''
             SELECT "res_partner"."id"
             FROM "res_partner"
-            WHERE ("res_partner"."id" IN (
-                SELECT "res_partner_bank"."partner_id"
+            WHERE (EXISTS (SELECT FROM (
+                SELECT "res_partner_bank"."partner_id" AS __inverse
                 FROM "res_partner_bank"
                 WHERE "res_partner_bank"."sanitized_acc_number" LIKE %s
-            ) AND "res_partner"."id" IN (
-                SELECT "res_partner_bank"."partner_id"
+            ) AS __sub WHERE __inverse = "res_partner"."id")
+            AND EXISTS (SELECT FROM (
+                SELECT "res_partner_bank"."partner_id" AS __inverse
                 FROM "res_partner_bank"
                 WHERE "res_partner_bank"."sanitized_acc_number" LIKE %s
-            ))
+            ) AS __sub WHERE __inverse = "res_partner"."id"))
             ORDER BY "res_partner"."complete_name"asc,"res_partner"."id"desc
         ''']):
             self.Partner.search([
@@ -2230,19 +2271,19 @@ class TestOne2many(TransactionCase):
         with self.assertQueries(['''
             SELECT "res_partner"."id"
             FROM "res_partner"
-            WHERE "res_partner"."id" IN (
-                SELECT "res_partner"."parent_id"
+            WHERE EXISTS (SELECT FROM (
+                SELECT "res_partner"."parent_id" AS __inverse
                 FROM "res_partner"
                 WHERE (
                     "res_partner"."active" IS TRUE
-                    AND "res_partner"."id" IN (
-                        SELECT "res_partner_bank"."partner_id"
+                    AND EXISTS (SELECT FROM (
+                        SELECT "res_partner_bank"."partner_id" AS __inverse
                         FROM "res_partner_bank"
                         WHERE "res_partner_bank"."sanitized_acc_number" LIKE %s
-                    )
+                    ) AS __sub WHERE __inverse = "res_partner"."id")
                     AND "res_partner"."parent_id" IS NOT NULL
                 )
-            )
+            ) AS __sub WHERE __inverse = "res_partner"."id")
             ORDER BY "res_partner"."complete_name"asc,"res_partner"."id"desc
         ''']):
             self.Partner.search([('child_ids.bank_ids.sanitized_acc_number', 'like', '12')])
@@ -2256,37 +2297,37 @@ class TestOne2many(TransactionCase):
         with self.assertQueries(['''
             SELECT "res_partner"."id"
             FROM "res_partner"
-            WHERE "res_partner"."id" IN (
-                SELECT "res_partner"."parent_id"
+            WHERE EXISTS (SELECT FROM (
+                SELECT "res_partner"."parent_id" AS __inverse
                 FROM "res_partner"
                 WHERE (
-                    "res_partner"."id" IN (
-                        SELECT "res_partner_bank"."partner_id"
+                    EXISTS (SELECT FROM (
+                        SELECT "res_partner_bank"."partner_id" AS __inverse
                         FROM "res_partner_bank"
                         WHERE (
                             "res_partner_bank"."id" IN %s
                             AND "res_partner_bank"."sanitized_acc_number" LIKE %s
                         )
-                    )
+                    ) AS __sub WHERE __inverse = "res_partner"."id")
                     AND ("res_partner"."name" NOT IN %s OR "res_partner"."name" IS NULL)
                     AND "res_partner"."parent_id" IS NOT NULL
                 )
-            )
+            ) AS __sub WHERE __inverse = "res_partner"."id")
             ORDER BY "res_partner"."complete_name"asc,"res_partner"."id"desc
         ''']):
             self.Partner.search([('child_ids.bank_ids.id', 'in', self.partner.bank_ids.ids)])
 
-    def test_autojoin_mixed(self):
-        self.patch(self.Partner._fields['child_ids'], 'auto_join', True)
-        self.patch(self.Partner._fields['state_id'], 'auto_join', True)
-        self.patch(self.Partner.state_id._fields['country_id'], 'auto_join', True)
+    def testbypass_search_access_mixed(self):
+        self.patch(self.Partner._fields['child_ids'], 'bypass_search_access', True)
+        self.patch(self.Partner._fields['state_id'], 'bypass_search_access', True)
+        self.patch(self.Partner.state_id._fields['country_id'], 'bypass_search_access', True)
         self.Partner.search([('child_ids.state_id.country_id.code', 'like', 'US')])
 
         with self.assertQueries(['''
             SELECT "res_partner"."id"
             FROM "res_partner"
-            WHERE "res_partner"."id" IN (
-                SELECT "res_partner"."parent_id"
+            WHERE EXISTS (SELECT FROM (
+                SELECT "res_partner"."parent_id" AS __inverse
                 FROM "res_partner"
                 LEFT JOIN "res_country_state" AS "res_partner__state_id"
                     ON ("res_partner"."state_id" = "res_partner__state_id"."id")
@@ -2297,7 +2338,7 @@ class TestOne2many(TransactionCase):
                     AND "res_partner"."parent_id" IS NOT NULL
                     AND ("res_partner"."state_id" IS NOT NULL AND "res_partner__state_id__country_id"."code" LIKE %s)
                 )
-            )
+            ) AS __sub WHERE __inverse = "res_partner"."id")
             ORDER BY "res_partner"."complete_name"asc,"res_partner"."id"desc
         ''']):
             self.Partner.search([('child_ids.state_id.country_id.code', 'like', 'US')])
@@ -2308,11 +2349,11 @@ class TestOne2many(TransactionCase):
         with self.assertQueries(['''
             SELECT "res_partner"."id"
             FROM "res_partner"
-            WHERE "res_partner"."id" IN (
-                SELECT "res_partner_bank"."partner_id"
+            WHERE EXISTS (SELECT FROM (
+                SELECT "res_partner_bank"."partner_id" AS __inverse
                 FROM "res_partner_bank"
                 WHERE "res_partner_bank"."sanitized_acc_number" LIKE %s
-            )
+            ) AS __sub WHERE __inverse = "res_partner"."id")
             ORDER BY "res_partner"."complete_name"asc,"res_partner"."id"desc
         ''']):
             self.Partner.search([('bank_ids', 'like', '12')])
@@ -2325,10 +2366,10 @@ class TestOne2many(TransactionCase):
         with self.assertQueries(['''
             SELECT "res_partner"."id"
             FROM "res_partner"
-            WHERE "res_partner"."id" IN (
-                SELECT "res_partner_bank"."partner_id"
+            WHERE EXISTS (SELECT FROM (
+                SELECT "res_partner_bank"."partner_id" AS __inverse
                 FROM "res_partner_bank"
-            )
+            ) AS __sub WHERE __inverse = "res_partner"."id")
             ORDER BY "res_partner"."id"
         ''']):
             self.Partner.search([('bank_ids', '!=', False)], order='id')
@@ -2336,10 +2377,10 @@ class TestOne2many(TransactionCase):
         with self.assertQueries(['''
             SELECT "res_partner"."id"
             FROM "res_partner"
-            WHERE "res_partner"."id" NOT IN (
-                SELECT "res_partner_bank"."partner_id"
+            WHERE NOT EXISTS (SELECT FROM (
+                SELECT "res_partner_bank"."partner_id" AS __inverse
                 FROM "res_partner_bank"
-            )
+            ) AS __sub WHERE __inverse = "res_partner"."id")
             ORDER BY "res_partner"."id"
         ''']):
             self.Partner.search([('bank_ids', '=', False)], order='id')
@@ -2481,8 +2522,8 @@ class TestMany2many(TransactionCase):
         ''']):
             self.User.search([('group_ids', 'not in', [group.id, False])], order='id')
 
-    def test_autojoin(self):
-        self.patch(self.User._fields['group_ids'], 'auto_join', True)
+    def testbypass_search_access(self):
+        self.patch(self.User._fields['group_ids'], 'bypass_search_access', True)
         with self.assertRaises(AssertionError):
             self.User.search([('group_ids.name', '=', 'foo')])
 

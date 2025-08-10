@@ -12,17 +12,18 @@ class MailingContact(models.Model):
     be able to deal with large contact list to email without bloating the partner
     base."""
     _name = 'mailing.contact'
-    _inherit = ['mail.thread.blacklist']
+    _inherit = ['mail.thread.blacklist', 'properties.base.definition.mixin']
     _description = 'Mailing Contact'
     _order = 'name ASC, id DESC'
     _mailing_enabled = True
 
-    def default_get(self, fields_list):
+    @api.model
+    def default_get(self, fields):
         """ When coming from a mailing list we may have a default_list_ids context
         key. We should use it to create subscription_ids default value that
         are displayed to the user as list_ids is not displayed on form view. """
-        res = super().default_get(fields_list)
-        if 'subscription_ids' in fields_list and not res.get('subscription_ids'):
+        res = super().default_get(fields)
+        if 'subscription_ids' in fields and not res.get('subscription_ids'):
             list_ids = self.env.context.get('default_list_ids')
             if 'default_list_ids' not in res and list_ids and isinstance(list_ids, (list, tuple)):
                 res['subscription_ids'] = [
@@ -63,8 +64,8 @@ class MailingContact(models.Model):
         if operator != 'in':
             return NotImplemented
 
-        if 'default_list_ids' in self._context and isinstance(self._context['default_list_ids'], (list, tuple)) and len(self._context['default_list_ids']) == 1:
-            [active_list_id] = self._context['default_list_ids']
+        if 'default_list_ids' in self.env.context and isinstance(self.env.context['default_list_ids'], (list, tuple)) and len(self.env.context['default_list_ids']) == 1:
+            [active_list_id] = self.env.context['default_list_ids']
             subscriptions = self.env['mailing.subscription']._search([
                 ('list_id', '=', active_list_id),
                 ('opt_out', '=', True),
@@ -81,8 +82,8 @@ class MailingContact(models.Model):
     @api.depends('subscription_ids')
     @api.depends_context('default_list_ids')
     def _compute_opt_out(self):
-        if 'default_list_ids' in self._context and isinstance(self._context['default_list_ids'], (list, tuple)) and len(self._context['default_list_ids']) == 1:
-            [active_list_id] = self._context['default_list_ids']
+        if 'default_list_ids' in self.env.context and isinstance(self.env.context['default_list_ids'], (list, tuple)) and len(self.env.context['default_list_ids']) == 1:
+            [active_list_id] = self.env.context['default_list_ids']
             for record in self:
                 active_subscription_list = record.subscription_ids.filtered(lambda l: l.list_id.id == active_list_id)
                 record.opt_out = active_subscription_list.opt_out
@@ -103,7 +104,7 @@ class MailingContact(models.Model):
         This is a bit hackish but is due to default_list_ids key being
         used to compute oupt_out field. This should be cleaned in master but here
         we simply try to limit issues while keeping current behavior. """
-        default_list_ids = self._context.get('default_list_ids')
+        default_list_ids = self.env.context.get('default_list_ids')
         default_list_ids = default_list_ids if isinstance(default_list_ids, (list, tuple)) else []
 
         for vals in vals_list:
