@@ -998,7 +998,7 @@ msgstr ""
 #. odoo-javascript
 #: code:addons/web_editor/static/src/components/media_dialog/media_dialog.js:0
 msgid "Documents"
-msgstr ""
+msgstr "بەڵگەنامەکان"
 
 #. module: web_editor
 #. odoo-javascript
@@ -1981,7 +1981,7 @@ msgstr "هیچکامیان"
 #: code:addons/web_editor/static/src/xml/editor.xml:0
 #: model_terms:ir.ui.view,arch_db:web_editor.snippet_options_image_optimization_widgets
 msgid "Normal"
-msgstr ""
+msgstr "ئاسایی"
 
 #. module: web_editor
 #. odoo-javascript
