@@ -2000,12 +2000,20 @@
                                             t-value="product_variant.all_product_tag_ids"
                                         />
                                     </t>
+                                    <p t-if="(not product._is_add_to_cart_possible()) and (not product.active)" class="alert alert-warning">
+                                        This product is no longer available.
+                                    </p>
+                                    <p t-elif="not product._is_add_to_cart_possible()" class="alert alert-warning">
+                                        This product has no valid combination.
+                                    </p>
                                 </div>
 
                                 <form t-if="product._is_add_to_cart_possible()">
-                                    <div class="o_wsale_product_details_content_section o_wsale_product_details_content_section_title">
+                                    <div
+                                        class="o_wsale_product_details_content_section o_wsale_product_details_content_section_title mb-1"
+                                    >
                                         <t t-set="base_url" t-value="website.get_base_url()"/>
-                                        <h1 class="h3" t-field="product.name">Product Name</h1>
+                                        <h1 class="h3 mb-1" t-field="product.name">Product Name</h1>
                                         <t t-if="is_view_active('website_sale.product_comment')">
                                             <a
                                                 href="#o_product_page_reviews"
@@ -2025,7 +2033,7 @@
                                         </t>
                                         <div
                                             t-field="product.description_ecommerce"
-                                            t-attf-class="oe_structure text-muted {{not product.description_ecommerce and 'mb-0'}}"
+                                            t-attf-class="oe_structure text-muted {{not product.description_ecommerce and 'mb-0' or 'mb-2'}}"
                                             placeholder="A detailed, formatted description to promote your product on this page. Use '/' to discover more features."
                                         />
                                         <t
@@ -2038,53 +2046,59 @@
                                             />
                                         </t>
                                     </div>
-                                    <div class="o_wsale_product_details_content_section o_wsale_product_details_content_section_attributes mb-4">
+
+                                    <div
+                                        t-if="not is_view_active('website_sale.cta_wrapper_boxed')"
+                                        class="o_wsale_product_details_content_section o_wsale_product_details_content_section_price mb-4"
+                                    >
+                                        <t t-call="website_sale.product_price"/>
+                                        <small t-if="combination_info.get('base_unit_price')"
+                                            class="ms-1 text-muted o_base_unit_price_wrapper d-none">
+                                            <t t-call="website_sale.base_unit_price">
+                                                <t
+                                                    t-set="base_unit_price"
+                                                    t-value="combination_info['base_unit_price']"
+                                                />
+                                            </t>
+                                        </small>
+                                    </div>
+
+                                    <input
+                                        type="hidden"
+                                        name="csrf_token"
+                                        t-att-value="request.csrf_token()"
+                                        t-nocache="The csrf token must always be up to date."
+                                    />
+
+                                    <t name="variant_info">
                                         <input
                                             type="hidden"
-                                            name="csrf_token"
-                                            t-att-value="request.csrf_token()"
-                                            t-nocache="The csrf token must always be up to date."
+                                            class="o_not_editable product_id"
+                                            name="product_id"
+                                            t-att-value="product_variant.id"
                                         />
-                                        <div>
-                                            <t
-                                                t-if="not is_view_active('website_sale.cta_wrapper_boxed')"
-                                                t-call="website_sale.product_price"
-                                            />
-                                            <small t-if="combination_info.get('base_unit_price')"
-                                                class="ms-1 text-muted o_base_unit_price_wrapper d-none">
-                                                <t t-call="website_sale.base_unit_price">
-                                                    <t
-                                                        t-set="base_unit_price"
-                                                        t-value="combination_info['base_unit_price']"
-                                                    />
-                                                </t>
-                                            </small>
-                                        </div>
-                                        <t name="variant_info">
-                                            <input
-                                                type="hidden"
-                                                class="o_not_editable product_id"
-                                                name="product_id"
-                                                t-att-value="product_variant.id"
-                                            />
-                                            <input
-                                                type="hidden"
-                                                class="o_not_editable product_template_id"
-                                                name="product_template_id"
-                                                t-att-value="product.id"
-                                            />
-                                            <input
-                                                t-if="product.public_categ_ids.ids"
-                                                type="hidden"
-                                                class="product_category_id"
-                                                name="product_category_id"
-                                                t-att-value="product.public_categ_ids.ids[0]"
-                                            />
-                                            <input
-                                                type="hidden"
-                                                name="product_type"
-                                                t-att-value="product.type"
-                                            />
+                                        <input
+                                            type="hidden"
+                                            class="o_not_editable product_template_id"
+                                            name="product_template_id"
+                                            t-att-value="product.id"
+                                        />
+                                        <input
+                                            t-if="product.public_categ_ids.ids"
+                                            type="hidden"
+                                            class="product_category_id"
+                                            name="product_category_id"
+                                            t-att-value="product.public_categ_ids.ids[0]"
+                                        />
+                                        <input
+                                            type="hidden"
+                                            name="product_type"
+                                            t-att-value="product.type"
+                                        />
+                                        <div
+                                            t-if="product.valid_product_template_attribute_line_ids"
+                                            class="o_wsale_product_details_content_section o_wsale_product_details_content_section_attributes mb-4"
+                                        >
                                             <t t-call="website_sale.variants">
                                                 <t t-set="ul_class" t-valuef="flex-column" />
                                                 <t t-set="parent_combination" t-value="None" />
@@ -2093,9 +2107,9 @@
                                                     t-value="combination_info['combination']"
                                                 />
                                             </t>
-                                        </t>
-                                    </div>
-                                    <div class="o_wsale_product_details_content_section o_wsale_product_details_content_section_cta">
+                                        </div>
+                                    </t>
+                                    <div class="o_wsale_product_details_content_section o_wsale_product_details_content_section_cta mb-4">
                                         <t
                                             t-call="website_sale.cta_wrapper"
                                         />
@@ -2104,17 +2118,20 @@
                                         />
                                     </div>
 
-                                    <div class="o_wsale_product_details_content_section o_wsale_product_details_content_section_details">
-                                        <p t-if="(not product._is_add_to_cart_possible()) and (not product.active)" class="alert alert-warning">
-                                            This product is no longer available.
-                                        </p>
-                                        <p t-elif="not product._is_add_to_cart_possible()" class="alert alert-warning">
-                                            This product has no valid combination.
-                                        </p>
+                                    <div
+                                        class="o_wsale_product_details_content_section o_wsale_product_details_content_section_accordion mb-4"
+                                        t-if="is_view_active('website_sale_comparison.accordion_specs_item') or is_view_active('website_sale.accordion_more_information')"
+                                    >
                                         <t t-call="website_sale.product_accordion"/>
+                                    </div>
+
+                                    <div
+                                        t-if="combination_info['prevent_zero_price_sale']"
+                                        class="o_wsale_product_details_content_section o_wsale_product_details_content_section_contact mb-4"
+                                    >
                                         <div
                                             id="contact_us_wrapper"
-                                            t-attf-class="{{'d-flex' if combination_info['prevent_zero_price_sale'] else 'd-none'}} oe_structure oe_structure_solo #{_div_classes}"
+                                            t-attf-class="d-flex oe_structure oe_structure_solo #{_div_classes}"
                                         >
                                             <section
                                                 class="s_text_block"
@@ -2131,39 +2148,40 @@
                                                 </div>
                                             </section>
                                         </div>
-                                        <div
-                                            t-if="not is_view_active('website_sale_comparison.accordion_specs_item')"
-                                            id="product_attributes_simple"
-                                        >
-                                            <t
-                                                t-set="single_value_attributes"
-                                                t-value="product.valid_product_template_attribute_line_ids._prepare_single_value_for_display()"
-                                            />
-                                            <table t-attf-class="table table-sm text-muted {{'' if single_value_attributes else 'd-none'}}">
-                                                <t t-foreach="single_value_attributes" t-as="attribute">
-                                                    <tr>
-                                                        <td>
-                                                            <span t-field="attribute.name"/>:
-                                                            <t
-                                                                t-foreach="single_value_attributes[attribute]"
-                                                                t-as="ptal"
-                                                            >
-                                                                <span t-field="ptal.product_template_value_ids._only_active().name"/>
-                                                                <t t-if="not ptal_last">, </t>
-                                                            </t>
-                                                        </td>
-                                                    </tr>
-                                                </t>
-                                            </table>
-                                        </div>
+                                    </div>
+                                    <t
+                                        t-set="single_value_attributes"
+                                        t-value="product.valid_product_template_attribute_line_ids._prepare_single_value_for_display()"
+                                    />
+                                    <div
+                                        id="product_attributes_simple"
+                                        t-if="single_value_attributes"
+                                        class="o_wsale_product_details_content_section o_wsale_product_details_content_section_specs mb-4"
+                                    >
+                                        <table t-attf-class="table table-sm text-muted {{'' if single_value_attributes else 'd-none'}}">
+                                            <t t-foreach="single_value_attributes" t-as="attribute">
+                                                <tr>
+                                                    <td>
+                                                        <span t-field="attribute.name"/>:
+                                                        <t
+                                                            t-foreach="single_value_attributes[attribute]"
+                                                            t-as="ptal"
+                                                        >
+                                                            <span t-field="ptal.product_template_value_ids._only_active().name"/>
+                                                            <t t-if="not ptal_last">, </t>
+                                                        </t>
+                                                    </td>
+                                                </tr>
+                                            </t>
+                                        </table>
                                     </div>
                                     <t t-set="product_documents" t-value="product.sudo().product_document_ids.filtered(lambda doc: doc.shown_on_product_page)"/>
                                     <div
                                         id="product_documents"
-                                        class="o_wsale_product_details_content_section o_wsale_product_details_content_section_documents my-4"
+                                        class="o_wsale_product_details_content_section o_wsale_product_details_content_section_documents mb-4"
                                         t-if="product_documents"
                                     >
-                                        <h6>Documents</h6>
+                                        <strong>Documents</strong>
                                         <div class="list-group">
                                             <t t-foreach="product_documents" t-as="document_sudo">
                                                 <t
@@ -2227,7 +2245,7 @@
     <template id="website_sale.cta_wrapper" name="CTA Wrapper">
         <div
             id="o_wsale_cta_wrapper"
-            t-att-class="'d-flex flex-wrap align-items-center gap-2 mb-4' + (' w-100 w-lg-auto' if is_50_pc else ' w-100') + (' pt-3' if not is_fullwidth_content and not is_view_active('website_sale.cta_wrapper_boxed') else ' ')"
+            t-att-class="'d-flex flex-wrap align-items-center gap-2 mb-2' + (' w-100 w-lg-auto' if is_50_pc else ' w-100') + (' ' if not is_fullwidth_content and not is_view_active('website_sale.cta_wrapper_boxed') else ' ')"
         >
             <div
                 id="add_to_cart_wrap"
@@ -2304,16 +2322,15 @@
     </template>
 
     <template
-        id="website_sale.cta_separator"
-        inherit_id="website_sale.cta_wrapper"
+        id="website_sale.product_info_separator"
+        inherit_id="website_sale.product"
         active="True"
-        name="CTA Separator">
-        <xpath expr="//div[@id='o_wsale_cta_wrapper']" position="attributes">
+        name="Product Info Separators">
+        <xpath expr="//section[@id='product_detail']" position="attributes">
             <attribute
-                name="t-att-class"
-                remove="(' pt-3' if not is_fullwidth_content and not is_view_active('website_sale.cta_wrapper_boxed') else ' ')"
-                add="(' border-0 pt-0' if is_fullwidth_content and not is_view_active('website_sale.cta_wrapper_boxed') else ' border-top pt-4')"
-                separator=" + "
+                name="t-attf-class"
+                add="o_wsale_product_page_opt_separators"
+                separator=" "
             />
         </xpath>
     </template>

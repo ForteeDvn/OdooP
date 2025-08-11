@@ -20,57 +20,86 @@
                 actionValue="'fluid'"
                 iconImg="'/website/static/src/img/snippets_options/content_width_full.svg'"
             />
-            <span class="flex-grow-1"></span>
         </BuilderButtonGroup>
     </BuilderRow>
     <BuilderRow
-        label.translate="Content Order"
+        label.translate="Image Position"
         t-if="!this.isActiveItem('opt_product_page_image_width_full')"
         tooltip.translate="Reverses the horizontal order of items on desktop and larger screens (mobile layout remains unchanged)"
     >
-        <div class="d-flex align-items-baseline">
-            <BuilderCheckbox
-                applyTo="'#product_detail_main'"
-                action="'productPageContainerOrder'"
+        <BuilderButtonGroup
+            action="'productPageContainerOrder'"
+            applyTo="'#product_detail_main'"
+        >
+            <BuilderButton
+                className="'oi oi-fw oi-arrow-left'"
+                actionParam="{ previewClass: ''}"
+            />
+            <BuilderButton
+                className="'oi oi-fw oi-arrow-right'"
                 actionParam="{ previewClass: 'flex-lg-row-reverse'}"
             />
-            <span style="font-size:0.9em">Flip on Desktop</span>
-        </div>
+        </BuilderButtonGroup>
     </BuilderRow>
     <BuilderRow label.translate="Images Area">
-        <BuilderButtonGroup action="'productPageImageWidth'" applyTo="'#product_detail'">
-            <BuilderButton
+        <BuilderSelect action="'productPageImageWidth'" applyTo="'#product_detail'">
+            <BuilderSelectItem
                 title.translate="Hide"
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_none'}"
                 actionValue="'none'"
                 iconImg="'/website_sale/static/src/img/snippet_options/image-width-none.svg'"
-            />
-            <BuilderButton
+            >
+                <div class="d-flex align-items-center gap-2">
+                    <img src="/website_sale/static/src/img/snippet_options/image-width-none.svg"/>
+                    Hide Images
+                </div>
+            </BuilderSelectItem>
+            <BuilderSelectItem
                 title.translate="33% width"
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_33_pc'}"
                 actionValue="'33_pc'"
                 iconImg="'/website_sale/static/src/img/snippet_options/image-width-33.svg'"
-            />
-            <BuilderButton
+            >
+                <div class="d-flex align-items-center gap-2">
+                    <img src="/website_sale/static/src/img/snippet_options/image-width-33.svg"/>
+                    33%
+                </div>
+            </BuilderSelectItem>
+            <BuilderSelectItem
                 title.translate="50% width"
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_50_pc'}"
                 actionValue="'50_pc'"
                 iconImg="'/website_sale/static/src/img/snippet_options/image-width-50.svg'"
-            />
-            <BuilderButton
+            >
+                <div class="d-flex align-items-center gap-2">
+                    <img src="/website_sale/static/src/img/snippet_options/image-width-50.svg"/>
+                    50%
+                </div>
+            </BuilderSelectItem>
+            <BuilderSelectItem
                 title.translate="66% width"
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_66_pc'}"
                 actionValue="'66_pc'"
                 iconImg="'/website_sale/static/src/img/snippet_options/image-width-66.svg'"
-            />
-            <BuilderButton
+            >
+                <div class="d-flex align-items-center gap-2">
+                    <img src="/website_sale/static/src/img/snippet_options/image-width-66.svg"/>
+                    66%
+                </div>
+            </BuilderSelectItem>
+            <BuilderSelectItem
                 title.translate="Full-width"
                 id="'opt_product_page_image_width_full'"
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_100_pc'}"
                 actionValue="'100_pc'"
                 iconImg="'/website_sale/static/src/img/snippet_options/image-width-100.svg'"
-            />
-        </BuilderButtonGroup>
+            >
+                <div class="d-flex align-items-center gap-2">
+                    <img src="/website_sale/static/src/img/snippet_options/image-width-100.svg"/>
+                    100%
+                </div>
+            </BuilderSelectItem>
+        </BuilderSelect>
     </BuilderRow>
 
     <!-- Image config -->
@@ -186,8 +215,8 @@
     </BuilderRow>
     <BuilderRow label.translate="Separators">
         <BuilderCheckbox
-            action="'websiteConfig'"
-            actionParam="{ views: ['website_sale.variants_separator', 'website_sale.cta_separator'] }"
+            title.translate="Enable visual separators"
+            actionParam="{views: ['website_sale.product_info_separator'], previewClass: 'o_wsale_product_page_opt_separators'}"
         />
     </BuilderRow>
     <BuilderRow label.translate="Tax Indication">
