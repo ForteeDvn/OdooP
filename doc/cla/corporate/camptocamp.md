@@ -54,4 +54,9 @@ Victor Vermot-Petit-Outhenin victor.vermot@camptocamp.com https://github.com/vic
 Sarah Jallon sarah.jallon@camptocamp.com https://github.com/sarsurgithub
 Ricardo Almeida Soares ricardo.almeidasoares@camptocamp.com https://github.com/ricardoalso
 Italo Lopes italo.lopes@camptocamp.com https://github.com/imlopes
+<<<<<<< f7296415c2801e8273b97576b44257b33671da7f
 Rafael Lima rafael.lima@camptocamp.com https://github.com/rlimaeco
+||||||| d8290d6a840ded006c5fb8ba07da09741076ec25
+=======
+Luca Policastro luca.policastro@camptocamp.com https://github.com/Luca-Policastro
+>>>>>>> 344fb6a8ccb0ff5e1377ed7bc7f5972631d7ad23
