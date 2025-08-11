@@ -137,11 +137,11 @@
             <field name="mode">primary</field>
             <field name="inherit_id" ref="product.product_template_search_view"/>
             <field name="arch" type="xml">
-                <xpath expr="//field[@name='attribute_line_ids']" position="after">
+                <field name="attribute_line_ids" position="after">
                     <separator/>
                     <field name="location_id" context="{'search_location': self}" filter_domain="[]"/>
                     <field name="warehouse_id" context="{'search_warehouse': self}" filter_domain="[]"/>
-                </xpath>
+                </field>
             </field>
         </record>
 
