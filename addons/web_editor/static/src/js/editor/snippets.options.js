@@ -8656,6 +8656,28 @@ registry.BackgroundPosition = SnippetOptionWidget.extend({
         this.$target[0].style.backgroundSize = widgetValue !== "repeat-pattern" ? "" : "100px, cover";
     },
     /**
+     * @override
+     */
+    setTarget: function () {
+        // When the target is changed we need to transfer background-position
+        // related properties from old target to the new one.
+        const oldTargetEl = this.$target[0];
+        if (!oldTargetEl.classList.contains("o_bg_img_opt_repeat")) {
+            return this._super(...arguments);
+        }
+        const oldBgSize = oldTargetEl.style.backgroundSize.split(",")[0].trim();
+        oldTargetEl.classList.remove("o_bg_img_opt_repeat");
+        oldTargetEl.style.backgroundSize = "";
+        this._super(...arguments);
+        const newTargetEl = this.$target[0];
+        newTargetEl.classList.add("o_bg_img_opt_repeat");
+        // If the new target contains a gradient background, append "cover" to
+        // the background-size so the gradient doesn’t repeat.
+        const hasGradient = getComputedStyle(newTargetEl).backgroundImage.includes("gradient");
+        const newBgSize = hasGradient ? `${oldBgSize}, cover` : oldBgSize;
+        newTargetEl.style.setProperty("background-size", newBgSize);
+    },
+    /**
      * Saves current background position and enables overlay.
      *
      * @see this.selectClass for params
