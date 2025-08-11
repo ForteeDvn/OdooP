@@ -72,11 +72,6 @@ class PaymentTransaction(models.Model):
         readonly=True)
     last_state_change = fields.Datetime(
         string="Last State Change Date", readonly=True, default=fields.Datetime.now)
-    is_live = fields.Boolean(
-        string="Is Live",
-        help="True for transactions that happened in a live environment,"
-             " and false for demo transactions and historical records.",
-        index=True)
 
     # Fields used for traceability.
     operation = fields.Selection(  # This should not be trusted if the state is draft or pending.
@@ -90,6 +85,12 @@ class PaymentTransaction(models.Model):
             ('refund', "Refund"),
         ],
         readonly=True,
+        index=True,
+    )
+    is_live = fields.Boolean(
+        string="Production Environment",
+        help="Whether the transaction happened in a production environment. False for transactions"
+             " created before this tracking was implemented.",
         index=True,
     )
     source_transaction_id = fields.Many2one(
