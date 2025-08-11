@@ -84,7 +84,7 @@
             >
                 <div class="d-flex align-items-center gap-2">
                     <img src="/website_sale/static/src/img/snippet_options/image-width-66.svg"/>
-                    66%
+                    Fluid 50% - 66%
                 </div>
             </BuilderSelectItem>
             <BuilderSelectItem
@@ -105,22 +105,64 @@
     <!-- Image config -->
     <div class="o_wsale_design_panel_section_title ps-2 pt-2 pb-1 fw-bold">Images</div>
     <hr class="mx-2 mt-0 mb-2"/>
+    <BuilderRow label.translate="Ratio" level="1">
+        <BuilderSelect action="'productPageImageRatio'" applyTo="'#product_detail'">
+           <BuilderSelectItem
+                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_21_9'}"
+                actionValue="'21_9'"
+            >
+                Wider (21/9)
+            </BuilderSelectItem>
+
+            <BuilderSelectItem
+                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_16_9'}"
+                actionValue="'16_9'"
+            >
+                Wide (16/9)
+            </BuilderSelectItem>
+
+            <BuilderSelectItem
+                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_4_3'}"
+                actionValue="'4_3'"
+            >
+                Landscape (4/3)
+            </BuilderSelectItem>
+
+            <BuilderSelectItem
+                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_6_5'}"
+                actionValue="'6_5'"
+            >
+                Horizontal (6/5)
+            </BuilderSelectItem>
+
+            <BuilderSelectItem
+                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_1_1'}"
+                actionValue="'1_1'"
+            >
+                Default (1/1)
+            </BuilderSelectItem>
+
+            <BuilderSelectItem
+                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_4_5'}"
+                actionValue="'4_5'"
+            >
+                Portrait (4/5)
+            </BuilderSelectItem>
+
+            <BuilderSelectItem
+                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_2_3'}"
+                actionValue="'2_3'"
+            >
+                Vertical (2/3)
+            </BuilderSelectItem>
+        </BuilderSelect>
+    </BuilderRow>
+
     <t t-if="domState.multipleImages">
 	    <BuilderRow label.translate="Layout" applyTo="'#product_detail_main'">
 	        <BuilderSelect action="'productPageImageLayout'" id="'o_wsale_image_layout'">
 	            <BuilderSelectItem actionValue="'carousel'">Carousel</BuilderSelectItem>
 	            <BuilderSelectItem actionValue="'grid'">Grid</BuilderSelectItem>
-	        </BuilderSelect>
-	    </BuilderRow>
-    </t>
-    <t>
-	    <BuilderRow label.translate="Ratio" level="1">
-	        <BuilderSelect action="'websiteConfig'" id="'o_wsale_image_ratio'">
-	            <BuilderSelectItem actionParam="{ views: [] }">Default (1x1)</BuilderSelectItem>
-	            <BuilderSelectItem actionParam="{ views: ['website_sale.products_carousel_4x3'] }">Landscape (4/3)</BuilderSelectItem>
-	            <BuilderSelectItem actionParam="{ views: ['website_sale.products_carousel_4x5'] }">Portrait (4/5)</BuilderSelectItem>
-	            <BuilderSelectItem actionParam="{ views: ['website_sale.products_carousel_16x9'] }">Wide (16/9)</BuilderSelectItem>
-	            <BuilderSelectItem actionParam="{ views: ['website_sale.products_carousel_21x9'] }">Wider (21/9)</BuilderSelectItem>
 	        </BuilderSelect>
 	    </BuilderRow>
     </t>
@@ -215,7 +257,6 @@
     </BuilderRow>
     <BuilderRow label.translate="Separators">
         <BuilderCheckbox
-            title.translate="Enable visual separators"
             actionParam="{views: ['website_sale.product_info_separator'], previewClass: 'o_wsale_product_page_opt_separators'}"
         />
     </BuilderRow>

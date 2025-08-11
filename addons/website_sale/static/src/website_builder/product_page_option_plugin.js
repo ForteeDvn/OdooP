@@ -27,6 +27,7 @@ class ProductPageOptionPlugin extends Plugin {
             ProductPageContainerWidthAction,
             ProductPageContainerOrderAction,
             ProductPageImageWidthAction,
+            ProductPageImageRatioAction,
             ProductPageImageLayoutAction,
             ProductPageImageGridSpacingAction,
             ProductPageImageGridColumnsAction,
@@ -179,6 +180,18 @@ export class ProductPageContainerOrderAction extends PreviewableWebsiteConfigAct
 
         if (!isPreviewing) {
             rpc("/shop/config/website", { product_page_order: value });
+        }
+    }
+}
+
+export class ProductPageImageRatioAction extends PreviewableWebsiteConfigAction {
+    static id="productPageImageRatio";
+
+    async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
+        super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
+
+        if (!isPreviewing) {
+            rpc("/shop/config/website", { product_page_image_ratio: value });
         }
     }
 }

@@ -1890,15 +1890,16 @@
             <div id="wrap" class="js_sale o_wsale_product_page">
                 <div class="oe_structure oe_empty oe_structure_not_nearest" id="oe_structure_website_sale_product_1" data-editor-message.translate="DROP BUILDING BLOCKS HERE TO MAKE THEM AVAILABLE ACROSS ALL PRODUCTS"/>
                 <section id="product_detail"
-                         t-attf-class="oe_website_sale mt-4 mb-5 #{'discount'
+                         t-attf-class="oe_website_sale mt-3 mb-5 #{'discount'
                             if combination_info['has_discounted_price'] else ''}
                             {{product_container_class or shop_container_class}}
                             o_wsale_product_page_opt_image_width_{{website.product_page_image_width}}
+                            o_wsale_product_page_opt_image_ratio_{{website.product_page_image_ratio}}
                          "
                          t-att-data-view-track="view_track and '1' or '0'"
                 >
-                    <div class="d-flex flex-wrap align-items-center">
-                        <div class="d-flex align-items-center flex-grow-1 mb-4 m-lg-0">
+                    <div class="d-flex flex-wrap align-items-center mb-2">
+                        <div class="d-flex align-items-center flex-grow-1">
                             <ol class="o_wsale_breadcrumb breadcrumb m-0 p-0">
                                 <li class="o_not_editable breadcrumb-item d-none d-lg-inline-block">
                                     <a t-att-href="keep(shop_path)">All Products</a>
@@ -1939,11 +1940,13 @@
                                     title="Search Products"
                                     href="#"
                                 >
-                                    <i class="oi oi-search" role="img"/>
+                                    <i class="oi oi-search" role="presentation"/>
                                 </a>
                             </div>
                         </div>
-                        <div class="o_wsale_product_top_bar_desktop d-none d-md-flex flex-wrap gap-2 w-100 w-lg-auto mb-4 mb-lg-auto">
+                        <div
+                            class="o_wsale_product_top_bar_desktop d-none d-md-inline-flex flex-wrap gap-2 w-auto mb-lg-auto"
+                        >
                             <t t-call="website_sale.pricelist_list"/>
                         </div>
                     </div>
@@ -1951,12 +1954,12 @@
                         t-att-data-image_width="website.product_page_image_width"
                         t-att-data-image_layout="website.product_page_image_layout">
                         <div
-                            t-attf-class="col pt-lg-4 o_wsale_product_images o_wsale_product_sticky_col position-sticky"
+                            t-attf-class="col o_wsale_product_images o_wsale_product_sticky_col position-sticky"
                             t-att-data-image-amount="len(product_variant._get_images() if product_variant else product._get_images())"
                         >
                             <t t-call="website_sale.shop_product_images"/>
                         </div>
-                        <div t-attf-class="col position-sticky o_wsale_product_sticky_col pt-md-4" id="product_details">
+                        <div t-attf-class="col position-sticky o_wsale_product_sticky_col pt-md-4 pt-lg-0" id="product_details">
                             <div id="o_wsale_product_details_content" t-attf-class="js_product js_main_product">
                                 <div class="o_wsale_product_details_handle justify-content-center d-lg-none pt-2 pb-4">
                                     <span class="rounded pt-1 px-5 bg-300"/>
@@ -2097,7 +2100,7 @@
                                         />
                                         <div
                                             t-if="product.valid_product_template_attribute_line_ids"
-                                            class="o_wsale_product_details_content_section o_wsale_product_details_content_section_attributes mb-4"
+                                            t-attf-class="o_wsale_product_details_content_section o_wsale_product_details_content_section_attributes mb-4 {{not product.valid_product_template_attribute_line_ids and 'd-none' or ' '}}"
                                         >
                                             <t t-call="website_sale.variants">
                                                 <t t-set="ul_class" t-valuef="flex-column" />
@@ -4191,16 +4194,16 @@
         </div>
         <div
             t-elif="len(product_images) == 1 and website.product_page_image_layout != 'grid'"
-            class="position-relative d-inline-flex overflow-hidden m-auto h-100"
+            class="position-relative d-inline-flex overflow-hidden m-auto h-100 w-100"
         >
             <span
                 t-field="product_image.image_1920"
                 name="o_img_with_max_suggested_width"
-                class="d-flex align-items-start justify-content-center h-100 oe_unmovable"
+                class="d-flex align-items-start justify-content-center h-100 w-100 oe_unmovable"
                 t-options="{
                     'widget': 'image',
                     'preview_image': 'image_1024',
-                    'class': 'oe_unmovable product_detail_img mh-100 rounded',
+                    'class': 'oe_unmovable product_detail_img mh-100 w-100 rounded',
                     'alt-field': 'name',
                     'zoom': product_image.can_image_1024_be_zoomed and 'image_1920',
                 }"
@@ -4242,7 +4245,7 @@
                 <div class="carousel-inner h-100">
                     <t t-set="image_classes" t-value="'d-flex align-items-center justify-content-center h-100'"/>
                     <t t-foreach="product_images" t-as="product_image">
-                        <div t-attf-class="carousel-item h-100 text-center#{' active' if product_image_first else ''}">
+                        <div t-attf-class="carousel-item h-100 w-100 text-center#{' active' if product_image_first else ''}">
                             <t t-call="website_sale.shop_product_image"/>
                         </div>
                     </t>
@@ -4269,51 +4272,7 @@
         </div>
     </template>
 
-    <template
-        id="products_carousel_4x3"
-        name="carousel_img_ratio_4x3"
-        inherit_id="website_sale.shop_product_carousel"
-        active="False"
-    >
-        <xpath expr="//div[hasclass('o_carousel_product_outer')]" position="attributes">
-            <attribute name="class" add="o_wsale_carousel_ratio_4x3" separator=" "/>
-        </xpath>
-    </template>
-
-    <template
-        id="products_carousel_4x5"
-        name="carousel_img_ratio_4x5"
-        inherit_id="website_sale.shop_product_carousel"
-        active="False"
-    >
-        <xpath expr="//div[hasclass('o_carousel_product_outer')]" position="attributes">
-            <attribute name="class" add="o_wsale_carousel_ratio_4x5" separator=" "/>
-        </xpath>
-    </template>
-
-    <template
-        id="products_carousel_16x9"
-        name="carousel_img_ratio_16x9"
-        inherit_id="website_sale.shop_product_carousel"
-        active="False"
-    >
-        <xpath expr="//div[hasclass('o_carousel_product_outer')]" position="attributes">
-            <attribute name="class" add="o_wsale_carousel_ratio_16x9" separator=" "/>
-        </xpath>
-    </template>
-
-    <template
-        id="products_carousel_21x9"
-        name="carousel_img_ratio_21x9"
-        inherit_id="website_sale.shop_product_carousel"
-        active="False"
-    >
-        <xpath expr="//div[hasclass('o_carousel_product_outer')]" position="attributes">
-            <attribute name="class" add="o_wsale_carousel_ratio_21x9" separator=" "/>
-        </xpath>
-    </template>
-
-    <template id="carousel_product_indicators_bottom" inherit_id="website_sale.shop_product_carousel" name="Carousel Product Indicators Bottom">
+    <template id="carousel_product_indicators_bottom" inherit_id="website_sale.shop_product_carousel" name="Carousel Product Indicators Bottom" active="False">
         <xpath expr="//div[hasclass('o_carousel_product_outer')]" position="after">
             <t t-call="website_sale.carousel_product_indicators">
                 <t t-set="indicators_div_class" t-value="'pt-2 overflow-hidden'"/>
@@ -4321,7 +4280,7 @@
         </xpath>
     </template>
 
-    <template id="carousel_product_indicators_left" inherit_id="website_sale.shop_product_carousel" name="Carousel Product Indicators Left" active="False">
+    <template id="carousel_product_indicators_left" inherit_id="website_sale.shop_product_carousel" name="Carousel Product Indicators Left">
         <xpath expr="//div[hasclass('o_carousel_product_outer')]" position="before">
             <t t-call="website_sale.carousel_product_indicators">
                 <t t-set="indicators_list_class" t-value="'d-flex d-lg-block pe-2'"/>
