@@ -705,13 +705,13 @@ test("not positioned if target not connected", async () => {
     expect.verifySteps([]);
 });
 
-function shrinkPopperTest(position, offset, onPositioned) {
+function shrinkPopperTest(position, offset, onPositioned, popperStyle = {}) {
     return async () => {
         class TestComp extends Component {
             static template = xml`
                 <div id="container" t-ref="container" style="background-color: salmon; display: flex; align-items: center; justify-content: center; width: 450px; height: 450px; margin: 25px;">
                     <div id="target" t-ref="target" style="background-color: royalblue; width: 50px; height: 50px; margin-top: ${offset}px;"/>
-                    <div id="popper" t-ref="popper" style="background-color: maroon; width: 100px; overflow: auto;">
+                    <div id="popper" t-ref="popper" t-att-style="popperStyle">
                         <div id="popper-content" style="background-color: seagreen; height: 500px; width: 50px;"/>
                     </div>
                 </div>
@@ -733,6 +733,14 @@ function shrinkPopperTest(position, offset, onPositioned) {
                     },
                     shrink: true,
                 });
+            }
+            get popperStyle() {
+                return Object.entries({
+                    "background-color": "maroon",
+                    width: "100px",
+                    overflow: "auto",
+                    ...popperStyle
+                }).map(([k,v]) => `${k}: ${v}`).join("; ");
             }
         }
         await mountWithCleanup(TestComp);
@@ -760,6 +768,17 @@ test("max height to prevent container overflow - right-end", shrinkPopperTest("r
     expect(p.bottom).toBe(t.bottom);
     expect(p.top).toBe(c.top);
 }));
+test("max height to prevent container overflow - smaller max-height set on element", shrinkPopperTest("top", 10, ({ c, p, t }) => {
+    expect(p.height).toBe(100);
+    expect(p.top).toBe(t.top - 100);
+    expect(p.bottom).toBe(t.top);
+}, {"max-height": "100px"}));
+
+test("max height to prevent container overflow - greater max-height set on element", shrinkPopperTest("top", 10, ({ c, p, t }) => {
+    expect(p.height).not.toBe(900);
+    expect(p.top).toBe(c.top);
+    expect(p.bottom).toBe(t.top);
+}, {"max-height": "900px"}));
 
 function getPositionTest(position, positionToCheck) {
     return async () => {
