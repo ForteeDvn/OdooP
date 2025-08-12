@@ -57,7 +57,6 @@ export async function loadDefaultEmbedConfig() {
                 title_color: "#FFFFFF",
                 button_text_color: "#FFFFFF",
                 button_text: "Have a Question? Chat with us.",
-                input_placeholder: false,
                 default_message: "Hello, how may I help you?",
                 channel_name: "YourWebsite.com",
                 channel_id: livechatChannelId,
