@@ -7,7 +7,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from dateutil.relativedelta import relativedelta
 from operator import itemgetter
-from pytz import timezone
+from pytz import timezone, utc
 from random import randint
 
 from odoo.http import request
@@ -44,6 +44,7 @@ class HrAttendance(models.Model):
     is_manager = fields.Boolean(compute="_compute_is_manager")
     check_in = fields.Datetime(string="Check In", default=fields.Datetime.now, required=True, tracking=True, index=True)
     check_out = fields.Datetime(string="Check Out", tracking=True)
+    date = fields.Datetime(string="Date", compute='_compute_date', store=True, index=True)
     worked_hours = fields.Float(string='Worked Hours', compute='_compute_worked_hours', store=True, readonly=True)
     color = fields.Integer(compute='_compute_color')
     overtime_hours = fields.Float(string="Over Time", compute='_compute_overtime_hours', store=True)
@@ -77,6 +78,21 @@ class HrAttendance(models.Model):
                                 readonly=True,
                                 default='manual')
     expected_hours = fields.Float(compute="_compute_expected_hours", store=True, aggregator="sum")
+
+    @api.depends("check_in", "employee_id")
+    def _compute_date(self):
+        for attendance in self:
+            naive_date = attendance.check_in.date()  # TODO short overlap problem if change of tz between version
+            version = attendance.employee_id._get_version(naive_date)
+            tz = timezone(version._get_tz())
+            attendance.date = utc.localize(attendance.check_in).astimezone(tz).date()
+
+    def _get_week_date_range(self):
+        dates = self.mapped('date')
+        date_start, date_end = min(dates), max(dates)
+        date_start = date_start - relativedelta(days=date_start.weekday())
+        date_end = date_end + relativedelta(days=6-date_end.weekday())
+        return date_start, date_end
 
     @api.depends("worked_hours", "overtime_hours")
     def _compute_expected_hours(self):
@@ -288,7 +304,7 @@ class HrAttendance(models.Model):
 
     def _update_overtime(self, employee_attendance_dates=None):
         Rule = self.env['hr.attendance.overtime.rule']
-        date_start, date_end = Rule._get_attendance_group_boundaries(self)
+        date_start, date_end = self._get_week_date_range()
 
         self.env['hr.attendance.overtime.line'].search([
             ('date', '<=', date_start),
