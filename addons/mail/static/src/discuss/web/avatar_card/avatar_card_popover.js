@@ -16,7 +16,7 @@ export class AvatarCardPopover extends Component {
         this.openChat = useOpenChat("res.users");
         this.store.fetchStoreData("avatar_card", { user_id: this.props.id });
     }
-
+  
     get user() {
         return this.store["res.users"].get(this.props.id);
     }
