@@ -1967,9 +1967,92 @@ class MailThread(models.AbstractModel):
     # RECIPIENTS MANAGEMENT TOOLS
     # ------------------------------------------------------
 
+<<<<<<< 1b8f9987a7da16e6b81d70481255006dfc6d896a
     def _partner_find_from_emails_single(self, emails, avoid_alias=True, ban_emails=None,
                                          filter_found=None, additional_values=None, no_create=False):
         """ Shortcut version of '_partner_find_from_emails', two usages.
+||||||| bd1d93bbb50b0723f3e219df683b909b9a7f7d8b
+    def _message_add_suggested_recipient(self, result, partner=None, email=None, lang=None, reason=''):
+        """ Called by _message_get_suggested_recipients, to add a suggested
+            recipient as a dictionary in the result list """
+        self.ensure_one()
+        partner_info = {}
+        recipient_data = {'lang': lang, 'reason': reason}
+        if email and not partner:
+            # get partner info from email
+            partner_info = self._message_partner_info_from_emails([email])[0]
+            if partner_info.get('partner_id'):
+                partner = self.env['res.partner'].sudo().browse([partner_info['partner_id']])[0]
+        if email and email in [val['email'] for val in result if val.get('email')]:  # already existing email -> skip
+            return result
+        if partner and partner in self.message_partner_ids:  # recipient already in the followers -> skip
+            return result
+        if partner and partner.id in [val.get('partner_id', False) for val in result]:  # already existing partner ID -> skip
+            return result
+        if partner and partner.email:  # complete profile: id, name <email>
+            email_normalized = ','.join(email_normalize_all(partner.email))
+            recipient_data.update({'partner_id': partner.id, 'name': partner.name or '', 'email': email_normalized})
+        elif partner:  # incomplete profile: id, name
+            recipient_data.update({'partner_id': partner.id, 'name': partner.name})
+        else:  # unknown partner, we are probably managing an email address
+            _, parsed_email_normalized = parse_contact_from_email(email)
+            partner_create_values = self._get_customer_information().get(parsed_email_normalized, {})
+            name = partner_create_values.get('name') or partner_info.get('full_name') or email
+            recipient_data.update({
+                'name': name,
+                'email': partner_info.get('full_name') or email,
+                'create_values': partner_create_values,
+            })
+        result.append(recipient_data)
+        return result
+=======
+    def _message_add_suggested_recipient(self, result, partner=None, email=None, lang=None, reason=''):
+        """ Called by _message_get_suggested_recipients, to add a suggested
+            recipient as a dictionary in the result list """
+        self.ensure_one()
+        partner_info = {}
+        recipient_data = {'lang': lang, 'reason': reason}
+        if email and not partner:
+            # get partner info from email
+            partner_info = self._message_partner_info_from_emails([email])[0]
+            if partner_info.get('partner_id'):
+                partner = self.env['res.partner'].sudo().browse([partner_info['partner_id']])[0]
+        if email and email in [val['email'] for val in result if val.get('email')]:  # already existing email -> skip
+            return result
+        if partner and partner in self.message_partner_ids:  # recipient already in the followers -> skip
+            return result
+        if partner and partner.id in [val.get('partner_id', False) for val in result]:  # already existing partner ID -> skip
+            return result
+        if partner and partner.email:  # complete profile: id, name <email>
+            email_normalized = ','.join(email_normalize_all(partner.email))
+            recipient_data.update(
+                {
+                    "partner_id": partner.id,
+                    "name": partner.name or "",
+                    "email": email_normalized,
+                    "display_name": partner.display_name,
+                }
+            )
+        elif partner:  # incomplete profile: id, name
+            recipient_data.update(
+                {
+                    "partner_id": partner.id,
+                    "name": partner.name,
+                    "display_name": partner.display_name,
+                }
+            )
+        else:  # unknown partner, we are probably managing an email address
+            _, parsed_email_normalized = parse_contact_from_email(email)
+            partner_create_values = self._get_customer_information().get(parsed_email_normalized, {})
+            name = partner_create_values.get('name') or partner_info.get('full_name') or email
+            recipient_data.update({
+                'name': name,
+                'email': partner_info.get('full_name') or email,
+                'create_values': partner_create_values,
+            })
+        result.append(recipient_data)
+        return result
+>>>>>>> 6081b4a9eec1b064595244b4134089b24fdad0d2
 
         Either 'record._partner_find_from_emails_single([..])' on a singleton
         recordset to skip dictionaries manipulation.
