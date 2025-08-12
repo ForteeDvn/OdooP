@@ -274,6 +274,8 @@
     </BuilderRow>
     <BuilderRow label.translate="Separators">
         <BuilderCheckbox
+            applyTo="'#product_detail'"
+            action="'previewableWebsiteConfig'"
             actionParam="{views: ['website_sale.product_info_separator'], previewClass: 'o_wsale_product_page_opt_separators'}"
         />
     </BuilderRow>

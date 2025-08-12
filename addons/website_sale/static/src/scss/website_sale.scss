@@ -993,7 +993,7 @@ $-product-ratios-map: (
             &:where(:not(
                 .o_wsale_product_details_content_section_title,
                 .o_wsale_product_details_content_section_price,
-                .o_wsale_product_details_content_section_accordion,
+                .o_wsale_product_details_content_section_accordion
             )) {
                 border-top: var(--o-wsale-product-details-section-border-width, #{$border-width}) solid $border-color;
                 padding-top: var(--o-wsale-product-details-section-padding-top, #{map-get($spacers, 3)});
@@ -1086,12 +1086,6 @@ $-product-ratios-map: (
                 width: 100%;
                 max-width: var(--o-wsale-product-details-content-max-width);
                 margin: 0 auto;
-                // display: grid;
-                // grid-template-areas:
-                //     "form form form"
-                //     "details details details";
-                // grid-template-columns: minmax(480px, 520px) auto minmax(360px, 420px);
-                // grid-template-rows: auto 1fr;
 
                 .o_wsale_product_details_content_section {
                     max-width: var(--o-wsale-product-details-content-section-max-width);
@@ -1105,7 +1099,6 @@ $-product-ratios-map: (
 
                     .o_wsale_product_details_content_section {
                         grid-column: 1;
-                        // Grid will auto-place these in sequential rows
                     }
 
                     .o_wsale_product_details_content_section_cta {
@@ -1113,7 +1106,7 @@ $-product-ratios-map: (
                         --o-wsale-product-details-section-padding-top: 0px;
 
                         grid-column: 3;
-                        grid-row: 1 / -6; // Span from first to last row
+                        grid-row: 1 / -6;
                         align-self: start;
                         order: var(--o-wsale-product-details-section-cta-order);
                     }
@@ -1137,6 +1130,11 @@ $-product-ratios-map: (
                 scroll-snap-align: center;
             }
         }
+    }
+
+    .o_ribbons:not([data-ribbon-id]) {
+        // Do not render empty ribbons to avoid conflicts with grid's gaps
+        display: none;
     }
 
     .product_detail_img {

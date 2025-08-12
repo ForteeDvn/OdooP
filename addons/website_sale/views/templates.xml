@@ -2332,7 +2332,6 @@
     <template
         id="website_sale.product_info_separator"
         inherit_id="website_sale.product"
-        active="True"
         name="Product Info Separators">
         <xpath expr="//section[@id='product_detail']" position="attributes">
             <attribute
