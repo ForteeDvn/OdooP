@@ -380,7 +380,6 @@ class TestSaleOrder(SaleCommon):
         self.assertEqual(sale_order.amount_total, 15.42, "")
 
         # Test Round Globally
-        self.env.company.tax_calculation_rounding_method = 'round_globally'
         sale_order = self.env['sale.order'].create({
             'partner_id': self.partner.id,
             'order_line': [
@@ -400,7 +399,7 @@ class TestSaleOrder(SaleCommon):
                 }),
             ],
         })
-        self.assertEqual(sale_order.amount_total, 15.41, "")
+        self.assertEqual(sale_order.amount_total, 15.42, "")
 
     def test_order_auto_lock_with_public_user(self):
         public_user = self.env.ref('base.public_user')

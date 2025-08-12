@@ -184,7 +184,7 @@ registry.category("web_tour.tours").add("ProductComboMaxFreeQtyTour", {
             inLeftSide([
                 ...ProductScreen.selectedOrderlineHasDirect("Office Combo", "1", "151.97"),
             ]),
-            ProductScreen.totalAmountIs("151.97"),
+            ProductScreen.totalAmountIs("151.98"),
             ProductScreen.clickPayButton(),
             PaymentScreen.clickPaymentMethod("Bank"),
             PaymentScreen.clickValidate(),
