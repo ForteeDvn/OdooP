@@ -1,5 +1,11 @@
 import { Plugin } from "../plugin";
 import { closestBlock, isBlock } from "../utils/blocks";
+<<<<<<< 42ed6beba5f36548a6164e72aefb1bf75fa10df6
+||||||| bc9a74fc227b546977396f3811e9a2e7b4d23d60
+import { hasAnyNodesColor } from "@html_editor/utils/color";
+=======
+import { hasAnyNodesColor, TEXT_CLASSES_REGEX, BG_CLASSES_REGEX } from "@html_editor/utils/color";
+>>>>>>> 8f1f3baad5656607da2fe5867d1a92beb0e54eab
 import { cleanTextNode, splitTextNode, unwrapContents, fillEmpty } from "../utils/dom";
 import {
     areSimilarElements,
@@ -159,7 +165,6 @@ export class FormatPlugin extends Plugin {
 
     removeFormat() {
         const targetedNodes = this.dependencies.selection.getTargetedNodes();
-        this.dispatchTo("remove_format_handlers");
         for (const format of Object.keys(formatsSpecs)) {
             if (
                 !formatsSpecs[format].removeStyle ||
@@ -169,6 +174,7 @@ export class FormatPlugin extends Plugin {
             }
             this._formatSelection(format, { applyStyle: false });
         }
+        this.dispatchTo("remove_format_handlers");
         this.dependencies.history.addStep();
     }
 
@@ -204,7 +210,8 @@ export class FormatPlugin extends Plugin {
         );
         const isFormatted = formatsSpecs[format].isFormatted;
         return (
-            targetedTextNodes.length && targetedTextNodes.every((node) => isFormatted(node, this.editable))
+            targetedTextNodes.length &&
+            targetedTextNodes.every((node) => isFormatted(node, this.editable))
         );
     }
 
@@ -303,7 +310,12 @@ export class FormatPlugin extends Plugin {
                 !isBlock(parentNode) &&
                 !this.dependencies.split.isUnsplittable(parentNode) &&
                 (parentNode.classList.length === 0 ||
-                    [...parentNode.classList].every((cls) => FONT_SIZE_CLASSES.includes(cls)))
+                    [...parentNode.classList].every(
+                        (cls) =>
+                            FONT_SIZE_CLASSES.includes(cls) ||
+                            TEXT_CLASSES_REGEX.test(cls) ||
+                            BG_CLASSES_REGEX.test(cls)
+                    ))
             ) {
                 const isUselessZws =
                     parentNode.tagName === "SPAN" &&
