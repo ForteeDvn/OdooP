@@ -91,8 +91,9 @@ class PaymentProvider(models.Model):
                 _("Other Payment Providers"),
             )
 
+        url = const.OAUTH_URL
         authorization_url = self._get_oauth_url(
-            proxy_url=const.OAUTH_URL,
+            proxy_url=url,
             return_endpoint=MercadoPagoController.OAUTH_RETURN_URL
         )
         return {
@@ -109,9 +110,9 @@ class PaymentProvider(models.Model):
         :return: None
         """
         self.ensure_one()
-
+        res = super().action_reset_oauth_account()
         if self.code != 'mercado_pago':
-            return super().action_reset_oauth_account()
+            return res
 
         return self.write({
             'mercado_pago_access_token': None,
