@@ -18,5 +18,19 @@ const messagePatch = {
             ["comment", "email"].includes(this.message_type)
         );
     },
+    /** @param {import("models").Thread} thread  */
+    canMoveToInbox(thread, isInChatter) {
+        if (!thread) {
+            return false;
+        }
+        return (
+            this.store.self?.main_user_id?.notification_type === "inbox" &&
+            this.needaction != true &&
+            (thread.store.history.eq(thread) || isInChatter)
+        );
+    },
+    async moveToInbox() {
+        await this.store.env.services.orm.silent.call("mail.message", "move_to_inbox", [[this.id]]);
+    },
 };
 patch(Message.prototype, messagePatch);

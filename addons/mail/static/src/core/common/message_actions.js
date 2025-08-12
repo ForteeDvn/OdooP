@@ -75,7 +75,9 @@ messageActionsRegistry
         mobileCloseAfterClick: false,
     })
     .add("mark-as-read", {
-        condition: (component) => component.props.thread?.eq(component.store.inbox),
+        condition: (component) =>
+            component.props.thread?.eq(component.store.inbox) ||
+            (component.env.inChatter && component.props.message.needaction),
         icon: "fa fa-check",
         name: _t("Mark as Read"),
         onSelected: (component) => component.props.message.setDone(),
