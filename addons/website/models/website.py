@@ -490,6 +490,10 @@ class Website(models.Model):
             return snippet
         return f'website.configurator_{page_code}_{snippet}'
 
+    def _apply_configurator_snippet_defaults(self, snippet, el):
+        """Set default values for dynamic snippets to completely load via configurator."""
+        return
+
     @api.model
     def get_theme_configurator_snippets(self, theme_name):
         configurator_snippets = {
@@ -992,6 +996,8 @@ class Website(models.Model):
                     # Add the data-snippet attribute to identify the snippet
                     # for compatibility code
                     el.attrib['data-snippet'] = snippet
+
+                    website._apply_configurator_snippet_defaults(snippet, el)
 
                     # Remove the previews needed for the snippets dialog
                     dialog_preview_els = el.find_class('s_dialog_preview')
