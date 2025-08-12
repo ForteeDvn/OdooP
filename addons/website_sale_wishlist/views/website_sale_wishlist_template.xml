@@ -291,6 +291,18 @@
             </t>
         </xpath>
     </template>
+        <!-- Template for the remove button -->
+    <template id="wishlist_remove_button" name="Wishlist Remove Button" inherit_id="website_sale.products_item">
+        <xpath expr="//div[hasclass('o_wsale_product_information')]" position="inside">
+            <button t-if="wishes and wish.product_id.product_tmpl_id == product"
+                type="button"
+                class="btn btn-light o_wish_rm rounded-pill lh-1"
+                title="Remove from wishlist"
+            >
+                <i class="oi oi-close" role="presentation"/>
+            </button>
+        </xpath>
+    </template>
 
     <template id="product_wishlist" name="Wishlist Page">
         <t t-call="website.layout">
@@ -315,15 +327,6 @@
                                     t-att-data-wish-id="wish.id"
                                     t-att-data-product-id="wish.product_id.id"
                                 >
-                                    <div class="d-flex gap-2 position-absolute start-50 translate-middle-x z-3">
-                                        <button
-                                            type="button"
-                                            class="btn btn-light btn-sm o_wish_rm rounded-top-0"
-                                            title="Remove from wishlist"
-                                        >
-                                            <i class='fa fa-trash-o small' role="presentation"/>
-                                        </button>
-                                    </div>
                                     <t t-call="website_sale.products_item">
                                         <t t-set="product" t-value="wish.product_id.product_tmpl_id"/>
                                         <t t-set="product_variant" t-value="wish.product_id"/>

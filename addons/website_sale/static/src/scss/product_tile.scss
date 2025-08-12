@@ -580,6 +580,9 @@
     --o-wsale-card-pseudobg-x: 0;
     --o-wsale-card-btns-inset: var(--_padding-base) var(--_padding-base) auto var(--_padding-base);
 
+    // Needed to position the wishlist remove button
+    --o-wsale-card-info-position: none;
+
     --o-wsale-card-offset-top: calc(var(--_padding-base));
     --o-wsale-card-offset-x: calc(var(--_padding-base));
 
