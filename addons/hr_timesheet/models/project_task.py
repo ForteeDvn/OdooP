@@ -6,6 +6,7 @@ from collections import defaultdict
 
 from odoo import models, fields, api, _
 from odoo.exceptions import UserError, RedirectWarning
+from odoo.fields import Domain
 from odoo.tools import SQL
 from odoo.addons.rating.models.rating_data import OPERATOR_MAPPING
 
@@ -282,7 +283,9 @@ class ProjectTask(models.Model):
     def _get_portal_total_hours_dict(self):
         if not (timesheetable_tasks := self.filtered('allow_timesheets')):
             return {}
+        sub_tasks = self.env['project.task'].search([('id', 'child_of', timesheetable_tasks.ids)])
+        tasks_for_total = sub_tasks.filtered(lambda task: task.parent_id not in sub_tasks)
         return {
-            'allocated_hours': sum(timesheetable_tasks.mapped('allocated_hours')),
-            'effective_hours': sum(timesheetable_tasks.mapped('effective_hours')),
+            'allocated_hours': sum(tasks_for_total.mapped('allocated_hours')),
+            'effective_hours': sum(tasks_for_total.mapped('total_hours_spent')),
         }
