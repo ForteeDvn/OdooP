@@ -78,7 +78,7 @@ class PdfSigner:
         Returns:
             Optional[PrivateKeyTypes]: a private key object, or None if the key couldn't be loaded.
         """
-        if "signing_certificate_id" not in self.company or not self.company.signing_certificate_id:
+        if "signing_certificate_id" not in self.company or not self.company.signing_certificate_id or not self.company.signing_certificate_id.pem_certificate:
             return None, None
 
         certificate = self.company.signing_certificate_id
