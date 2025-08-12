@@ -12,7 +12,7 @@ export const productPageSelector = "main:has(.o_wsale_product_page)";
 class ProductPageOptionPlugin extends Plugin {
     static id = "productPageOption";
     static dependencies = ["builderActions", "media", "customizeWebsite"];
-    static shared = ["getDisabledOtherZoomViews"];
+    static shared = ["getDisabledOtherZoomViews", "forceCarouselRedraw"];
     resources = {
         builder_options: {
             OptionComponent: ProductPageOption,
@@ -158,6 +158,14 @@ class ProductPageOptionPlugin extends Plugin {
     getDisabledOtherZoomViews(keptView) {
         return this.getZoomViews().map((view) => (view === keptView ? view : `!${view}`));
     }
+    forceCarouselRedraw() {
+        if (!this.productPageCarousel) {
+            return;
+        }
+        const targetWindow = this.productPageCarousel.ownerDocument.defaultView || window;
+        const resizeEvent = new Event('resize');
+        targetWindow.dispatchEvent(resizeEvent);
+    }
 }
 
 export class ProductPageContainerWidthAction extends PreviewableWebsiteConfigAction {
@@ -166,7 +174,7 @@ export class ProductPageContainerWidthAction extends PreviewableWebsiteConfigAct
 
     async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
         super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
-
+        this.dependencies.productPageOption.forceCarouselRedraw();
         if (!isPreviewing) {
             rpc("/shop/config/website", { product_page_container: value });
         }
@@ -186,10 +194,11 @@ export class ProductPageContainerOrderAction extends PreviewableWebsiteConfigAct
 
 export class ProductPageImageRatioAction extends PreviewableWebsiteConfigAction {
     static id="productPageImageRatio";
+    static dependencies = ["customizeWebsite", "productPageOption", "history"];
 
     async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
         super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
-
+        this.dependencies.productPageOption.forceCarouselRedraw();
         if (!isPreviewing) {
             rpc("/shop/config/website", { product_page_image_ratio: value });
         }
@@ -202,7 +211,7 @@ export class ProductPageImageWidthAction extends PreviewableWebsiteConfigAction 
 
     async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
         super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
-
+        this.dependencies.productPageOption.forceCarouselRedraw();
         if (!isPreviewing) {
             if (value === "100_pc") {
                 const defaultZoomOption = "website_sale.product_picture_magnify_click";

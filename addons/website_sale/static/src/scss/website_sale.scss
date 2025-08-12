@@ -1217,10 +1217,14 @@ $-product-ratios-map: (
 
                 li {
                     width: 64px;
-                    height: 64px;
+                    height: auto;
                     text-indent: unset;
                     transition: none;
-                    border: 1px solid map-get($grays, '400');
+                    border: $border-width solid $text-muted;
+
+                    &, & > div {
+                        aspect-ratio: var(--o-wsale-product-image-ratio);
+                    }
 
                     .o_product_video_thumb {
                         @include o-position-absolute(0, 0, 0, 0);

@@ -45,6 +45,7 @@
         <BuilderSelect action="'productPageImageWidth'" applyTo="'#product_detail'">
             <BuilderSelectItem
                 title.translate="Hide"
+                id="'opt_product_page_image_width_hide'"
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_none'}"
                 actionValue="'none'"
                 iconImg="'/website_sale/static/src/img/snippet_options/image-width-none.svg'"
@@ -103,9 +104,15 @@
     </BuilderRow>
 
     <!-- Image config -->
-    <div class="o_wsale_design_panel_section_title ps-2 pt-2 pb-1 fw-bold">Images</div>
-    <hr class="mx-2 mt-0 mb-2"/>
-    <BuilderRow label.translate="Ratio" level="1">
+    <t t-if="!this.isActiveItem('opt_product_page_image_width_hide')">
+        <div class="o_wsale_design_panel_section_title ps-2 pt-2 pb-1 fw-bold">Images</div>
+        <hr class="mx-2 mt-0 mb-2"/>
+    </t>
+
+    <BuilderRow
+        t-if="!this.isActiveItem('opt_product_page_image_width_hide')"
+        label.translate="Ratio"
+    >
         <BuilderSelect action="'productPageImageRatio'" applyTo="'#product_detail'">
            <BuilderSelectItem
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_21_9'}"
@@ -113,42 +120,36 @@
             >
                 Wider (21/9)
             </BuilderSelectItem>
-
             <BuilderSelectItem
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_16_9'}"
                 actionValue="'16_9'"
             >
                 Wide (16/9)
             </BuilderSelectItem>
-
-            <BuilderSelectItem
-                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_4_3'}"
-                actionValue="'4_3'"
-            >
-                Landscape (4/3)
-            </BuilderSelectItem>
-
             <BuilderSelectItem
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_6_5'}"
                 actionValue="'6_5'"
             >
                 Horizontal (6/5)
             </BuilderSelectItem>
-
+            <BuilderSelectItem
+                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_4_3'}"
+                actionValue="'4_3'"
+            >
+                Landscape (4/3)
+            </BuilderSelectItem>
             <BuilderSelectItem
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_1_1'}"
                 actionValue="'1_1'"
             >
                 Default (1/1)
             </BuilderSelectItem>
-
             <BuilderSelectItem
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_4_5'}"
                 actionValue="'4_5'"
             >
                 Portrait (4/5)
             </BuilderSelectItem>
-
             <BuilderSelectItem
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_2_3'}"
                 actionValue="'2_3'"
@@ -158,15 +159,15 @@
         </BuilderSelect>
     </BuilderRow>
 
-    <t t-if="domState.multipleImages">
-	    <BuilderRow label.translate="Layout" applyTo="'#product_detail_main'">
+    <t t-if="domState.multipleImages and !this.isActiveItem('opt_product_page_image_width_hide')">
+	    <BuilderRow label.translate="Display" applyTo="'#product_detail_main'">
 	        <BuilderSelect action="'productPageImageLayout'" id="'o_wsale_image_layout'">
 	            <BuilderSelectItem actionValue="'carousel'">Carousel</BuilderSelectItem>
 	            <BuilderSelectItem actionValue="'grid'">Grid</BuilderSelectItem>
 	        </BuilderSelect>
 	    </BuilderRow>
     </t>
-    <t t-if="domState.hasImages">
+    <t t-if="domState.hasImages and !this.isActiveItem('opt_product_page_image_width_hide')">
 	    <BuilderRow label.translate="Zoom" level="1">
 	        <BuilderSelect action="'websiteConfig'" id="'o_wsale_zoom_mode'">
 	            <t t-foreach="props.getZoomLevels()" t-as="zoomLevel" t-key="zoomLevel.id">
@@ -178,7 +179,9 @@
 	    </BuilderRow>
     </t>
     <!-- Carousel config -->
-    <t t-if="domState.hasCarousel and domState.hasImages">
+    <t
+        t-if="domState.hasCarousel and domState.hasImages and !this.isActiveItem('opt_product_page_image_width_hide')"
+    >
 	    <BuilderRow label.translate="Thumbnails" level="1">
 	        <BuilderButtonGroup action="'websiteConfig'" id="'o_wsale_thumbnail_pos'">
 	            <BuilderButton className="'fa fa-fw fa-long-arrow-left'" actionParam="{ views: ['website_sale.carousel_product_indicators_left'] }" title="Left"></BuilderButton>
@@ -187,7 +190,9 @@
 	    </BuilderRow>
     </t>
     <!-- Grid config -->
-    <t t-if="domState.isGrid and domState.multipleImages">
+    <t
+        t-if="domState.isGrid and domState.multipleImages and !this.isActiveItem('opt_product_page_image_width_hide')"
+    >
 	    <BuilderRow label.translate="Image Spacing" level="1">
 	        <BuilderRange id="'o_wsale_grid_spacing'" action="'productPageImageGridSpacing'" max="3" step="1"/>
 	    </BuilderRow>
@@ -201,7 +206,7 @@
 	        </BuilderRow>
 	    </t>
     </t>
-    <t t-if="domState.hasImages">
+    <t t-if="domState.hasImages and !this.isActiveItem('opt_product_page_image_width_hide')">
 	    <BuilderRow label.translate="Main Image">
 	        <BuilderButton id="'o_wsale_replace_main_image'" type="'success'" className="'flex-grow-1'" preview="false"
 	            applyTo="'#product_detail_main'" action="'productReplaceMainImage'"

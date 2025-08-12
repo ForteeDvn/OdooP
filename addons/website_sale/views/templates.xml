@@ -4203,7 +4203,7 @@
                 t-options="{
                     'widget': 'image',
                     'preview_image': 'image_1024',
-                    'class': 'oe_unmovable product_detail_img mh-100 w-100 rounded',
+                    'class': 'oe_unmovable product_detail_img h-100 w-100 rounded',
                     'alt-field': 'name',
                     'zoom': product_image.can_image_1024_be_zoomed and 'image_1920',
                 }"
@@ -4217,7 +4217,7 @@
             t-options="{
                 'widget': 'image',
                 'preview_image': 'image_1024',
-                'class': 'oe_unmovable product_detail_img w-100 mh-100 rounded',
+                'class': 'oe_unmovable product_detail_img w-100 h-100 rounded',
                 'alt-field': 'name',
                 'zoom': product_image.can_image_1024_be_zoomed and 'image_1920',
             }"
@@ -4311,7 +4311,7 @@
                 >
                     <div
                         t-field="product_image.image_128"
-                        t-options="{'widget': 'image', 'qweb_img_responsive': False, 'class': 'o_image_64_cover', 'alt-field': 'name'}"
+                        t-options="{'widget': 'image', 'qweb_img_responsive': False, 'class': 'object-fit-cover w-100 h-100', 'alt-field': 'name'}"
                     />
                     <i
                         t-if="product_image._name == 'product.image' and product_image.embed_code"
