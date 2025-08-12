@@ -1895,6 +1895,7 @@
                             {{product_container_class or shop_container_class}}
                             o_wsale_product_page_opt_image_width_{{website.product_page_image_width}}
                             o_wsale_product_page_opt_image_ratio_{{website.product_page_image_ratio}}
+                            {{website.product_page_image_roundness and 'o_wsale_product_page_opt_image_roundness' or 'notFound'}}
                          "
                          t-att-data-view-track="view_track and '1' or '0'"
                 >
@@ -1950,9 +1951,13 @@
                             <t t-call="website_sale.pricelist_list"/>
                         </div>
                     </div>
-                    <div class="row align-items-start" id="product_detail_main" data-name="Product Page"
+                    <div
+                        t-attf-class="row align-items-start {{website.product_page_cols_order == 'inverse' and 'flex-lg-row-reverse' or ''}}"
+                        id="product_detail_main"
+                        data-name="Product Page"
                         t-att-data-image_width="website.product_page_image_width"
-                        t-att-data-image_layout="website.product_page_image_layout">
+                        t-att-data-image_layout="website.product_page_image_layout"
+                    >
                         <div
                             t-attf-class="col o_wsale_product_images o_wsale_product_sticky_col position-sticky"
                             t-att-data-image-amount="len(product_variant._get_images() if product_variant else product._get_images())"
@@ -4203,7 +4208,7 @@
                 t-options="{
                     'widget': 'image',
                     'preview_image': 'image_1024',
-                    'class': 'oe_unmovable product_detail_img h-100 w-100 rounded',
+                    'class': 'oe_unmovable product_detail_img h-100 w-100',
                     'alt-field': 'name',
                     'zoom': product_image.can_image_1024_be_zoomed and 'image_1920',
                 }"
@@ -4217,7 +4222,7 @@
             t-options="{
                 'widget': 'image',
                 'preview_image': 'image_1024',
-                'class': 'oe_unmovable product_detail_img w-100 h-100 rounded',
+                'class': 'oe_unmovable product_detail_img w-100 h-100',
                 'alt-field': 'name',
                 'zoom': product_image.can_image_1024_be_zoomed and 'image_1920',
             }"
@@ -4340,22 +4345,20 @@
                 />
                 <!-- One row for every two images -->
                 <t t-set="image_classes" t-value="'w-100'"/>
-                <div class="row">
+                <div
+                    t-attf-class="o_wsale_product_page_grid_row d-flex {{website._get_product_page_grid_image_spacing_classes()}}"
+                >
                     <t t-foreach="website.product_page_grid_columns" t-as="col_idx">
                         <t t-set="col_feed_counter" t-value="0"/>
 
                         <div
                             t-if="col_idx_index &lt; len(product_images)"
-                            class="col o_wsale_product_page_grid_column d-flex flex-column px-0"
+                            t-attf-class="o_wsale_product_page_grid_column d-flex flex-column px-0 {{website._get_product_page_grid_image_spacing_classes()}}"
                         >
                             <t t-foreach="len(product_images)" t-as="image_idx">
                                 <t
                                     t-set="product_image"
                                     t-value="image_idx &lt; len(product_images) and product_images[image_idx] or False"
-                                />
-                                <t
-                                    t-set="image_classes"
-                                    t-value="website._get_product_page_grid_image_spacing_classes()"
                                 />
                                 <t
                                     t-if="product_image and col_idx == col_feed_counter"

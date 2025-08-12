@@ -29,6 +29,7 @@ class ProductPageOptionPlugin extends Plugin {
             ProductPageImageWidthAction,
             ProductPageImageRatioAction,
             ProductPageImageLayoutAction,
+            ProductPageImageRoundnessAction,
             ProductPageImageGridSpacingAction,
             ProductPageImageGridColumnsAction,
             ProductReplaceMainImageAction,
@@ -182,12 +183,12 @@ export class ProductPageContainerWidthAction extends PreviewableWebsiteConfigAct
 }
 export class ProductPageContainerOrderAction extends PreviewableWebsiteConfigAction {
     static id="productPageContainerOrder";
+    static dependencies = ["customizeWebsite", "productPageOption", "history"];
 
     async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
-        super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
-
+        super.apply({ editingElement: productDetailMainEl, isPreviewing, params, value });
         if (!isPreviewing) {
-            rpc("/shop/config/website", { product_page_order: value });
+            rpc("/shop/config/website", { product_page_cols_order: value });
         }
     }
 }
@@ -227,7 +228,7 @@ export class ProductPageImageWidthAction extends PreviewableWebsiteConfigAction 
 }
 export class ProductPageImageLayoutAction extends WebsiteConfigAction {
     static id = "productPageImageLayout";
-    static dependencies = ["customizeWebsite", "productPageOption"];
+    static dependencies = ["builderActions", "customizeWebsite", "productPageOption"];
     isApplied({ editingElement: productDetailMainEl, value }) {
         return productDetailMainEl.dataset.image_layout === value;
     }
@@ -417,6 +418,20 @@ export class ProductPageImageGridSpacingAction extends BaseProductPageAction {
         this.productPageGrid.dataset.image_spacing = spacing;
     }
 }
+
+export class ProductPageImageRoundnessAction extends PreviewableWebsiteConfigAction {
+    static id="productPageRoundness";
+    static dependencies = ["customizeWebsite", "productPageOption", "history"];
+
+    async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
+        super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
+        this.dependencies.productPageOption.forceCarouselRedraw();
+        if (!isPreviewing) {
+            rpc("/shop/config/website", { product_page_image_roundness: value });
+        }
+    }
+}
+
 export class ProductPageImageGridColumnsAction extends BaseProductPageAction {
     static id = "productPageImageGridColumns";
 

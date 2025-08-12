@@ -950,13 +950,14 @@ a.no-decoration {
 // =============================================================================
 
 $-product-ratios-map: (
+    'auto': auto,
     '21_9': 21/9,
     '16_9': 16/9,
-    '4_3': 4/4,
-    '6_5': 6/5,
-    '1_1': 1/1,
-    '4_5': 4/5,
-    '2_3': 2/3,
+     '4_3': 4/4,
+     '6_5': 6/5,
+     '1_1': 1/1,
+     '4_5': 4/5,
+     '2_3': 2/3,
 );
 @each $-ratio-name, $-ratio-value in $-product-ratios-map {
     .o_wsale_product_page_opt_image_ratio_#{$-ratio-name} {
@@ -991,12 +992,17 @@ $-product-ratios-map: (
         .o_wsale_product_details_content_section {
             &:where(:not(
                 .o_wsale_product_details_content_section_title,
-                .o_wsale_product_details_content_section_price
+                .o_wsale_product_details_content_section_price,
+                .o_wsale_product_details_content_section_accordion,
             )) {
                 border-top: var(--o-wsale-product-details-section-border-width, #{$border-width}) solid $border-color;
                 padding-top: var(--o-wsale-product-details-section-padding-top, #{map-get($spacers, 3)});
             }
         }
+    }
+
+    &.o_wsale_product_page_opt_image_roundness {
+        --o-wsale-product-image-roundness: var(--border-radius);
     }
 }
 
@@ -1119,10 +1125,11 @@ $-product-ratios-map: (
 
 #o-grid-product {
     @include media-breakpoint-down(lg) {
-        .row {
+        .o_wsale_product_page_grid_row {
             overflow-y: auto;
             max-height: 60vh;
             scroll-snap-type: mandatory;
+            flex-direction: column;
         }
         .o_wsale_product_page_grid_column {
             display: contents!important; // to review
@@ -1130,6 +1137,10 @@ $-product-ratios-map: (
                 scroll-snap-align: center;
             }
         }
+    }
+
+    .product_detail_img {
+        border-radius: var(--o-wsale-product-image-roundness);
     }
 }
 
@@ -1165,6 +1176,7 @@ $-product-ratios-map: (
     .carousel-inner {
         img {
             object-fit: cover;
+            border-radius: var(--o-wsale-product-image-roundness);
         }
     }
 
@@ -1326,7 +1338,13 @@ $-product-ratios-map: (
 }
 
 // Customization of the grid on /product page.
-.o_wsale_product_page_grid_column div {
+.o_wsale_product_page_grid_column div[data-oe-type="image"] {
+    aspect-ratio: var(--o-wsale-product-image-ratio);
+
+    > .product_detail_img {
+        aspect-ratio: inherit;
+        object-fit: cover;
+    }
     // &:first-child {
     //     margin-top: 0 !important;
     // }

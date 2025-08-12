@@ -22,25 +22,6 @@
             />
         </BuilderButtonGroup>
     </BuilderRow>
-    <BuilderRow
-        label.translate="Image Position"
-        t-if="!this.isActiveItem('opt_product_page_image_width_full')"
-        tooltip.translate="Reverses the horizontal order of items on desktop and larger screens (mobile layout remains unchanged)"
-    >
-        <BuilderButtonGroup
-            action="'productPageContainerOrder'"
-            applyTo="'#product_detail_main'"
-        >
-            <BuilderButton
-                className="'oi oi-fw oi-arrow-left'"
-                actionParam="{ previewClass: ''}"
-            />
-            <BuilderButton
-                className="'oi oi-fw oi-arrow-right'"
-                actionParam="{ previewClass: 'flex-lg-row-reverse'}"
-            />
-        </BuilderButtonGroup>
-    </BuilderRow>
     <BuilderRow label.translate="Images Area">
         <BuilderSelect action="'productPageImageWidth'" applyTo="'#product_detail'">
             <BuilderSelectItem
@@ -56,36 +37,36 @@
                 </div>
             </BuilderSelectItem>
             <BuilderSelectItem
-                title.translate="33% width"
+                title.translate="Fixed 33% width"
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_33_pc'}"
                 actionValue="'33_pc'"
                 iconImg="'/website_sale/static/src/img/snippet_options/image-width-33.svg'"
             >
                 <div class="d-flex align-items-center gap-2">
                     <img src="/website_sale/static/src/img/snippet_options/image-width-33.svg"/>
-                    33%
+                    Fixed 33%
                 </div>
             </BuilderSelectItem>
             <BuilderSelectItem
-                title.translate="50% width"
+                title.translate="Fixed 50% width"
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_50_pc'}"
                 actionValue="'50_pc'"
                 iconImg="'/website_sale/static/src/img/snippet_options/image-width-50.svg'"
             >
                 <div class="d-flex align-items-center gap-2">
                     <img src="/website_sale/static/src/img/snippet_options/image-width-50.svg"/>
-                    50%
+                    Fixed 50%
                 </div>
             </BuilderSelectItem>
             <BuilderSelectItem
-                title.translate="66% width"
+                title.translate="Can extend till 66%"
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_66_pc'}"
                 actionValue="'66_pc'"
                 iconImg="'/website_sale/static/src/img/snippet_options/image-width-66.svg'"
             >
                 <div class="d-flex align-items-center gap-2">
                     <img src="/website_sale/static/src/img/snippet_options/image-width-66.svg"/>
-                    Fluid 50% - 66%
+                    Fluid till 66%
                 </div>
             </BuilderSelectItem>
             <BuilderSelectItem
@@ -102,6 +83,28 @@
             </BuilderSelectItem>
         </BuilderSelect>
     </BuilderRow>
+    <BuilderRow
+        label.translate="Position"
+        t-if="!this.isActiveItem('opt_product_page_image_width_full') and !this.isActiveItem('opt_product_page_image_width_hide')"
+        tooltip.translate="Reverses the horizontal order of items on desktop and larger screens (mobile layout remains unchanged)"
+        level="1"
+    >
+        <BuilderButtonGroup
+            action="'productPageContainerOrder'"
+            applyTo="'#product_detail_main'"
+        >
+            <BuilderButton
+                actionParam="{ previewClass: ''}"
+                actionValue="'regular'"
+                iconImg="'/website/static/src/img/snippets_options/image_left.svg'"
+            />
+            <BuilderButton
+                actionParam="{ previewClass: 'flex-lg-row-reverse'}"
+                actionValue="'inverse'"
+                iconImg="'/website/static/src/img/snippets_options/image_right.svg'"
+            />
+        </BuilderButtonGroup>
+    </BuilderRow>
 
     <!-- Image config -->
     <t t-if="!this.isActiveItem('opt_product_page_image_width_hide')">
@@ -111,9 +114,15 @@
 
     <BuilderRow
         t-if="!this.isActiveItem('opt_product_page_image_width_hide')"
-        label.translate="Ratio"
+        label.translate="Auto-crop"
     >
         <BuilderSelect action="'productPageImageRatio'" applyTo="'#product_detail'">
+            <BuilderSelectItem
+                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_auto'}"
+                actionValue="'auto'"
+            >
+                <em>Disabled</em>
+            </BuilderSelectItem>
            <BuilderSelectItem
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_21_9'}"
                 actionValue="'21_9'"
@@ -193,8 +202,11 @@
     <t
         t-if="domState.isGrid and domState.multipleImages and !this.isActiveItem('opt_product_page_image_width_hide')"
     >
-	    <BuilderRow label.translate="Image Spacing" level="1">
+	    <BuilderRow label.translate="Spacing" level="1">
 	        <BuilderRange id="'o_wsale_grid_spacing'" action="'productPageImageGridSpacing'" max="3" step="1"/>
+	    </BuilderRow>
+        <BuilderRow label.translate="Roundness" level="2">
+            <BuilderCheckbox action="'productPageRoundness'"/>
 	    </BuilderRow>
 	    <t t-if="domState.hasGrid and domState.hasImages">
 	        <BuilderRow label.translate="Columns" level="1">

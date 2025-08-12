@@ -145,7 +145,13 @@ class Website(models.Model):
         ],
     )
 
-    product_page_order = fields.Boolean(string="Invert main columns order")
+    product_page_cols_order = fields.Selection(
+        selection=[
+            ('regular', "Regular order"),
+            ('inverse', "Inverse order"),
+        ],
+        string="Product Page main columns order"
+    )
 
     product_page_image_layout = fields.Selection(
         selection=[
@@ -176,8 +182,12 @@ class Website(models.Model):
         required=True,
         default='small',
     )
+
+    product_page_image_roundness = fields.Boolean(string="Enable images roundness")
+
     product_page_image_ratio = fields.Selection(
         selection=[
+            ('auto', "Auto"),
             ('21_9', "Wider (21/9)"),
             ('16_9', "Wide (16/9)"),
             ('4_3', "Landscape (4/3)"),
@@ -834,10 +844,10 @@ class Website(models.Model):
 
     def _get_product_page_grid_image_spacing_classes(self):
         spacing_map = {
-            'none': 'm-0',
-            'small': 'mx-1 mb-1',
-            'medium': 'mx-2 mb-2',
-            'big': 'mx-3 mb-3',
+            'none': 'gap-0',
+            'small': 'gap-1',
+            'medium': 'gap-2',
+            'big': 'gap-3',
         }
         return spacing_map.get(self.product_page_image_spacing)
 
