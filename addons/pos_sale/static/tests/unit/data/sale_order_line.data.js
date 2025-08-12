@@ -1,6 +1,6 @@
 import { patch } from "@web/core/utils/patch";
 import { hootPosModels } from "@point_of_sale/../tests/unit/data/generate_model_definitions";
-import { models } from "@web/../tests/web_test_helpers";
+import { models, MockServer } from "@web/../tests/web_test_helpers";
 
 export class SaleOrderLine extends models.ServerModel {
     _name = "sale.order.line";
@@ -65,27 +65,18 @@ export class SaleOrderLine extends models.ServerModel {
         },
     ];
 
-    async read_converted() {
-        return [
-            {
-                id: 1,
-                product_id: 5,
-                price_unit: 100,
-                product_uom_qty: 5,
-                qty_delivered: 0,
-                qty_invoiced: 0,
-                lot_names: [],
-            },
-            {
-                id: 2,
-                product_id: 6,
-                price_unit: 50,
-                product_uom_qty: 3,
-                qty_delivered: 0,
-                qty_invoiced: 0,
-                lot_names: [],
-            },
-        ];
+    async read_converted(ids) {
+        const model = MockServer.env[this._name];
+        const posFields = model._load_pos_data_fields();
+        const records = model.search_read(
+            [["id", "in", ids]],
+            posFields,
+            false,
+            false,
+            false,
+            false
+        );
+        return records;
     }
 }
 
