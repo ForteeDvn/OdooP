@@ -2,10 +2,9 @@
 
 {
     'name': "Payment Provider: Redsys",
-    'version': '1.0',
     'category': 'Accounting/Payment Providers',
     'sequence': 350,
-    'summary': "Spanish payment provider",
+    'summary': "A payment provider covering the Spanish market.",
     'description': " ",  # Non-empty string to avoid loading the README file.
     'depends': ['payment'],
     'data': [

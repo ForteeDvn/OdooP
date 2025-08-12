@@ -168,7 +168,6 @@ def to_minor_currency_units(major_amount, currency, arbitrary_decimal_number=Non
         float_round(major_amount * (10**decimal_number), precision_digits=0, rounding_method='DOWN')
     )
 
-
 def get_currency_alphabetic_code_from_numeric_code(currency_numeric_code):
     """ Get the currency alphabetic code from the numeric code.
 

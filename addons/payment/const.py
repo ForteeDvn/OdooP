@@ -7,8 +7,9 @@ _lt = LazyTranslate(__name__, default_lang='en_US')
 
 # The keys that are sensitive and should not be logged.
 SENSITIVE_KEYS = set()
-# Mapping of ISO 3166-1 country codes (alpha-2 to numeric).
-COUNTRY_3166_MAPPING = {
+
+# Mapping of ISO 3166-1 country codes in alpha-2 format to the numeric format.
+COUNTRY_NUMERIC_CODES = {
     'AF': '004',
     'AL': '008',
     'DZ': '012',
@@ -274,7 +275,8 @@ CURRENCY_4217_MAPPING = {
     'ZAR': '710',  # South African Rand
 }
 
-# According to https://en.wikipedia.org/wiki/ISO_4217#Minor_unit_fractions
+# Mapping of ISO 4217 currency codes to their number of decimals.
+# See https://en.wikipedia.org/wiki/ISO_4217#Minor_unit_fractions.
 CURRENCY_MINOR_UNITS = {
     'ADF': 2,
     'ADP': 0,

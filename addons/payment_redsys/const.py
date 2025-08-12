@@ -1,10 +1,23 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
+# The codes of the payment methods to activate when Redsys is activated.
+DEFAULT_PAYMENT_METHOD_CODES = {
+    # Primary payment methods
+    'card',
+    'bizum',
+}
+
+# Mapping of payment method codes to Redsys codes.
+PAYMENT_METHODS_MAPPING = {
+    'bizum': 'z',
+    'card': 'C',
+}
+
 # Mapping of transaction states to Redsys payment statuses.
-# See https://pagosonline.redsys.es/desarrolladores-inicio/integrate-con-nosotros/parametros-de-entrada-y-salida/
+# See https://pagosonline.redsys.es/desarrolladores-inicio/integrate-con-nosotros/parametros-de-entrada-y-salida/.
 PAYMENT_STATUS_MAPPING = {
-    'done': tuple(f'{i:04}' for i in range(100)),  # From 0000 to 0099
     'authorized': ('900', '400'),
+    'done': tuple(f'{i:04}' for i in range(100)),  # From 0000 to 0099
     'cancel': (
         '101',
         '102',
@@ -44,17 +57,4 @@ PAYMENT_STATUS_MAPPING = {
         '9998',
         '9999',
     ),
-}
-
-# The codes of the payment methods to activate when Redsys is activated.
-DEFAULT_PAYMENT_METHOD_CODES = {
-    # Primary payment methods
-    'card',
-    'bizum',
-}
-
-# Mapping of payment method codes to Redsys codes.
-PAYMENT_METHODS_MAPPING = {
-    'card': 'C',
-    'bizum': 'z',
 }
