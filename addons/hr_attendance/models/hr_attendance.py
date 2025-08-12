@@ -167,7 +167,8 @@ class HrAttendance(models.Model):
             elif attendance.overtime_status == 'refused':
                 attendance.validated_overtime_hours = 0
 
-        for attendance in no_validation:
+        for attendance in no_validation.filtered(lambda att: not isinstance(att.id, models.NewId)):
+            # We ignore NewId records here as we want to make sure a new value means it has been manually set by the user.
             attendance.validated_overtime_hours = attendance.overtime_hours
 
     @api.depends('validated_overtime_hours')
