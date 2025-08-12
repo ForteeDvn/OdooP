@@ -578,12 +578,31 @@ export class PosStore extends WithLazyGetterTrap {
      * @returns {Promise<Object>}
      */
     async loadNewProducts(domain, offset = 0, limit = 0) {
+<<<<<<< 39c1bd75203b64f8413f18361eb3bb7b43aa98b2
         const result = await this.data.callRelated("product.template", "load_product_from_pos", [
             odoo.pos_config_id,
             domain,
             offset,
             limit,
         ]);
+||||||| ea58fc35d88b6033562b163e9ae239604ba8421d
+        const result = await this.data.callRelated("product.template", "load_product_from_pos", [
+            odoo.pos_config_id,
+            domain,
+            offset,
+            limit,
+        ]);
+        this.productAttributesExclusion = this.computeProductAttributesExclusion();
+=======
+        const result = await this.data.callRelated(
+            "product.template",
+            "load_product_from_pos",
+            [odoo.pos_config_id, domain, offset, limit],
+            {},
+            false
+        );
+        this.productAttributesExclusion = this.computeProductAttributesExclusion();
+>>>>>>> 95444446d6aee97c2fd26141a99f0e0be42c4f1d
         return result;
     }
 
