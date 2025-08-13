@@ -9,14 +9,14 @@
         <BuilderButtonGroup action="'productPageContainerWidth'" applyTo="'#product_detail'">
             <BuilderButton
                 title.translate="Regular"
-                actionParam="{ previewClass: 'container'}"
+                actionParam="{ previewClass: 'o_wsale_container_lg container-lg'}"
                 actionValue="'regular'"
                 iconImg="'/website/static/src/img/snippets_options/content_width_normal.svg'"
             />
             <BuilderButton
                 title.translate="Full-width"
                 id="'opt_product_page_container_full'"
-                actionParam="{ previewClass: 'container-fluid'}"
+                actionParam="{ previewClass: 'o_wsale_container_fluid container-fluid'}"
                 actionValue="'fluid'"
                 iconImg="'/website/static/src/img/snippets_options/content_width_full.svg'"
             />

@@ -966,8 +966,14 @@ $-product-ratios-map: (
 }
 
 
-:where(#product_detail) {
-    &.container-lg {
+#product_detail {
+    &.o_wsale_container_lg {
+        --gutter-x: 0;
+
+        @include media-breakpoint-up(lg) {
+            --o-wsale-product-details-main-padding-x: #{$grid-gutter-width * 0.5};
+        }
+
         &.o_wsale_product_page_opt_image_width_66_pc {
             @include media-breakpoint-up(xxl) {
                 --o-wsale-product-images-col-max-width: 66.6666%;
@@ -976,7 +982,13 @@ $-product-ratios-map: (
         }
     }
 
-    &.container-fluid {
+    &.o_wsale_container_fluid {
+
+        .o_wsale_content_contained {
+            --gutter-x: 0;
+            max-width: none;
+        }
+
         &.o_wsale_product_page_opt_image_width_50_pc,
         &.o_wsale_product_page_opt_image_width_66_pc {
             @include media-breakpoint-up(xl) {
@@ -1044,15 +1056,19 @@ $-product-ratios-map: (
     }
 }
 
+#product_detail_main {
+    padding: 0 var(--o-wsale-product-details-main-padding-x);
+}
+
 #product_details {
-    width: var(--o-wsale-product-details-col-width);
+    width: var(--o-wsale-product-details-col-width, 100%);
     max-width: var(--o-wsale-product-details-col-max-width);
     background-color: $body-bg;
     container: product-details / inline-size;
 }
 
-.o_wsale_product_sticky_col {
-    transition: top 200s; // Should be a general rule
+.o_wsale_sticky_object {
+    transition: top 200ms;
 }
 
 #o_wsale_product_details_content {

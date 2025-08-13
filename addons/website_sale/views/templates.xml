@@ -1877,13 +1877,14 @@
         <t t-set="is_50_pc" t-value="website.product_page_image_width == '50_pc'"/>
         <t
             t-set="shop_container_class"
-            t-value="is_view_active('website_sale.shop_fullwidth') and 'container-fluid' or 'container-lg'">
-        </t>
-
+            t-value="is_view_active('website_sale.shop_fullwidth') and 'o_wsale_container_fluid container-fluid' or
+                'o_wsale_container_lg container-lg'"
+        />
         <t
             t-set="product_container_class"
-            t-value="website.product_page_container == 'regular' and 'container-lg' or (website.product_page_container == 'fluid' and 'container-fluid' or false)">
-        </t>
+            t-value="website.product_page_container == 'regular' and 'o_wsale_container_lg container-lg' or
+                (website.product_page_container == 'fluid' and 'o_wsale_container_fluid container-fluid' or false)"
+        />
 
         <t t-call="website.layout">
             <t t-set="additional_title" t-value="product.name" />
@@ -1898,7 +1899,7 @@
                          "
                          t-att-data-view-track="view_track and '1' or '0'"
                 >
-                    <div class="o_wsale_content_contained container d-flex flex-wrap align-items-center mb-2 px-0">
+                    <div class="o_wsale_content_contained container d-flex flex-wrap align-items-center mb-2">
                         <div class="d-flex align-items-center flex-grow-1">
                             <ol class="o_wsale_breadcrumb breadcrumb m-0 p-0">
                                 <li class="o_not_editable breadcrumb-item d-none d-lg-inline-block">
@@ -1951,19 +1952,25 @@
                         </div>
                     </div>
                     <div
-                        t-attf-class="row align-items-start {{website.product_page_cols_order == 'inverse' and 'flex-lg-row-reverse' or ''}}"
+                        t-attf-class="
+                                row align-items-lg-start gap-lg-3 gap-xl-4 gap-xxl-5
+                                {{website.product_page_cols_order == 'inverse' and 'flex-lg-row-reverse' or 'flex-lg-row'}}
+                            "
                         id="product_detail_main"
                         data-name="Product Page"
                         t-att-data-image_width="website.product_page_image_width"
                         t-att-data-image_layout="website.product_page_image_layout"
                     >
                         <div
-                            t-attf-class="col o_wsale_product_images o_wsale_product_sticky_col position-sticky"
+                            t-attf-class="o_wsale_product_images col o_wsale_sticky_object position-sticky"
                             t-att-data-image-amount="len(product_variant._get_images() if product_variant else product._get_images())"
                         >
                             <t t-call="website_sale.shop_product_images"/>
                         </div>
-                        <div t-attf-class="col position-sticky o_wsale_product_sticky_col pt-md-4 pt-lg-0" id="product_details">
+                        <div
+                            id="product_details"
+                            t-attf-class="position-sticky o_wsale_sticky_object pt-md-4 pt-lg-0 col"
+                        >
                             <div id="o_wsale_product_details_content" t-attf-class="js_product js_main_product o_wsale_content_contained container">
                                 <div class="o_wsale_product_details_handle justify-content-center d-lg-none pt-2 pb-4">
                                     <span class="rounded pt-1 px-5 bg-300"/>
@@ -4330,7 +4337,7 @@
         <t t-set="imagesCount" t-value="len(product_images)"/>
         <div
             id="o-grid-product"
-            t-attf-class="pb-3 {{
+            t-attf-class="{{
                     imagesCount &gt; 5 and 'o_grid_product_6_min' or
                     imagesCount &gt; 3 and 'o_grid_product_4_min' or
                     imagesCount == 1   and 'o_grid_product_solo' or ''
