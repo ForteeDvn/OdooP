@@ -350,8 +350,8 @@ class AccountMoveLine(models.Model):
         'account.move.line',
         string="Parent Section Line",
         compute='_compute_parent_id',
-        search='_search_parent_id',
-        copy=False,
+        index="btree_not_null",
+        copy=False, store=True, precompute=True,
     )
     child_ids = fields.One2many(comodel_name='account.move.line', inverse_name='parent_id')
     product_id = fields.Many2one(
@@ -383,11 +383,6 @@ class AccountMoveLine(models.Model):
         tracking=True,
         help="This field is used for payable and receivable journal entries. "
              "You can put the limit date for the payment of this line.",
-    )
-    section_line_id = fields.Many2one(
-        comodel_name='account.move.line',
-        compute='_compute_section_line_id',
-        store=True,
     )
 
     # === Price fields === #
@@ -879,17 +874,6 @@ class AccountMoveLine(models.Model):
             else:
                 line.quantity = False
 
-    @api.depends('move_id.line_ids.sequence')
-    def _compute_section_line_id(self):
-        for move, lines in self.grouped('move_id').items():
-            current_section_line = False
-            for line in lines.sorted('sequence'):
-                if line.display_type == 'line_section':
-                    current_section_line = line
-                    line.section_line_id = False
-                else:
-                    line.section_line_id = current_section_line
-
     @api.depends('display_type')
     def _compute_sequence(self):
         seq_map = {
@@ -1190,9 +1174,9 @@ class AccountMoveLine(models.Model):
             )
             line.reconciled_lines_excluding_exchange_diff_ids = all_lines - excluded_ids
 
-    @api.depends('sequence', 'move_id')
+    @api.depends('move_id.invoice_line_ids.sequence', 'move_id')
     def _compute_parent_id(self):
-        for _move, lines in self.grouped('move_id').items():
+        for lines in self.grouped('move_id').values():
             last_section = False
             last_sub = False
             for line in lines.sorted('sequence'):
@@ -1211,14 +1195,11 @@ class AccountMoveLine(models.Model):
     @api.depends('parent_id')
     def _compute_section_visibility_fields(self):
         for line in self:
-            if line.display_type in ('line_section', 'line_subsection'):
+            if line.display_type in ('line_section', 'line_subsection') or not line.parent_id:
                 continue
 
             line.collapse_prices = line.parent_id.collapse_prices
             line.collapse_composition = line.parent_id.collapse_composition
-
-    def _search_parent_id(self, operator, value):
-        return [('id', operator, value)]
 
     def _search_payment_date(self, operator, value):
         if operator == 'in':
