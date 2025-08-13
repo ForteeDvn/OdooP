@@ -178,13 +178,24 @@ class Website(models.Model):
             ('small', "Small"),
             ('medium', "Medium"),
             ('big', "Big"),
+            ('bigger', "Bigger"),
+            ('huge', "Huge"),
         ],
         required=True,
-        default='small',
+        default='none',
     )
-
-    product_page_image_roundness = fields.Boolean(string="Enable images roundness")
-
+    product_page_image_roundness = fields.Selection(
+        selection=[
+            ('none', "None"),
+            ('small', "Small"),
+            ('medium', "Medium"),
+            ('big', "Big"),
+            ('bigger', "Bigger"),
+            ('huge', "Huge"),
+        ],
+        required=True,
+        default='none',
+    )
     product_page_image_ratio = fields.Selection(
         selection=[
             ('auto', "Auto"),
@@ -848,8 +859,21 @@ class Website(models.Model):
             'small': 'gap-1',
             'medium': 'gap-2',
             'big': 'gap-3',
+            'bigger': 'gap-4',
+            'huge': 'gap-5',
         }
         return spacing_map.get(self.product_page_image_spacing)
+
+    def _get_product_page_grid_image_rounded_classes(self):
+        roundness_map = {
+            'none': 'rounded-0',
+            'small': 'rounded-1',
+            'medium': 'rounded-2',
+            'big': 'rounded-3',
+            'bigger': 'rounded-4',
+            'huge': 'rounded-5',
+        }
+        return roundness_map.get(self.product_page_image_roundness)
 
     @api.model
     def _send_abandoned_cart_email(self):

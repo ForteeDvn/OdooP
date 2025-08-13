@@ -1877,12 +1877,12 @@
         <t t-set="is_50_pc" t-value="website.product_page_image_width == '50_pc'"/>
         <t
             t-set="shop_container_class"
-            t-value="is_view_active('website_sale.shop_fullwidth') and 'container-fluid' or 'container'">
+            t-value="is_view_active('website_sale.shop_fullwidth') and 'container-fluid' or 'container-lg'">
         </t>
 
         <t
             t-set="product_container_class"
-            t-value="website.product_page_container == 'regular' and 'container' or (website.product_page_container == 'fluid' and 'container-fluid' or false)">
+            t-value="website.product_page_container == 'regular' and 'container-lg' or (website.product_page_container == 'fluid' and 'container-fluid' or false)">
         </t>
 
         <t t-call="website.layout">
@@ -1895,11 +1895,10 @@
                             {{product_container_class or shop_container_class}}
                             o_wsale_product_page_opt_image_width_{{website.product_page_image_width}}
                             o_wsale_product_page_opt_image_ratio_{{website.product_page_image_ratio}}
-                            {{website.product_page_image_roundness and 'o_wsale_product_page_opt_image_roundness' or 'notFound'}}
                          "
                          t-att-data-view-track="view_track and '1' or '0'"
                 >
-                    <div class="d-flex flex-wrap align-items-center mb-2">
+                    <div class="o_wsale_content_contained container d-flex flex-wrap align-items-center mb-2 px-0">
                         <div class="d-flex align-items-center flex-grow-1">
                             <ol class="o_wsale_breadcrumb breadcrumb m-0 p-0">
                                 <li class="o_not_editable breadcrumb-item d-none d-lg-inline-block">
@@ -1965,7 +1964,7 @@
                             <t t-call="website_sale.shop_product_images"/>
                         </div>
                         <div t-attf-class="col position-sticky o_wsale_product_sticky_col pt-md-4 pt-lg-0" id="product_details">
-                            <div id="o_wsale_product_details_content" t-attf-class="js_product js_main_product">
+                            <div id="o_wsale_product_details_content" t-attf-class="js_product js_main_product o_wsale_content_contained container">
                                 <div class="o_wsale_product_details_handle justify-content-center d-lg-none pt-2 pb-4">
                                     <span class="rounded pt-1 px-5 bg-300"/>
                                 </div>
@@ -4328,14 +4327,21 @@
 
     <!-- Product page images: Grid -->
     <template id="website_sale.shop_product_grid" name="Shop Product Grid">
+        <t t-set="imagesCount" t-value="len(product_images)"/>
         <div
             id="o-grid-product"
-            class="mb-3"
+            t-attf-class="pb-3 {{
+                    imagesCount &gt; 5 and 'o_grid_product_6_min' or
+                    imagesCount &gt; 3 and 'o_grid_product_4_min' or
+                    imagesCount == 1   and 'o_grid_product_solo' or ''
+                }}
+            "
             data-name="Product Grid"
             t-att-data-image_spacing="website.product_page_image_spacing"
+            t-att-data-image_count="len(product_images)"
             t-att-data-grid_columns="website.product_page_grid_columns"
         >
-            <div class="container position-relative overflow-hidden">
+            <div class="position-relative">
                 <span
                     t-attf-class="o_ribbons #{ribbon._get_css_classes()}"
                     t-attf-style="#{text_color and ('color: %s; ' % text_color)}#{bg_color and 'background-color:' + bg_color}"
@@ -4345,14 +4351,17 @@
                 <!-- One row for every two images -->
                 <t t-set="image_classes" t-value="'w-100'"/>
                 <div
-                    t-attf-class="o_wsale_product_page_grid_row d-flex {{website._get_product_page_grid_image_spacing_classes()}}"
+                    t-attf-class="o_wsale_product_page_grid_row d-flex
+                        {{website._get_product_page_grid_image_spacing_classes()}}
+                        {{website._get_product_page_grid_image_rounded_classes()}}
+                    "
                 >
                     <t t-foreach="website.product_page_grid_columns" t-as="col_idx">
                         <t t-set="col_feed_counter" t-value="0"/>
 
                         <div
                             t-if="col_idx_index &lt; len(product_images)"
-                            t-attf-class="o_wsale_product_page_grid_column d-flex flex-column px-0 {{website._get_product_page_grid_image_spacing_classes()}}"
+                            t-attf-class="o_wsale_product_page_grid_column d-flex flex-column px-0"
                         >
                             <t t-foreach="len(product_images)" t-as="image_idx">
                                 <t

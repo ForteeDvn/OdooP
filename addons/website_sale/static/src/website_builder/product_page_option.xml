@@ -112,78 +112,71 @@
         <hr class="mx-2 mt-0 mb-2"/>
     </t>
 
+    <t t-if="domState.hasImages and !this.isActiveItem('opt_product_page_image_width_hide')">
+	    <BuilderRow label.translate="Main Image">
+	        <BuilderButton id="'o_wsale_replace_main_image'" type="'success'" className="'flex-grow-1'" preview="false"
+	            applyTo="'#product_detail_main'" action="'productReplaceMainImage'"
+	        >Replace</BuilderButton>
+	    </BuilderRow>
+	    <BuilderRow label.translate="Extra Media">
+	        <BuilderButton id="'o_wsale_add_extra_images'" className="'btn-success-color-hover mb-2'" action="'productAddExtraImage'">Add More</BuilderButton>
+	        <BuilderButton id="'o_wsale_clear_extra_images'" className="'btn-danger-color-hover mb-2'" action="'productRemoveAllExtraImages'">Remove All</BuilderButton>
+	    </BuilderRow>
+    </t>
+
     <BuilderRow
         t-if="!this.isActiveItem('opt_product_page_image_width_hide')"
         label.translate="Auto-crop"
     >
         <BuilderSelect action="'productPageImageRatio'" applyTo="'#product_detail'">
-            <BuilderSelectItem
-                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_auto'}"
-                actionValue="'auto'"
-            >
-                <em>Disabled</em>
-            </BuilderSelectItem>
-           <BuilderSelectItem
-                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_21_9'}"
-                actionValue="'21_9'"
-            >
-                Wider (21/9)
-            </BuilderSelectItem>
-            <BuilderSelectItem
-                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_16_9'}"
-                actionValue="'16_9'"
-            >
-                Wide (16/9)
-            </BuilderSelectItem>
-            <BuilderSelectItem
-                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_6_5'}"
-                actionValue="'6_5'"
-            >
-                Horizontal (6/5)
-            </BuilderSelectItem>
-            <BuilderSelectItem
-                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_4_3'}"
-                actionValue="'4_3'"
-            >
-                Landscape (4/3)
-            </BuilderSelectItem>
-            <BuilderSelectItem
-                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_1_1'}"
-                actionValue="'1_1'"
-            >
-                Default (1/1)
-            </BuilderSelectItem>
-            <BuilderSelectItem
-                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_4_5'}"
-                actionValue="'4_5'"
-            >
-                Portrait (4/5)
-            </BuilderSelectItem>
-            <BuilderSelectItem
-                actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_2_3'}"
-                actionValue="'2_3'"
-            >
-                Vertical (2/3)
-            </BuilderSelectItem>
+            <t t-set="disabledLabel"><em>Disabled</em></t>
+            <t t-set="widerLabel">Wider (21/9)</t>
+            <t t-set="wideLabel">Wide (16/9)</t>
+            <t t-set="horizontalLabel">Horizontal (6/5)</t>
+            <t t-set="landscapeLabel">Landscape (4/3)</t>
+            <t t-set="defaultLabel">Default (1/1)</t>
+            <t t-set="portraitLabel">Portrait (4/5)</t>
+            <t t-set="verticalLabel">Vertical (2/3)</t>
+
+            <t t-set="ratiosMap" t-value="[
+                {label: disabledLabel, saveValue: 'auto'},
+                {label: widerLabel, saveValue: '21_9'},
+                {label: wideLabel, saveValue: '16_9'},
+                {label: horizontalLabel, saveValue: '6_5'},
+                {label: landscapeLabel, saveValue: '4_3'},
+                {label: defaultLabel, saveValue: '1_1'},
+                {label: portraitLabel, saveValue: '4_5'},
+                {label: verticalLabel, saveValue: '2_3'},
+            ]"/>
+
+            <t t-foreach="ratiosMap" t-as="ratioEntry" t-key="ratioEntry.saveValue">
+                <BuilderSelectItem
+                    actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_' + ratioEntry.saveValue}"
+                    actionValue="ratioEntry.saveValue"
+                >
+                    <t t-out="ratioEntry.label"/>
+                </BuilderSelectItem>
+            </t>
         </BuilderSelect>
     </BuilderRow>
 
-    <t t-if="domState.multipleImages and !this.isActiveItem('opt_product_page_image_width_hide')">
-	    <BuilderRow label.translate="Display" applyTo="'#product_detail_main'">
-	        <BuilderSelect action="'productPageImageLayout'" id="'o_wsale_image_layout'">
-	            <BuilderSelectItem actionValue="'carousel'">Carousel</BuilderSelectItem>
-	            <BuilderSelectItem actionValue="'grid'">Grid</BuilderSelectItem>
-	        </BuilderSelect>
-	    </BuilderRow>
-    </t>
     <t t-if="domState.hasImages and !this.isActiveItem('opt_product_page_image_width_hide')">
-	    <BuilderRow label.translate="Zoom" level="1">
+	    <BuilderRow label.translate="Zoom">
 	        <BuilderSelect action="'websiteConfig'" id="'o_wsale_zoom_mode'">
 	            <t t-foreach="props.getZoomLevels()" t-as="zoomLevel" t-key="zoomLevel.id">
 	                <t t-if="zoomLevel.visible">
                         <BuilderSelectItem id="zoomLevel.id" actionParam="{ views: zoomLevel.views }" t-out="zoomLevel.label"/>
 	                </t>
 	            </t>
+	        </BuilderSelect>
+	    </BuilderRow>
+    </t>
+    <t t-if="domState.multipleImages and !this.isActiveItem('opt_product_page_image_width_hide')">
+        <div class="pt-1"/> <!-- Spacer -->
+	    <BuilderRow label.translate="Display" applyTo="'#product_detail_main'">
+	        <BuilderSelect action="'productPageImageLayout'" id="'o_wsale_image_layout'">
+	            <BuilderSelectItem actionValue="'carousel'">Carousel</BuilderSelectItem>
+	            <BuilderSelectItem actionValue="'grid'">Grid</BuilderSelectItem>
 	        </BuilderSelect>
 	    </BuilderRow>
     </t>
@@ -200,15 +193,15 @@
     </t>
     <!-- Grid config -->
     <t
-        t-if="domState.isGrid and domState.multipleImages and !this.isActiveItem('opt_product_page_image_width_hide')"
+        t-if="domState.isGrid"
     >
-	    <BuilderRow label.translate="Spacing" level="1">
-	        <BuilderRange id="'o_wsale_grid_spacing'" action="'productPageImageGridSpacing'" max="3" step="1"/>
-	    </BuilderRow>
-        <BuilderRow label.translate="Roundness" level="2">
-            <BuilderCheckbox action="'productPageRoundness'"/>
-	    </BuilderRow>
-	    <t t-if="domState.hasGrid and domState.hasImages">
+        <t
+            t-if="domState.hasGrid and
+                domState.multipleImages and
+                !this.isActiveItem('opt_product_page_image_width_hide') and
+                this.isActiveItem('opt_product_page_image_width_fulll')
+            "
+        >
 	        <BuilderRow label.translate="Columns" level="1">
 	            <BuilderSelect action="'productPageImageGridColumns'" id="'o_wsale_grid_columns'">
 	                <BuilderSelectItem actionValue="1">1</BuilderSelectItem>
@@ -217,18 +210,73 @@
 	            </BuilderSelect>
 	        </BuilderRow>
 	    </t>
-    </t>
-    <t t-if="domState.hasImages and !this.isActiveItem('opt_product_page_image_width_hide')">
-	    <BuilderRow label.translate="Main Image">
-	        <BuilderButton id="'o_wsale_replace_main_image'" type="'success'" className="'flex-grow-1'" preview="false"
-	            applyTo="'#product_detail_main'" action="'productReplaceMainImage'"
-	        >Replace</BuilderButton>
+	    <BuilderRow t-if="domState.multipleImages" label.translate="Spacing" level="1">
+            <BuilderSelect
+                action="'productPageImageGridSpacing'"
+                applyTo="'#o-grid-product .o_wsale_product_page_grid_row'"
+            >
+                <t t-set="noneLabel">None</t>
+                <t t-set="smallLabel">Small</t>
+                <t t-set="mediumLabel">Medium</t>
+                <t t-set="bigLabel">Big</t>
+                <t t-set="biggerLabel">Bigger</t>
+                <t t-set="hugeLabel">Huge</t>
+
+                <t t-set="gapsMap" t-value="[
+                    {label: noneLabel, saveValue: 'none'},
+                    {label: smallLabel, saveValue: 'small'},
+                    {label: mediumLabel, saveValue: 'medium'},
+                    {label: bigLabel, saveValue: 'big'},
+                    {label: biggerLabel, saveValue: 'bigger'},
+                    {label: hugeLabel, saveValue: 'huge'},
+                ]"/>
+
+                <t t-foreach="gapsMap" t-as="gapEntry" t-key="gapEntry.saveValue">
+                    <BuilderSelectItem
+                        id="'o_wsale_product_page_grid_gap_' + gapEntry_index"
+                        actionParam="{ previewClass: 'gap-' + gapEntry_index}"
+                        actionValue="gapEntry.saveValue"
+                    >
+                        <t t-out="gapEntry.label"/>
+                    </BuilderSelectItem>
+                </t>
+	        </BuilderSelect>
 	    </BuilderRow>
-	    <BuilderRow label.translate="Extra Media">
-	        <BuilderButton id="'o_wsale_add_extra_images'" type="'success'" className="'flex-grow-1'" action="'productAddExtraImage'">Add</BuilderButton>
-	        <BuilderButton id="'o_wsale_clear_extra_images'" type="'danger'" className="'flex-grow-1'" action="'productRemoveAllExtraImages'">Remove all</BuilderButton>
-	    </BuilderRow>
     </t>
+    <BuilderRow
+        label.translate="Roundness"
+        t-if="!this.isActiveItem('o_wsale_product_page_grid_gap_0')" level="1"
+    >
+        <BuilderSelect
+            action="'productPageRoundness'"
+            applyTo="'#o-grid-product .o_wsale_product_page_grid_row'"
+        >
+            <t t-set="noneLabel">None</t>
+            <t t-set="smallLabel">Small</t>
+            <t t-set="mediumLabel">Medium</t>
+            <t t-set="bigLabel">Big</t>
+            <t t-set="biggerLabel">Bigger</t>
+            <t t-set="hugeLabel">Huge</t>
+
+            <t t-set="roundnessMap" t-value="[
+                {label: noneLabel, saveValue: 'none'},
+                {label: smallLabel, saveValue: 'small'},
+                {label: mediumLabel, saveValue: 'medium'},
+                {label: bigLabel, saveValue: 'big'},
+                {label: biggerLabel, saveValue: 'bigger'},
+                {label: hugeLabel, saveValue: 'huge'},
+            ]"/>
+
+            <t t-foreach="roundnessMap" t-as="roundEntry" t-key="roundEntry.saveValue">
+                <BuilderSelectItem
+                    actionParam="{ previewClass: 'rounded-' + roundEntry_index}"
+                    actionValue="roundEntry.saveValue"
+                >
+                    <t t-out="roundEntry.label"/>
+                </BuilderSelectItem>
+            </t>
+        </BuilderSelect>
+    </BuilderRow>
 
     <div class="o_wsale_design_panel_section_title ps-2 pt-2 pb-1 fw-bold">Product Details</div>
     <hr class="mx-2 mt-0 mb-2"/>

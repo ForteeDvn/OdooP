@@ -226,6 +226,30 @@ export class ProductPageImageWidthAction extends PreviewableWebsiteConfigAction 
         }
     }
 }
+export class ProductPageImageGridSpacingAction extends PreviewableWebsiteConfigAction {
+    static id="productPageImageGridSpacing";
+    static dependencies = ["customizeWebsite", "productPageOption", "history"];
+
+    async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
+        super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
+        this.dependencies.productPageOption.forceCarouselRedraw();
+        if (!isPreviewing) {
+            rpc("/shop/config/website", { product_page_image_spacing: value });
+        }
+    }
+}
+export class ProductPageImageRoundnessAction extends PreviewableWebsiteConfigAction {
+    static id="productPageRoundness";
+    static dependencies = ["customizeWebsite", "productPageOption", "history"];
+
+    async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
+        super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
+        this.dependencies.productPageOption.forceCarouselRedraw();
+        if (!isPreviewing) {
+            rpc("/shop/config/website", { product_page_image_roundness: value });
+        }
+    }
+}
 export class ProductPageImageLayoutAction extends WebsiteConfigAction {
     static id = "productPageImageLayout";
     static dependencies = ["builderActions", "customizeWebsite", "productPageOption"];
@@ -385,49 +409,6 @@ export class BaseProductPageAction extends BuilderAction {
                     },
                 ],
             ]);
-        }
-    }
-}
-export class ProductPageImageGridSpacingAction extends BaseProductPageAction {
-    static id = "productPageImageGridSpacing";
-    getValue() {
-        if (!this.productPageGrid) {
-            return 0;
-        }
-        return {
-            none: 0,
-            small: 1,
-            medium: 2,
-            big: 3,
-        }[this.productPageGrid.dataset.image_spacing];
-    }
-    async load({ value }) {
-        const spacing = {
-            0: "none",
-            1: "small",
-            2: "medium",
-            3: "big",
-        }[value];
-
-        await rpc("/shop/config/website", {
-            product_page_image_spacing: spacing,
-        });
-        return spacing;
-    }
-    apply({ loadResult: spacing }) {
-        this.productPageGrid.dataset.image_spacing = spacing;
-    }
-}
-
-export class ProductPageImageRoundnessAction extends PreviewableWebsiteConfigAction {
-    static id="productPageRoundness";
-    static dependencies = ["customizeWebsite", "productPageOption", "history"];
-
-    async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
-        super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
-        this.dependencies.productPageOption.forceCarouselRedraw();
-        if (!isPreviewing) {
-            rpc("/shop/config/website", { product_page_image_roundness: value });
         }
     }
 }
