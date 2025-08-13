@@ -41,6 +41,22 @@ const ThreadPatch = {
                 const lastSessionIds = this.lastSessionIds;
                 this.hadSelfSession = Boolean(this.store.rtc.selfSession?.in(this.rtc_session_ids));
                 this.lastSessionIds = new Set(this.rtc_session_ids.map((s) => s.id));
+                if (
+                    this.store.settings.useCallAutoFocus &&
+                    !this.isDisplayedInDiscussAppDesktop &&
+                    !hadSelfSession
+                ) {
+                    const otherSession = this.rtc_session_ids.filter((session) => {
+                        session.notEq(this.store.rtc.selfSession) &&
+                            (session.is_camera_on || session.is_screen_sharing_on);
+                    })?.[0];
+                    if (otherSession) {
+                        this.activeRtcSession = otherSession;
+                        otherSession.mainVideoStreamType = otherSession.is_screen_sharing_on
+                            ? "screen"
+                            : "camera";
+                    }
+                }
                 const shouldPlayJoinSound = [...this.lastSessionIds].some(
                     (id) => !lastSessionIds.has(id)
                 );
@@ -178,6 +194,9 @@ const ThreadPatch = {
     },
 
     _updateActiveSession() {
+        if (!this.store.settings.useCallAutoFocus) {
+            return;
+        }
         if (this.activeRtcSession?.mainVideoStreamType === "screen") {
             // not changing the focus if we are looking at a screen share.
             return;
