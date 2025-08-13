@@ -1,12 +1,12 @@
 from contextlib import contextmanager
 from unittest.mock import patch
 
-from odoo.tests.common import TransactionCase
 from odoo.addons.mail.tests.common import mail_new_test_user
-
 from odoo.addons.sms.models.sms_sms import SmsSms
+from odoo.addons.sms.tests.common import SMSCase
 from odoo.addons.sms_twilio.tools.sms_api import SmsApiTwilio
 from odoo.addons.sms_twilio.controllers.controllers import SmsTwilioController
+from odoo.tests.common import TransactionCase
 
 
 class MockedTwilioResponse:
@@ -22,7 +22,7 @@ class MockedTwilioResponse:
         return self.json_data
 
 
-class MockSmsTwilioApi(TransactionCase):
+class MockSmsTwilioApi(SMSCase, TransactionCase):
     """
     This test takes inspiration from sms/tests/{common,test_sms_composer}
     """
@@ -30,7 +30,15 @@ class MockSmsTwilioApi(TransactionCase):
     def setUpClass(cls):
         super().setUpClass()
 
-        cls.basic_user = mail_new_test_user(cls.env, login='user_employee', groups='base.group_user')
+        cls.user_admin = cls.env.ref('base.user_admin')
+        cls.company_admin = cls.user_admin.company_id
+        cls.basic_user = mail_new_test_user(
+            cls.env,
+            company_id=cls.company_admin.id,
+            country_id=cls.env.ref('base.be').id,
+            groups='base.group_user,base.group_partner_manager',
+            login='employee',
+        )
 
         cls.twilio_valid_phone_number = "+12202154155"
         cls.twilio_invalid_phone_number = "+3212312312"
@@ -57,7 +65,14 @@ class MockSmsTwilioApi(TransactionCase):
 
     def setUp(self):
         super().setUp()
-        self = self.with_user(self.basic_user)  # noqa: PLW0642
+        # self = self.with_user(self.basic_user)  # noqa: PLW0642
+
+    @classmethod
+    def _setup_sms_twilio(cls, company):
+        company.sudo().write({
+            "sms_provider": "twilio",
+            "sms_twilio_account_sid": "AC12345678987654321234567898765432",
+        })
 
     def _sms_twilio_send_request(self, record, to_number, body, uuid):
         ok_json = {
