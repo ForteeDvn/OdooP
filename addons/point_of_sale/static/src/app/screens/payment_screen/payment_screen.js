@@ -38,7 +38,6 @@ export class PaymentScreen extends Component {
         this.dialog = useService("dialog");
         this.invoiceService = useService("account_move");
         this.notification = useService("notification");
-        this.hardwareProxy = useService("hardware_proxy");
         this.printer = useService("printer");
         this.payment_methods_from_config = this.pos.config.payment_method_ids
             .slice()
@@ -221,7 +220,7 @@ export class PaymentScreen extends Component {
         this.currentOrder.setToInvoice(!this.currentOrder.isToInvoice());
     }
     openCashbox() {
-        this.hardwareProxy.openCashbox();
+        this.pos.ePosPrinter?.openCashbox();
     }
     async addTip() {
         const tip = this.currentOrder.getTip();
@@ -322,10 +321,6 @@ export class PaymentScreen extends Component {
         }
     }
     async _finalizeValidation() {
-        if (this.currentOrder.isPaidWithCash() || this.currentOrder.getChange()) {
-            this.hardwareProxy.openCashbox();
-        }
-
         this.currentOrder.date_order = serializeDateTime(luxon.DateTime.now());
         for (const line of this.paymentLines) {
             if (!line.amount === 0) {
