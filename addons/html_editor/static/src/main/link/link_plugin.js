@@ -136,6 +136,7 @@ export class LinkPlugin extends Plugin {
         "color",
         "baseContainer",
         "feff",
+        "delete",
     ];
     static defaultConfig = {
         allowStripDomain: true,
@@ -940,22 +941,14 @@ export class LinkPlugin extends Plugin {
     }
 
     removeEmptyLinks(root) {
-        // @todo: check for unremovables
-        // @todo: preserve spaces
-        const buttonClassRegex =
-            /^(btn|btn-(sm|lg|(?:[a-z0-9_]+-)?(?:primary|secondary))|rounded-circle)$/;
         for (const link of root.querySelectorAll("a")) {
             if ([...link.childNodes].some(isVisible)) {
                 continue;
             }
-            const classes = [...link.classList].filter(
-                (c) => !this.ignoredClasses.has(c) && !buttonClassRegex.test(c)
-            );
-            const attributes = [...link.attributes].filter(
-                (a) => !["style", "href", "class"].includes(a.name)
-            );
-            if (!classes.length && !attributes.length && link.parentElement.isContentEditable) {
-                link.remove();
+            if (link.parentElement.isContentEditable) {
+                const range = this.document.createRange();
+                range.selectNode(link);
+                this.dependencies.delete.deleteRange(range);
             }
         }
     }

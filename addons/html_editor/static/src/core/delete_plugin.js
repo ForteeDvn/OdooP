@@ -426,8 +426,8 @@ export class DeletePlugin extends Plugin {
             endContainer,
             endOffset,
             commonAncestorContainer: getCommonAncestor(
-                [startContainer, endContainer],
-                this.editable
+                [startContainer, endContainer]
+                // this.editable
             ),
         };
     }
