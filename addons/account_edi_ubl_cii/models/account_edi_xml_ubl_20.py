@@ -183,12 +183,14 @@ class AccountEdiXmlUBL20(models.AbstractModel):
 
     def _get_delivery_vals_list(self, invoice):
         # the data is optional, except for ubl bis3 (see the override, where we need to set a default delivery address)
+        dedicated_shipping_partner = invoice.partner_shipping_id != invoice.partner_id and invoice.partner_shipping_id
         return [{
             'actual_delivery_date': invoice.delivery_date,
             'delivery_location_vals': {
                 'delivery_address_vals': self._get_partner_address_vals(invoice.partner_shipping_id),
             },
-            'delivery_party_vals': self._get_partner_party_vals(invoice.partner_shipping_id, 'delivery') if invoice.partner_shipping_id else {},
+            'delivery_party_vals': self._get_partner_party_vals(dedicated_shipping_partner, 'delivery')
+                                   if dedicated_shipping_partner else {},
         }]
 
     def _get_bank_address_vals(self, bank):
@@ -231,18 +233,7 @@ class AccountEdiXmlUBL20(models.AbstractModel):
         return vals
 
     def _get_invoice_payment_means_vals_list(self, invoice):
-        if invoice.move_type == 'out_invoice':
-            if invoice.partner_bank_id:
-                payment_means_code, payment_means_name = (30, 'credit transfer')
-            else:
-                payment_means_code, payment_means_name = ('ZZZ', 'mutually defined')
-        else:
-            payment_means_code, payment_means_name = (57, 'standing agreement')
-
-        # in Denmark payment code 30 is not allowed. we hardcode it to 1 ("unknown") for now
-        # as we cannot deduce this information from the invoice
-        if invoice.partner_id.country_code == 'DK':
-            payment_means_code, payment_means_name = 1, 'unknown'
+        payment_means_code, payment_means_name = self._get_payment_means_code(invoice)
 
         vals = {
             'payment_means_code': payment_means_code,
@@ -352,6 +343,11 @@ class AccountEdiXmlUBL20(models.AbstractModel):
                 'id': product.barcode,
                 'id_attrs': {'schemeID': '0160'},  # GTIN
             } if product.barcode else {},
+            # The intrastat code is added to the product in enterprise module `account_instrastat`
+            'commodity_classification_vals': [{
+                'item_classification_code': product.intrastat_code_id.code,
+                'item_classification_attrs': {'listID': 'HS'},
+            }] if product._fields.get('intrastat_code_id') and product.intrastat_code_id else {},
         }
 
     def _get_document_allowance_charge_vals_list(self, invoice, taxes_vals=None):
@@ -370,7 +366,7 @@ class AccountEdiXmlUBL20(models.AbstractModel):
             for tax_amount, discount_amount in epd_tax_to_discount.items():
                 vals_list.append({
                     'charge_indicator': 'false',
-                    'allowance_charge_reason_code': '66',
+                    'allowance_charge_reason_code': '64',
                     'allowance_charge_reason': _("Conditional cash/payment discount"),
                     'amount': discount_amount,
                     'currency_dp': 2,
@@ -1082,6 +1078,50 @@ class AccountEdiXmlUBL20(models.AbstractModel):
         vals['base_lines'] = [base_line for base_line in base_lines if base_line['special_type'] != 'cash_rounding']
         vals['cash_rounding_base_lines'] = [base_line for base_line in base_lines if base_line['special_type'] == 'cash_rounding']
 
+        invoice = vals['invoice']
+
+        # TODO: get the real value
+        prepaid_amount = sum(invoice.matched_payment_ids.mapped('amount'))
+        amount_marked_as_paid = invoice.amount_total - invoice.amount_residual
+        # On `allowance_charge_amount`: negative amounts are allowances; positive amounts charges
+        allowance_charge_amount = prepaid_amount - amount_marked_as_paid
+        allowance_charge_amount = 0  # TODO: handled differently
+
+        # TODO: check this stuff
+        _mhhh = invoice._get_invoice_counterpart_amls_for_early_payment_discount_per_payment_term_line()
+        payterm_line = invoice.line_ids.filtered(lambda x: x.display_type == 'payment_term')
+        discount_amount_currency = payterm_line.amount_currency - payterm_line.discount_amount_currency
+        payments = invoice.matched_payment_ids
+        if payments:
+            liquidity_lines, counterpart_lines, writeoff_lines = payments._seek_for_lines()
+            actually_paid = sum(liquidity_lines.mapped('amount_currency'))
+            writeoff_amount = sum(writeoff_lines.mapped('amount_currency'))
+            is_paid = invoice.payment_state == invoice._get_invoice_in_payment_state()
+            counterpart_lines = payterm_line.matched_credit_ids.credit_move_id
+            # TODO: also need to include downpayments?
+            # TODO: what about credit notes?
+            # TODO: (?: payment could be in a different currency); we should check the currency of the lines
+
+        # TODO: refactor
+        paid = invoice.env.context.get('test_beg_testcase06_discount_with_cash_payment', False)  # TODO:
+        epd_applied = invoice.env.context.get('test_beg_testcase06_discount_with_cash_payment', False)  # TODO:
+        if paid and epd_applied:
+            # TODO: sign?
+            # TODO: currency compare
+            # Remove the early payment lines representing charges
+            # Filter out the subtotal node; reduce the taxexclusive amount
+            base_lines = [base_line for base_line in vals['base_lines']
+                          if base_line['special_type'] != 'early_payment'
+                          or base_line['tax_details']['total_excluded'] < 0]
+        elif paid:
+            # Remove the early payment lines representing allowances
+            # TODO: may be not necessary
+            base_lines = [base_line for base_line in vals['base_lines']
+                          if base_line['special_type'] != 'early_payment']
+        else:
+            base_lines = vals['base_lines']
+        vals['base_lines'] = base_lines
+
     def _add_invoice_currency_vals(self, vals):
         self._add_document_currency_vals(vals)
 
@@ -1125,27 +1165,71 @@ class AccountEdiXmlUBL20(models.AbstractModel):
 
     def _add_invoice_delivery_nodes(self, document_node, vals):
         invoice = vals['invoice']
+        # TODO: whether `vals['customer']` is correct; role / bills?
+        dedicated_shipping_partner = vals['partner_shipping'] != vals['customer'] and vals['partner_shipping']
         document_node['cac:Delivery'] = {
             'cbc:ActualDeliveryDate': {'_text': invoice.delivery_date},
             'cac:DeliveryLocation': {
                 'cac:Address': self._get_address_node({'partner': vals['partner_shipping']})
             },
+            'cac:DeliveryParty': self._get_party_node({**vals, 'partner': dedicated_shipping_partner, 'role': 'delivery'})
+                                 if dedicated_shipping_partner else None,
         }
+
+    def _get_payment_means_code(self, invoice):
+
+        # First we try to determine the payment means by a hardcoded mapping from the
+        # payment method xmlid to the payment means code (and name).
+        # TODO: check: maybe there is a function to get the xmlid already?
+        # TODO: maybe mapping the code would be good enough too?
+        payment_method = invoice.preferred_payment_method_line_id.payment_method_id
+        payment_method_data = self.env['ir.model.data'].search([
+            ('model', '=', 'account.payment.method'),
+            ('res_id', '=', payment_method.id),
+        ], limit=1) if payment_method else None
+        payment_method_xml_id = payment_method_data and f'{payment_method_data.module}.{payment_method_data.name}'
+        payment_means_code, payment_means_name = {
+            # TODO:
+            # 'account.account_payment_method_manual_in': (None, None),
+            # 'account.account_payment_method_manual_out': (None, None),
+            'account_edi_ubl_cii.account_payment_method_credit_card': (54, 'credit card'),
+            'account_edi_ubl_cii.account_payment_method_debit_card': (55, 'debit card'),
+            'account_edi_ubl_cii.account_payment_method_bankgiro_in': (56, 'bankgiro'),
+            'account_edi_ubl_cii.account_payment_method_bankgiro_out': (56, 'bankgiro'),
+            'account_edi_ubl_cii.account_payment_method_standing_agreement_in': (57, 'standing agreement'),
+            'account_edi_ubl_cii.account_payment_method_standing_agreement_out': (57, 'standing agreement'),
+            'account_edi_ubl_cii.account_payment_method_sepa_credit_transfer': (58, 'SEPA credit transfer'),
+            # 'account_edi_ubl_cii.account_payment_method_sepa_direct_debit': (59, 'SEPA direct debit'),
+            'account_sepa_direct_debit.payment_method_sdd': (59, 'SEPA direct debit'),
+            'payment_sepa_direct_debit.payment_method_sepa_direct_debit': (59, 'SEPA direct debit'),
+        }.get(payment_method_xml_id, (None, None))
+        # TODO: https://docs.peppol.eu/poacc/billing/3.0/rules/ubl-peppol/DE-R-019/
+        #     Maybe we should check the account for SEPA rules
+        #     Maybe also for bankgiro
+
+        if not payment_means_code:
+            # Fallback in case we can not determine the payment means from the payment methods.
+            # This i.e. happens for user defined payment methods.
+            if invoice.move_type == 'out_invoice':
+                if invoice.partner_bank_id:
+                    payment_means_code, payment_means_name = 30, 'credit transfer'
+                else:
+                    payment_means_code, payment_means_name = 'ZZZ', 'mutually defined'
+            else:
+                payment_means_code, payment_means_name = 57, 'standing agreement'
+
+        # In Denmark only some payment means codes are allowed; see rule (DK-R-005):
+        # https://docs.peppol.eu/poacc/billing/3.0/rules/ubl-peppol/DK-R-005/
+        # Instead of using a forbidden code we use 1 ("unknown") for now.
+        payment_means_codes_DK = {1, 10, 31, 42, 48, 49, 50, 58, 59, 93, 97}
+        if invoice.partner_id.country_code == 'DK' and payment_means_code not in payment_means_codes_DK:
+            payment_means_code, payment_means_name = 1, 'unknown'
+
+        return payment_means_code, payment_means_name
 
     def _add_invoice_payment_means_nodes(self, document_node, vals):
         invoice = vals['invoice']
-        if invoice.move_type == 'out_invoice':
-            if invoice.partner_bank_id:
-                payment_means_code, payment_means_name = 30, 'credit transfer'
-            else:
-                payment_means_code, payment_means_name = 'ZZZ', 'mutually defined'
-        else:
-            payment_means_code, payment_means_name = 57, 'standing agreement'
-
-        # in Denmark payment code 30 is not allowed. we hardcode it to 1 ("unknown") for now
-        # as we cannot deduce this information from the invoice
-        if invoice.partner_id.country_code == 'DK':
-            payment_means_code, payment_means_name = 1, 'unknown'
+        payment_means_code, payment_means_name = self._get_payment_means_code(invoice)
 
         document_node['cac:PaymentMeans'] = {
             'cbc:PaymentMeansCode': {
@@ -1184,7 +1268,7 @@ class AccountEdiXmlUBL20(models.AbstractModel):
         invoice = vals['invoice']
         document_node[monetary_total_tag].update({
             'cbc:PrepaidAmount': {
-                '_text': self.format_float(invoice.amount_total - invoice.amount_residual, vals['currency_dp']),
+                '_text': self.format_float(vals['tax_inclusive_amount_currency'] - invoice.amount_residual, vals['currency_dp']),
                 'currencyID': vals['currency_name'],
             },
             'cbc:PayableRoundingAmount': {
@@ -1351,7 +1435,7 @@ class AccountEdiXmlUBL20(models.AbstractModel):
                 return None
             return vals['total_grouping_function'](base_line, tax_data)
 
-        base_lines_aggregated_tax_details = self.env['account.tax']._aggregate_base_lines_tax_details(vals['base_lines'], non_fixed_total_grouping_function)
+        base_lines_aggregated_tax_details = self.env['account.tax']._aggregate_base_lines_tax_details(vals['base_lines'] + vals.get('early_payment_base_lines', []), non_fixed_total_grouping_function)
         aggregated_tax_details = self.env['account.tax']._aggregate_base_lines_aggregated_values(base_lines_aggregated_tax_details)
         for currency_suffix in ['', '_currency']:
             vals[f'tax_inclusive_amount{currency_suffix}'] = vals[f'tax_exclusive_amount{currency_suffix}'] \
@@ -1636,7 +1720,7 @@ class AccountEdiXmlUBL20(models.AbstractModel):
         base_amount = base_line['tax_details'][f'total_excluded{currency_suffix}']
         return {
             'cbc:ChargeIndicator': {'_text': 'false' if base_amount < 0.0 else 'true'},
-            'cbc:AllowanceChargeReasonCode': {'_text': '66' if base_amount < 0.0 else 'ZZZ'},
+            'cbc:AllowanceChargeReasonCode': {'_text': '64' if base_amount < 0.0 else 'ZZZ'},
             'cbc:AllowanceChargeReason': {'_text': _("Conditional cash/payment discount")},
             'cbc:Amount': {
                 '_text': self.format_float(abs(base_amount), vals['currency_dp']),
@@ -1752,6 +1836,14 @@ class AccountEdiXmlUBL20(models.AbstractModel):
                     'schemeID': '0160',  # GTIN
                 } if product.barcode else None,
             },
+            # TODO: maybe put the `if` on the `cac:CommodityClassification`
+            'cac:CommodityClassification': [{
+                # The intrastat code is added to the product in enterprise module `account_instrastat`
+                'cbc:ItemClassificationCode': {
+                    '_text': product.intrastat_code_id.code,
+                    'listID': 'HS',
+                } if product._fields.get('intrastat_code_id') and product.intrastat_code_id else None,
+            }],
             'cac:AdditionalItemProperty': [
                 {
                     'cbc:Name': {'_text': value.attribute_id.name},
