@@ -3,16 +3,18 @@ import { rpc } from "@web/core/network/rpc";
 import { patch } from "@web/core/utils/patch";
 import { useState } from "@odoo/owl";
 
-patch(AttendeeCalendarModel.prototype, {
-    setup(params) {
-        super.setup(...arguments);
+export class GoogleCalendarModel extends AttendeeCalendarModel {
+    static services = [...AttendeeCalendarModel.services, "dialog", "orm"];
+
+    setup(params, services) {
+        super.setup(params, services);
         this.isAlive = params.isAlive;
         this.googlePendingSync = false;
         this.state = useState({
             googleIsSync: true,
             googleIsPaused: false,
         });
-    },
+    }
 
     /**
      * @override
@@ -37,9 +39,10 @@ patch(AttendeeCalendarModel.prototype, {
             return super.updateData(...arguments);
         }
         return new Promise(() => {});
-    },
+    }
 
     async syncGoogleCalendar(silent = false) {
+        console.log("Here inside syncGoogleCalendar");
         this.googlePendingSync = true;
         const result = await rpc(
             "/google_calendar/sync_data",
@@ -59,9 +62,9 @@ patch(AttendeeCalendarModel.prototype, {
         this.state.googleIsPaused = result.status == "sync_paused";
         this.googlePendingSync = false;
         return result;
-    },
+    }
 
     get googleCredentialsSet() {
         return this.credentialStatus['google_calendar'] ?? false;
     }
-});
+}
