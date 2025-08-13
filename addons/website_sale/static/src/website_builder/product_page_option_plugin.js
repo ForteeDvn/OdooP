@@ -28,6 +28,7 @@ class ProductPageOptionPlugin extends Plugin {
             ProductPageContainerOrderAction,
             ProductPageImageWidthAction,
             ProductPageImageRatioAction,
+            ProductPageImageRatioMobileAction,
             ProductPageImageLayoutAction,
             ProductPageImageRoundnessAction,
             ProductPageImageGridSpacingAction,
@@ -181,6 +182,11 @@ export class ProductPageContainerOrderAction extends BasePreviewableProductPageA
 export class ProductPageImageRatioAction extends BasePreviewableProductPageAction {
     static id = "productPageImageRatio";
     static rpcParameterName = "product_page_image_ratio";
+}
+
+export class ProductPageImageRatioMobileAction extends BasePreviewableProductPageAction {
+    static id = "productPageImageRatioMobile";
+    static rpcParameterName = "product_page_image_ratio_mobile";
 }
 
 export class ProductPageImageWidthAction extends BasePreviewableProductPageAction {

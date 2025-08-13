@@ -210,6 +210,20 @@ class Website(models.Model):
         required=True,
         default='1_1',
     )
+    product_page_image_ratio_mobile = fields.Selection(
+        selection=[
+            ('auto', "Auto"),
+            ('21_9', "Wider (21/9)"),
+            ('16_9', "Wide (16/9)"),
+            ('4_3', "Landscape (4/3)"),
+            ('6_5', "Horizontal (6/5)"),
+            ('1_1', "Default (1/1)"),
+            ('4_5', "Portrait (4/5)"),
+            ('2_3', "Vertical (2/3)"),
+        ],
+        required=True,
+        default='auto',
+    )
     ecommerce_access = fields.Selection(
         selection=[
             ('everyone', "All users"),

@@ -125,6 +125,18 @@
 	    </BuilderRow>
     </t>
 
+    <t t-if="domState.hasImages and !this.isActiveItem('opt_product_page_image_width_hide')">
+	    <BuilderRow label.translate="Zoom">
+	        <BuilderSelect action="'websiteConfig'" id="'o_wsale_zoom_mode'">
+	            <t t-foreach="props.getZoomLevels()" t-as="zoomLevel" t-key="zoomLevel.id">
+	                <t t-if="zoomLevel.visible">
+                        <BuilderSelectItem id="zoomLevel.id" actionParam="{ views: zoomLevel.views }" t-out="zoomLevel.label"/>
+	                </t>
+	            </t>
+	        </BuilderSelect>
+	    </BuilderRow>
+    </t>
+
     <BuilderRow
         t-if="!this.isActiveItem('opt_product_page_image_width_hide')"
         label.translate="Auto-crop"
@@ -161,19 +173,45 @@
         </BuilderSelect>
     </BuilderRow>
 
-    <t t-if="domState.hasImages and !this.isActiveItem('opt_product_page_image_width_hide')">
-	    <BuilderRow label.translate="Zoom">
-	        <BuilderSelect action="'websiteConfig'" id="'o_wsale_zoom_mode'">
-	            <t t-foreach="props.getZoomLevels()" t-as="zoomLevel" t-key="zoomLevel.id">
-	                <t t-if="zoomLevel.visible">
-                        <BuilderSelectItem id="zoomLevel.id" actionParam="{ views: zoomLevel.views }" t-out="zoomLevel.label"/>
-	                </t>
-	            </t>
-	        </BuilderSelect>
-	    </BuilderRow>
-    </t>
+    <BuilderRow
+        t-if="!this.isActiveItem('opt_product_page_image_width_hide')"
+        label.translate="Mobile"
+        level="1"
+    >
+        <BuilderSelect action="'productPageImageRatioMobile'" applyTo="'#product_detail'">
+            <t t-set="disabledLabel"><em>Inherit desktop</em></t>
+            <t t-set="widerLabel">Wider (21/9)</t>
+            <t t-set="wideLabel">Wide (16/9)</t>
+            <t t-set="horizontalLabel">Horizontal (6/5)</t>
+            <t t-set="landscapeLabel">Landscape (4/3)</t>
+            <t t-set="defaultLabel">Default (1/1)</t>
+            <t t-set="portraitLabel">Portrait (4/5)</t>
+            <t t-set="verticalLabel">Vertical (2/3)</t>
+
+            <t t-set="ratiosMap" t-value="[
+                {label: disabledLabel, saveValue: 'auto'},
+                {label: widerLabel, saveValue: '21_9'},
+                {label: wideLabel, saveValue: '16_9'},
+                {label: horizontalLabel, saveValue: '6_5'},
+                {label: landscapeLabel, saveValue: '4_3'},
+                {label: defaultLabel, saveValue: '1_1'},
+                {label: portraitLabel, saveValue: '4_5'},
+                {label: verticalLabel, saveValue: '2_3'},
+            ]"/>
+
+            <t t-foreach="ratiosMap" t-as="ratioEntry" t-key="ratioEntry.saveValue">
+                <BuilderSelectItem
+                    actionParam="{ previewClass: 'o_wsale_product_page_opt_image_ratio_mobile_' + ratioEntry.saveValue}"
+                    actionValue="ratioEntry.saveValue"
+                >
+                    <t t-out="ratioEntry.label"/>
+                </BuilderSelectItem>
+            </t>
+        </BuilderSelect>
+    </BuilderRow>
+
     <t t-if="domState.multipleImages and !this.isActiveItem('opt_product_page_image_width_hide')">
-        <div class="pt-1"/> <!-- Spacer -->
+        <div class="pt-2"/> <!-- Spacer -->
 	    <BuilderRow label.translate="Display" applyTo="'#product_detail_main'">
 	        <BuilderSelect action="'productPageImageLayout'" id="'o_wsale_image_layout'">
 	            <BuilderSelectItem actionValue="'carousel'">

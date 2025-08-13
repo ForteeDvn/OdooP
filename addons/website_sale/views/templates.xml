@@ -1896,6 +1896,7 @@
                             {{product_container_class or shop_container_class}}
                             o_wsale_product_page_opt_image_width_{{website.product_page_image_width}}
                             o_wsale_product_page_opt_image_ratio_{{website.product_page_image_ratio}}
+                            o_wsale_product_page_opt_image_ratio_mobile_{{website.product_page_image_ratio_mobile}}
                          "
                          t-att-data-view-track="view_track and '1' or '0'"
                 >
