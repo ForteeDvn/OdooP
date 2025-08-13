@@ -989,6 +989,7 @@ $-product-ratios-map: (
             max-width: none;
         }
 
+        &:where(:not(.o_wsale_product_page_opt_image_width_100_pc)),
         &.o_wsale_product_page_opt_image_width_50_pc,
         &.o_wsale_product_page_opt_image_width_66_pc {
             @include media-breakpoint-up(xl) {
@@ -1017,7 +1018,7 @@ $-product-ratios-map: (
     --o-wsale-product-images-col-display: none;
     --o-wsale-product-details-handle-display: none;
 }
-.o_wsale_product_page_opt_image_width_33_pc {
+.o_wsale_product_page_opt_image_width_33_pc:where(:not(.o_wsale_container_fluid)) {
     @include media-breakpoint-up(lg) {
         --o-wsale-product-images-col-max-width: 33%;
         --o-wsale-product-details-col-width: 66%;

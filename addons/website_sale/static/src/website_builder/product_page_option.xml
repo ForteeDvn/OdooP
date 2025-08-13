@@ -38,6 +38,7 @@
             </BuilderSelectItem>
             <BuilderSelectItem
                 title.translate="Fixed 33% width"
+                t-if="!this.isActiveItem('opt_product_page_container_full')"
                 actionParam="{ previewClass: 'o_wsale_product_page_opt_image_width_33_pc'}"
                 actionValue="'33_pc'"
                 iconImg="'/website_sale/static/src/img/snippet_options/image-width-33.svg'"
