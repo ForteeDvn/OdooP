@@ -19,7 +19,7 @@
             />
             <BuilderSelect t-if="isOnHoverAvailable">
                 <BuilderSelectItem
-                    classAction="''"
+                    classAction="'o_wsale_products_opt_wishlist_inline'"
                     t-if="this.isActiveItem('wsale_products_opt_actions_inline')"
                 >
                     Inline
