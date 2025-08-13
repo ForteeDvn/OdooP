@@ -66,7 +66,7 @@
             "point_of_sale/static/src/css/pos_receipts.css",
             "point_of_sale/static/src/app/screens/receipt_screen/receipt/**/*",
             "pos_self_order/static/src/overrides/components/receipt_header/*",
-            "point_of_sale/static/src/app/utils/printer/base_printer.js",
+            "point_of_sale/static/src/app/utils/printer/*",
             "point_of_sale/static/src/app/services/printer_service.js",
             'point_of_sale/static/src/app/utils/html-to-image.js',
             "point_of_sale/static/src/app/services/render_service.js",
