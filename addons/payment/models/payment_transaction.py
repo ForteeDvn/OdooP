@@ -91,7 +91,6 @@ class PaymentTransaction(models.Model):
         string="Production Environment",
         help="Whether the transaction happened in a production environment. False for transactions"
              " created before this tracking was implemented.",
-        index=True,
     )
     source_transaction_id = fields.Many2one(
         string="Source Transaction",
