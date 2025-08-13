@@ -1659,16 +1659,25 @@ class BaseModel(metaclass=MetaModel):
         # --- Many2many Special Handling ---
         many2many_groupby_specs = []
         if len(grouping_sets) > 1:  # many2many logic only applies if we have multiple groupings
-            for spec in all_groupby_specs:
+
+            def spec_deduplicated_rows(model, spec) -> bool:
                 fname, property_name, __ = parse_read_group_spec(spec)
-                field = self._fields[fname]
-                if field.type == 'many2many':
-                    many2many_groupby_specs.append(spec)
-                elif field.type == 'properties':
+                field = model._fields[fname]
+                if field.type == 'properties':
                     definition = self.get_property_definition(f"{fname}.{property_name}")
                     property_type = definition.get('type')
                     if property_type in ('tags', 'many2many'):
-                        many2many_groupby_specs.append(spec)
+                        return True
+
+                if property_name:
+                    assert field.type == 'many2one'
+                    return spec_deduplicated_rows(self.env[field.comodel_name], property_name)
+
+                return field.type == 'many2many'
+
+            for spec in all_groupby_specs:
+                if spec_deduplicated_rows(self, spec):
+                    many2many_groupby_specs.append(spec)
 
         if (
             many2many_groupby_specs and

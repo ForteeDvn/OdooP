@@ -623,3 +623,61 @@ class TestFormattedReadGroupingSets(common.TransactionCase):
             SequenceInherits.formatted_read_grouping_sets([], grouping_sets, ['__count']),
             expected_result,
         )
+
+    def test_sequence_many2many(self):
+        RelatedBase = self.env['test_read_group.related_base']
+        RelatedBar = self.env['test_read_group.related_bar']
+        RelatedFoo = self.env['test_read_group.related_foo']
+
+        bases = RelatedBase.create(
+            [
+                {'name': 'A'},
+                {'name': 'B'},
+                {'name': 'C'},
+                {'name': 'D'},
+            ],
+        )
+        bars = RelatedBar.create(
+            [
+                {'base_ids': [Command.link(bases[0].id)]},
+                {'base_ids': [Command.link(bases[0].id), Command.link(bases[1].id)]},
+                {'base_ids': [Command.link(bases[2].id)]},
+                {'base_ids': []},
+            ],
+        )
+        foos = RelatedFoo.create(
+            [
+                {'bar_id': bars[0].id},
+                {'bar_id': bars[0].id},
+                {'bar_id': bars[1].id},
+                {'bar_id': bars[2].id},
+                {'bar_id': bars[3].id},
+            ],
+        )
+
+        aggregates_sets = [['__count'], ['__count', 'id:sum'], ['id:max']]
+        grouping_sets = [['bar_id.base_ids'], ['bar_id'], []]
+
+        for aggregates in aggregates_sets:
+            expected_result = [
+                RelatedFoo.formatted_read_group([], groupby, aggregates)
+                for groupby in grouping_sets
+            ]
+            self.assertEqual(
+                RelatedFoo.formatted_read_grouping_sets([], grouping_sets, aggregates),
+                expected_result,
+            )
+
+        bases[0].foo_id = foos[0].id
+        (bases[1] + bases[2]).foo_id = foos[1].id
+
+        grouping_sets = [['foo_id.bar_id.base_ids'], ['foo_id.bar_name'], ['value'], []]
+        for aggregates in aggregates_sets:
+            expected_result = [
+                RelatedBase.formatted_read_group([], groupby, aggregates)
+                for groupby in grouping_sets
+            ]
+            self.assertEqual(
+                RelatedBase.formatted_read_grouping_sets([], grouping_sets, aggregates),
+                expected_result,
+            )

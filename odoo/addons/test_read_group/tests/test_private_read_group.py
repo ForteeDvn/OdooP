@@ -1277,6 +1277,12 @@ class TestPrivateReadGroup(common.TransactionCase):
         """]):
             RelatedFoo._read_group([], ['bar_base_ids'], ['__count'])
 
+        # Test sequence of fields have the same result than the related one (no ir.rule)
+        self.assertEqual(
+            RelatedFoo._read_group([], ['bar_base_ids'], ['__count']),
+            RelatedFoo._read_group([], ['bar_id.base_ids'], ['__count']),
+        )
+
     def test_many2many_aggregate(self):
         """ many2many fields are not aggregable """
         Model = self.env['test_read_group.task']
