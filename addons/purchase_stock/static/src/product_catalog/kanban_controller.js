@@ -1,45 +1,183 @@
-import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { ProductCatalogKanbanController } from "@product/product_catalog/kanban_controller";
-import { patch } from "@web/core/utils/patch";
-import { _t } from "@web/core/l10n/translation";
+import { onWillStart, useState, useSubEnv, useEffect } from "@odoo/owl";
+import { rpc } from "@web/core/network/rpc";
+import { useDebounced } from "@web/core/utils/timing";
+import { useBus } from "@web/core/utils/hooks";
 
-patch(ProductCatalogKanbanController.prototype, {
-    _defineButtonContent() {
-        super._defineButtonContent(...arguments);
-        this.displaySuggestButton = (
-            this.orderResModel === "purchase.order" && this.orderStateInfo.state === "draft"
+const { DateTime } = luxon; // Using luxon to freeze DT on client during tours
+
+/* Transform client DT (which includes tz) to server format */
+function toServerDt(dt) {
+    return dt.toUTC().toFormat("yyyy-LL-dd HH:mm:ss");
+}
+
+/* Controller reacts to most UI events on product catalog view (eg. next page, filters, suggestion changes),
+ * pass suggestion inputs to backend through context, and reorders kanban records based on backend computations.
+ * Eg. Toggle suggest OFF -> loose suggest ctx -> product.suggested_qty set to 0 -> re-render normal catalog
+ * Context passed to product.product AND purchase.order because record card is based both on
+ * product.product (eg. monthly demand, forecast) and purchase.order (card highlighted, Add button) */
+export class PurchaseSuggestCatalogKanbanController extends ProductCatalogKanbanController {
+    setup() {
+        super.setup();
+        // Defaults below for numberOfDays, basedOn and percentFactor could be improved to be only set on backend
+        this.state = useState({
+            numberOfDays: this.props.context.vendor_saved_suggest_days ?? 7, // Must be the same as server default in res.partner
+            basedOn: this.props.context.vendor_saved_suggest_based_on ?? "one_month", // Must be the same as server default in res.partner
+            percentFactor: this.props.context.vendor_saved_suggest_percent ?? 100, // Must be the same as server default in res.partner
+            estimatedPrice: 0.0,
+            currencyId: this.props.context.product_catalog_currency_id,
+            digits: this.props.context.product_catalog_digits,
+            vendorName: this.props.context.vendor_name,
+            suggestToggle: this._loadSuggestToggleState(), // defaults to isOn = true
+        });
+
+        onWillStart(async () => {
+            this._baseContext = { ...this.model.config.context }; // For resetting when suggest is off
+        });
+
+        /* Pass context to backend and reload front-end with computed values
+         * using a 300ms delay to avoid rendering entire kanban on each digit change */
+        this._debouncedKanbanRecompute = useDebounced(async () => {
+            this.model.config.context = this._getCatalogContext(this.state.suggestToggle.isOn);
+            await this.model.root.load({}); // Reload the Kanban with ctx
+
+            if (this.state.suggestToggle.isOn) {
+                this.state.estimatedPrice = await rpc("/purchase_stock/update_purchase_suggest", {
+                    po_id: this.orderId,
+                    domain: this.model.config.domain,
+                    suggest_ctx: this._getCatalogContext(),
+                });
+                await this._reorderKanbanGrid();
+            }
+        }, 300); // Enough to type eg. 110 in percent input without rendering 3 times
+
+        useEffect(
+            () => {
+                this._debouncedKanbanRecompute();
+            },
+            () => [
+                this.state.basedOn,
+                this.state.numberOfDays,
+                this.state.percentFactor,
+                this.state.suggestToggle.isOn,
+            ]
         );
-    },
 
-    async openSuggestWizard() {
-        // Display a warning if there is no product.
-        const records = this.model.root.records.filter((rec) => !rec.productCatalogData.isSample);
-        if (records.length === 0) {
-            return this.dialog.add(ConfirmationDialog, {
-                title: _t("No product to buy found"),
-                body: _t("Change the applied filters to receive suggestions about quantities to replenish for desired products."),
-            });
-        }
-        const args = [[this.orderId], this.model.config.domain];
-        const action = await this.model.orm.call("purchase.order", "action_display_suggest", args);
-        const onClose = (args) => {
-            return args?.refresh && this._adaptSearchFilter();
+        /* Recompute Kanban on filter changes (incl. sidebar category filters)
+         * The "update" triggers a refresh, which can happen before debounce on slow
+         * internet --> pass suggest context to searchModel in case it refreshes first */
+        useBus(this.env.searchModel, "update", () => {
+            this.env.searchModel.globalContext = this._getCatalogContext(
+                this.state.suggestToggle.isOn
+            ); // Check with slow internet before removing
+            this._debouncedKanbanRecompute();
+        });
+
+        // FIX me: Bug if Add all, then remove one by one product, then add all again
+        const onAddAll = async () => {
+            await this.model.orm.call("purchase.order", "action_purchase_order_suggest", [
+                this.model.config.domain,
+                this._getCatalogContext(),
+            ]);
+            this._filterInTheOrder(); // Apply filter to show what was added
         };
-        this.actionService.doAction(action, { onClose });
-    },
 
-    _adaptSearchFilter() {
-        // Add "In the Order" filter in the search bar if it wasn't already there.
-        const { searchModel } = this.env.model.env;
+        useSubEnv({
+            suggest: this.state,
+            addAllProducts: onAddAll,
+        });
+    }
+
+    /* Moves records with suggested_qty > 0 to the front, keeping original order.
+     * Doesn't work with paging (because suggested_qty is computed on backed) */
+    async _reorderKanbanGrid() {
+        const sortBySuggested = (list) => {
+            const suggest_products = list.filter((record) => record.data.suggested_qty > 0);
+            const not_suggested_products = list.filter((record) => record.data.suggested_qty == 0);
+            return [...suggest_products, ...not_suggested_products];
+        };
+
+        const isGroupFilterOff = this.model.config.groupBy.length === 0;
+        if (isGroupFilterOff) {
+            this.model.root.records = sortBySuggested(this.model.root.records);
+        } else {
+            for (const group of this.model.root.groups || []) {
+                group.list.records = sortBySuggested(group.list.records);
+            }
+        }
+    }
+
+    /* On page switch */
+    async onUpdatedPager() {
+        this._debouncedKanbanRecompute();
+    }
+
+    // Add "In the Order" filter in the search bar if it wasn't already there.
+    _filterInTheOrder() {
+        const searchModel = this.env.searchModel;
         const inTheOrderFilter = Object.values(searchModel.searchItems).find(
             (searchItem) => searchItem.name === "products_in_purchase_order"
         );
-        if (inTheOrderFilter &&
-            searchModel.query.findIndex((queryEl) => queryEl.searchItemId === inTheOrderFilter.id) === -1
+        if (
+            inTheOrderFilter &&
+            searchModel.query.findIndex((el) => el.searchItemId === inTheOrderFilter.id) === -1
         ) {
             searchModel.toggleSearchItem(inTheOrderFilter.id);
         } else {
             this.model.load();
         }
     }
-});
+
+    /**
+     * Packs the suggest parameters and date ranges in a object to pass to backend
+     * (product & purchase_order models). Returns base context if suggest is OFF.
+     * @param {boolean} suggestIsOn is the suggest feature active
+     * @returns {Object} default context or default + suggest context
+     */
+    _getCatalogContext(suggestIsOn = true) {
+        const ctx = { ...this._baseContext };
+        if (suggestIsOn === false) {
+            return ctx; // removes suggest context
+        }
+        if (this.state.basedOn !== "actual_demand") {
+            [ctx["monthly_demand_start"], ctx["monthly_demand_end"]] = this._getPeriodOfTime();
+        }
+        return {
+            ...ctx,
+            warehouse_id: this.props.context.warehouse_id,
+            suggest_based_on: this.state.basedOn,
+            suggest_number_days: this.state.numberOfDays,
+            suggest_percent: this.state.percentFactor,
+        };
+    }
+
+    // Computes start and end datetime for the selected based_on option
+    _getPeriodOfTime() {
+        const now = DateTime.now();
+        const basedOn = this.state.basedOn;
+        const toNowOptions = {
+            one_week: { weeks: 1 },
+            one_month: { months: 1 },
+            three_months: { months: 3 },
+            one_year: { years: 1 },
+        };
+        if (basedOn in toNowOptions) {
+            const start = now.minus(toNowOptions[basedOn]);
+            return [toServerDt(start), toServerDt(now)];
+        }
+        const spanMonths = basedOn === "last_year_quarter" ? 3 : 1;
+        const offsetMonths =
+            basedOn === "last_year_m_plus_1" ? 1 : basedOn === "last_year_m_plus_2" ? 2 : 0;
+        const start = now.minus({ years: 1 }).startOf("month").plus({ months: offsetMonths });
+        const end = start.plus({ months: spanMonths });
+        return [toServerDt(start), toServerDt(end)];
+    }
+
+    _loadSuggestToggleState(default_state = true) {
+        const local_state = JSON.parse(localStorage.getItem("purchase_stock.suggest_toggle_state"));
+        if (local_state?.isOn !== undefined) {
+            return local_state;
+        }
+        return { isOn: default_state };
+    }
+}
