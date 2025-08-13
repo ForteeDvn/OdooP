@@ -44,7 +44,7 @@ class HrAttendance(models.Model):
     is_manager = fields.Boolean(compute="_compute_is_manager")
     check_in = fields.Datetime(string="Check In", default=fields.Datetime.now, required=True, tracking=True, index=True)
     check_out = fields.Datetime(string="Check Out", tracking=True)
-    date = fields.Datetime(string="Date", compute='_compute_date', store=True, index=True)
+    date = fields.Date(string="Date", compute='_compute_date', store=True, index=True, precompute=True, required=True)
     worked_hours = fields.Float(string='Worked Hours', compute='_compute_worked_hours', store=True, readonly=True)
     color = fields.Integer(compute='_compute_color')
     overtime_hours = fields.Float(string="Over Time", compute='_compute_overtime_hours', store=True)
@@ -86,13 +86,6 @@ class HrAttendance(models.Model):
             version = attendance.employee_id._get_version(naive_date)
             tz = timezone(version._get_tz())
             attendance.date = utc.localize(attendance.check_in).astimezone(tz).date()
-
-    def _get_week_date_range(self):
-        dates = self.mapped('date')
-        date_start, date_end = min(dates), max(dates)
-        date_start = date_start - relativedelta(days=date_start.weekday())
-        date_end = date_end + relativedelta(days=6-date_end.weekday())
-        return date_start, date_end
 
     @api.depends("worked_hours", "overtime_hours")
     def _compute_expected_hours(self):
@@ -302,17 +295,59 @@ class HrAttendance(models.Model):
                 attendances_emp[attendance.employee_id].add(check_out_day_start)
         return attendances_emp
 
-    def _update_overtime(self, employee_attendance_dates=None):
+    def _get_versions_by_employee_and_date(self):
+        date_to = max(self.mapped('date'))
+        employees = self.employee_id
+        all_versions = self.env['hr.version'].search([
+            ('employee_id', 'in', self.employee_id.ids),
+            ('date_version', '<=', date_to),
+            # note: no check on date_from because we don't store the version date end
+        ])
+        versions_by_employee = all_versions.grouped('employee_id')
+        version_by_employee_and_date = {employee: {} for employee in employees}
+        for employee, attendances in self.grouped('employee_id').items():
+            if not (versions := versions_by_employee[employee]):
+                continue
+            version_index = 0
+            for attendance in attendances:
+                if version_index + 1 < len(versions) and attendance.date >= versions[version_index+1].date_version:
+                    version_index += 1
+                version_by_employee_and_date[employee][attendance.date] = versions[version_index]
+        return version_by_employee_and_date
+
+    def _get_week_date_range(self):
+        dates = self.mapped('date')
+        date_start, date_end = min(dates), max(dates)
+        date_start = date_start - relativedelta(days=date_start.weekday())
+        date_end = date_end + relativedelta(days=6-date_end.weekday())
+        return date_start, date_end
+
+    def _update_overtime(self, attendance_dates=None):
         Rule = self.env['hr.attendance.overtime.rule']
         date_start, date_end = self._get_week_date_range()
 
-        self.env['hr.attendance.overtime.line'].search([
-            ('date', '<=', date_start),
-            ('date', '>=', date_end),
+        domain = [
+            ('date', '>=', date_start),
+            ('date', '<=', date_end),
             ('employee_id', 'in', self.employee_id.ids)
-        ]).unlink()
+        ]
+        self.env['hr.attendance.overtime.line'].search(domain).unlink()
+        all_attendances = self.env['hr.attendance'].search(domain)
+        version_map = all_attendances._get_versions_by_employee_and_date()
 
-        Rule.search([]).process_rules(self) # we get all rules for now (TODO)
+        overtime_vals_list = []
+        for employee, attendances in all_attendances.grouped('employee_id').items():
+            # 2 versions - same ruleset: process together
+            # 2 versions - different rulesets: attendances don't see each other
+            for ruleset, attendances in attendances.grouped(
+                lambda a: version_map[a.employee_id][a.date].ruleset_id
+            ).items():
+                if not ruleset:
+                    continue
+                overtime_vals_list.extend(
+                    ruleset.rule_ids._generate_overtime_vals(employee, attendances, version_map)
+                )
+        self.env['hr.attendance.overtime.line'].create(overtime_vals_list)
 
     @api.model_create_multi
     def create(self, vals_list):
