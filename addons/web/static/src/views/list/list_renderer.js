@@ -138,7 +138,7 @@ export class ListRenderer extends Component {
         this.keyDebugOpenView = `debug_open_view,${key}`;
         this.cellClassByColumn = {};
         this.groupByButtons = this.props.archInfo.groupBy.buttons;
-        useExternalListener(document, "click", this.onGlobalClick.bind(this));
+        useExternalListener(window, "click", this.onGlobalClick.bind(this), { capture: true });
         this.tableRef = useRef("table");
 
         this.longTouchTimer = null;
@@ -1936,7 +1936,9 @@ export class ListRenderer extends Component {
             return false;
         }
         const focusableEls = getTabableElements(cell).filter(
-            (el) => el === document.activeElement || ["INPUT", "BUTTON", "TEXTAREA"].includes(el.tagName)
+            (el) =>
+                el === document.activeElement ||
+                ["INPUT", "BUTTON", "TEXTAREA"].includes(el.tagName)
         );
         const index = focusableEls.indexOf(document.activeElement);
         return (
@@ -2073,6 +2075,25 @@ export class ListRenderer extends Component {
         }
         // Legacy autocomplete
         if (ev.target.closest(".ui-autocomplete")) {
+            return;
+        }
+        // Save, Discard
+        if (target.closest(".o_control_panel_breadcrumbs")) {
+            return;
+        }
+        // Add row
+        if (target.closest(".o_field_x2many_list_row_add a")) {
+            return;
+        }
+        // Optional columns
+        if (target.closest(".o_optional_columns_dropdown")) {
+            return;
+        }
+        // Overlay
+        if (
+            target.closest(".o-overlay-container") &&
+            !document.querySelector(".o-overlay-container .modal")
+        ) {
             return;
         }
         this.props.list.leaveEditMode();
