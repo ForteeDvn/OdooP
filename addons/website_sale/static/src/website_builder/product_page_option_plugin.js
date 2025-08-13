@@ -69,36 +69,7 @@ class ProductPageOptionPlugin extends Plugin {
                 value: productPageSelector,
             },
         ],
-        // save_handlers: this.onSave.bind(this),
     };
-
-    // async onSave() {
-    //     const pageEl = this.editable.querySelector("#product_detail");
-    //     const updateData = {};
-    //     const currentClasses = Array.from(pageEl.classList);
-    //     const productOptClasses = currentClasses.filter(className =>
-    //         className.startsWith('o_wsale_opt_')
-    //     );
-
-    //     productOptClasses.forEach(className => {
-    //         this.classToField(className, updateData);
-    //     });
-
-    //     // Save data
-    //     if (Object.keys(updateData).length > 0) {
-    //         await rpc("/shop/config/website", updateData);
-    //     }
-    // };
-
-    // classToField(className, data) {
-    //     const withoutPrefix = className.replace('o_wsale_opt_', '');
-    //     const parts = withoutPrefix.split('__');
-    //     if (parts.length >= 2) {
-    //         const value = parts.pop();
-    //         const fieldPart = parts.join('__');
-    //         data[fieldPart] = value;
-    //     }
-    // };
 
     setup() {
         const mainEl = this.document.querySelector(productPageSelector);
@@ -169,87 +140,76 @@ class ProductPageOptionPlugin extends Plugin {
     }
 }
 
-export class ProductPageContainerWidthAction extends PreviewableWebsiteConfigAction {
+// Base class for product page configuration actions
+export class BasePreviewableProductPageAction extends PreviewableWebsiteConfigAction {
+    static dependencies = ["customizeWebsite", "productPageOption", "history"];
+    static rpcParameterName = null;
+    static shouldForceCarouselRedraw = true;
+
+    async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
+        await super.apply({ editingElement: productDetailMainEl, isPreviewing, params, value });
+
+        if (this.constructor.shouldForceCarouselRedraw) {
+            this.dependencies.productPageOption.forceCarouselRedraw();
+        }
+        if (!isPreviewing) {
+            await this.handlePreCommit(value, params);
+            await this.makeRpcCall(value);
+        }
+    }
+
+    async makeRpcCall(value) {
+        if (this.constructor.rpcParameterName) {
+            await rpc("/shop/config/website", { [this.constructor.rpcParameterName]: value });
+        }
+    }
+
+    // Override this method in subclasses for custom logic before RPC call
+    async handlePreCommit(value, params) {}
+}
+export class ProductPageContainerWidthAction extends BasePreviewableProductPageAction {
     static id = "productPageContainerWidth";
-    static dependencies = ["customizeWebsite", "productPageOption", "history"];
-
-    async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
-        super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
-        this.dependencies.productPageOption.forceCarouselRedraw();
-        if (!isPreviewing) {
-            rpc("/shop/config/website", { product_page_container: value });
-        }
-    }
-}
-export class ProductPageContainerOrderAction extends PreviewableWebsiteConfigAction {
-    static id="productPageContainerOrder";
-    static dependencies = ["customizeWebsite", "productPageOption", "history"];
-
-    async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
-        super.apply({ editingElement: productDetailMainEl, isPreviewing, params, value });
-        if (!isPreviewing) {
-            rpc("/shop/config/website", { product_page_cols_order: value });
-        }
-    }
+    static rpcParameterName = "product_page_container";
 }
 
-export class ProductPageImageRatioAction extends PreviewableWebsiteConfigAction {
-    static id="productPageImageRatio";
-    static dependencies = ["customizeWebsite", "productPageOption", "history"];
-
-    async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
-        super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
-        this.dependencies.productPageOption.forceCarouselRedraw();
-        if (!isPreviewing) {
-            rpc("/shop/config/website", { product_page_image_ratio: value });
-        }
-    }
+export class ProductPageContainerOrderAction extends BasePreviewableProductPageAction {
+    static id = "productPageContainerOrder";
+    static rpcParameterName = "product_page_cols_order";
+    static shouldForceCarouselRedraw = false;
 }
 
-export class ProductPageImageWidthAction extends PreviewableWebsiteConfigAction {
+export class ProductPageImageRatioAction extends BasePreviewableProductPageAction {
+    static id = "productPageImageRatio";
+    static rpcParameterName = "product_page_image_ratio";
+}
+
+export class ProductPageImageWidthAction extends BasePreviewableProductPageAction {
     static id = "productPageImageWidth";
-    static dependencies = ["customizeWebsite", "productPageOption", "history"];
+    static rpcParameterName = "product_page_image_width";
 
-    async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
-        super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
-        this.dependencies.productPageOption.forceCarouselRedraw();
-        if (!isPreviewing) {
-            if (value === "100_pc") {
-                const defaultZoomOption = "website_sale.product_picture_magnify_click";
-                await super.apply({
-                    params: {
-                        views: this.dependencies.productPageOption.getDisabledOtherZoomViews(defaultZoomOption),
-                    },
-                });
-            }
-            rpc("/shop/config/website", { product_page_image_width: value });
+    async handlePreCommit(value, params) {
+        if (value === "100_pc") {
+            const defaultZoomOption = "website_sale.product_picture_magnify_click";
+            await super.apply({
+                params: {
+                    views: this.dependencies.productPageOption.getDisabledOtherZoomViews(defaultZoomOption),
+                },
+            });
         }
     }
 }
-export class ProductPageImageGridSpacingAction extends PreviewableWebsiteConfigAction {
-    static id="productPageImageGridSpacing";
-    static dependencies = ["customizeWebsite", "productPageOption", "history"];
 
-    async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
-        super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
-        this.dependencies.productPageOption.forceCarouselRedraw();
-        if (!isPreviewing) {
-            rpc("/shop/config/website", { product_page_image_spacing: value });
-        }
-    }
+export class ProductPageImageGridSpacingAction extends BasePreviewableProductPageAction {
+    static id = "productPageImageGridSpacing";
+    static rpcParameterName = "product_page_image_spacing";
 }
-export class ProductPageImageRoundnessAction extends PreviewableWebsiteConfigAction {
-    static id="productPageRoundness";
-    static dependencies = ["customizeWebsite", "productPageOption", "history"];
 
-    async apply({ editingElement: productDetailMainEl, isPreviewing, params, value }) {
-        super.apply({ editingElement: productDetailMainEl, isPreviewing, params });
-        this.dependencies.productPageOption.forceCarouselRedraw();
-        if (!isPreviewing) {
-            rpc("/shop/config/website", { product_page_image_roundness: value });
-        }
-    }
+export class ProductPageImageRoundnessAction extends BasePreviewableProductPageAction {
+    static id = "productPageRoundness";
+    static rpcParameterName = "product_page_image_roundness";
 }
+
+/// sss
 export class ProductPageImageLayoutAction extends WebsiteConfigAction {
     static id = "productPageImageLayout";
     static dependencies = ["builderActions", "customizeWebsite", "productPageOption"];

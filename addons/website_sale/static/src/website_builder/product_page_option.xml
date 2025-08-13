@@ -176,8 +176,16 @@
         <div class="pt-1"/> <!-- Spacer -->
 	    <BuilderRow label.translate="Display" applyTo="'#product_detail_main'">
 	        <BuilderSelect action="'productPageImageLayout'" id="'o_wsale_image_layout'">
-	            <BuilderSelectItem actionValue="'carousel'">Carousel</BuilderSelectItem>
-	            <BuilderSelectItem actionValue="'grid'">Grid</BuilderSelectItem>
+	            <BuilderSelectItem actionValue="'carousel'">
+                    <div class="d-flex align-items-center gap-2">
+                        <img src="/website_sale/static/src/img/snippet_options/image-width-100.svg"/>Carousel
+                    </div>
+                </BuilderSelectItem>
+	            <BuilderSelectItem actionValue="'grid'">
+                    <div class="d-flex align-items-center gap-2">
+                        <i class="oi oi-apps"/>Grid
+                    </div>
+                </BuilderSelectItem>
 	        </BuilderSelect>
 	    </BuilderRow>
     </t>

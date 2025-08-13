@@ -1891,7 +1891,7 @@
             <div id="wrap" class="js_sale o_wsale_product_page">
                 <div class="oe_structure oe_empty oe_structure_not_nearest" id="oe_structure_website_sale_product_1" data-editor-message.translate="DROP BUILDING BLOCKS HERE TO MAKE THEM AVAILABLE ACROSS ALL PRODUCTS"/>
                 <section id="product_detail"
-                         t-attf-class="oe_website_sale mt-3 mb-5 #{'discount'
+                         t-attf-class="oe_website_sale mt-1 mt-lg-2 mb-5 #{'discount'
                             if combination_info['has_discounted_price'] else ''}
                             {{product_container_class or shop_container_class}}
                             o_wsale_product_page_opt_image_width_{{website.product_page_image_width}}
@@ -1899,7 +1899,7 @@
                          "
                          t-att-data-view-track="view_track and '1' or '0'"
                 >
-                    <div class="o_wsale_content_contained container d-flex flex-wrap align-items-center mb-2">
+                    <div class="o_wsale_content_contained container d-flex flex-wrap align-items-center mb-lg-2">
                         <div class="d-flex align-items-center flex-grow-1">
                             <ol class="o_wsale_breadcrumb breadcrumb m-0 p-0">
                                 <li class="o_not_editable breadcrumb-item d-none d-lg-inline-block">
@@ -1953,7 +1953,7 @@
                     </div>
                     <div
                         t-attf-class="
-                                row align-items-lg-start gap-lg-3 gap-xl-4 gap-xxl-5
+                                row align-items-lg-start gap-lg-3 gap-xxl-4
                                 {{website.product_page_cols_order == 'inverse' and 'flex-lg-row-reverse' or 'flex-lg-row'}}
                             "
                         id="product_detail_main"
