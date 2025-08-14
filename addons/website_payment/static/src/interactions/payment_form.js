@@ -8,9 +8,11 @@ patch(PaymentForm.prototype, {
     setup() {
         super.setup();
         patchDynamicContent(this.dynamicContent, {
-            'input[name="o_donation_amount"]': { 't-on-change': this.updateAmount.bind(this) },
+            'input[name="o_donation_amount"]': {
+                't-on-change': this.updateAmount.bind(this),
+                't-on-focus': this.updateAmount.bind(this),
+            },
             'input[name="amount"]': { 't-on-focus': this.updateAmount.bind(this) },
-            'input[name="o_donation_amount"]': { 't-on-focus': this.updateAmount.bind(this) },
         });
     },
 
