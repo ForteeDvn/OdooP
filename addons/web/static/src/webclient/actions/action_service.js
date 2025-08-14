@@ -145,7 +145,7 @@ export function makeActionManager(env, router = _router) {
         const { model, method } = ev.detail.data.params;
         if (model === "ir.actions.act_window" && UPDATE_METHODS.includes(method)) {
             rpcBus.trigger("CLEAR-CACHES", "/web/action/load");
-            const virtualStack = await _controllersFromState();
+            const virtualStack = await _controllersFromState(router.current);
             const nextStack = [...virtualStack, controllerStack[controllerStack.length - 1]];
             nextStack[nextStack.length - 1].config.breadcrumbs.splice(
                 0,
@@ -166,12 +166,7 @@ export function makeActionManager(env, router = _router) {
      *
      * @returns {Promise<object[]>} an array of virtual controllers
      */
-    async function _controllersFromState() {
-        const currentState = JSON.parse(browser.sessionStorage.getItem("current_state") || "{}");
-        let state = router.current;
-        if (router.stateToUrl(currentState) === browser.location.pathname) {
-            state = currentState;
-        }
+    async function _controllersFromState(state) {
         if (!state?.actionStack?.length) {
             return [];
         }
@@ -471,7 +466,7 @@ export function makeActionManager(env, router = _router) {
      * @param {object} [state] the state from which to get the action params
      * @returns {{ actionRequest: object, options: object} | null}
      */
-    function _getActionParams(state = router.current) {
+    function _getActionParams(state) {
         const options = {};
         let actionRequest = null;
         const storedAction = browser.sessionStorage.getItem("current_action");
@@ -1714,9 +1709,13 @@ export function makeActionManager(env, router = _router) {
      *
      * @returns {Promise<boolean>} true if doAction was performed
      */
-    async function loadState() {
-        const newStack = await _controllersFromState();
-        const actionParams = _getActionParams();
+    async function loadState(state = router.current) {
+        const currentState = JSON.parse(browser.sessionStorage.getItem("current_state") || "{}");
+        if (router.stateToUrl(currentState) === browser.location.pathname) {
+            state = currentState;
+        }
+        const newStack = await _controllersFromState(state);
+        const actionParams = _getActionParams(state);
         if (actionParams) {
             // Params valid => performs a "doAction"
             const { actionRequest, options } = actionParams;
@@ -1726,7 +1725,25 @@ export function makeActionManager(env, router = _router) {
             } else {
                 options.newStack = newStack;
             }
-            await doAction(actionRequest, options);
+            try {
+                await doAction(actionRequest, options);
+            } catch (error) {
+                if (
+                    error.exceptionName === "odoo.addons.web.controllers.action.MissingActionError"
+                ) {
+                    if (state.actionStack.length > 1) {
+                        const newState = {
+                            ...state.actionStack.slice(0, -1).at(-1),
+                            actionStack: [...state.actionStack.slice(0, -1)],
+                        };
+                        loadState(newState);
+                    } else {
+                        env.bus.trigger("WEBCLIENT:LOAD_DEFAULT_APP");
+                    }
+                } else {
+                    throw error;
+                }
+            }
             return true;
         }
     }
