@@ -196,7 +196,7 @@ export class AttendeeCalendarModel extends CalendarModel {
                     cancel: () => resolve.bind(null, false),
                     cancelLabel: _t("No, keep it"),
                 });
-            });f
+            });
             if (!confirm) {
                 return;
             }
