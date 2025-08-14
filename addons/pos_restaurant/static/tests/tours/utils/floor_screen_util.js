@@ -1,6 +1,7 @@
 import { queryOne } from "@odoo/hoot-dom";
 import * as Numpad from "@point_of_sale/../tests/generic_helpers/numpad_util";
 import { negate } from "@point_of_sale/../tests/generic_helpers/utils";
+import * as Dialog from "@point_of_sale/../tests/generic_helpers/dialog_util";
 
 export function table({ name, withClass = "", withoutClass, run = () => {}, numOfSeats }) {
     let trigger = `.floor-map .table${withClass}`;
@@ -171,6 +172,12 @@ export function addFloor(floorName) {
         },
         ...selectedFloorIs(floorName),
     ];
+}
+export function printingError() {
+    return {
+        ...Dialog.confirm(),
+        content: "acknowledge printing error ( because we don't have printer in the test. )",
+    };
 }
 
 import { TourHelpers } from "@web_tour/tour_service/tour_helpers";
