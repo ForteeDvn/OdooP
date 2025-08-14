@@ -1,4 +1,11 @@
+<<<<<<< 0068adf1ac3eade52c9f84f85a8a684bcb73486c
 import { queryAll } from "@odoo/hoot-dom";
+||||||| 0a2f26b6debded1c669649130295fd9d316030f1
+import { queryAll } from "@odoo/hoot-dom";
+import { waitForStable } from "@web/core/macro";
+=======
+import { waitFor } from "@odoo/hoot-dom";
+>>>>>>> f920b958d16e1a1e736916d1f4f8006eebf43506
 
 /*******************************
  *         Common Steps
@@ -25,6 +32,7 @@ export const start = [
         run: "press Enter",
     },
     {
+<<<<<<< 0068adf1ac3eade52c9f84f85a8a684bcb73486c
         content: "Verify your message has been typed",
         trigger: ".o-livechat-root:shadow .o-mail-Message:contains('Hello Sir!')",
         run: "click",
@@ -44,8 +52,41 @@ export const start = [
         trigger: "body.no_duplicated_message",
     },
     {
+||||||| 0a2f26b6debded1c669649130295fd9d316030f1
+        content: "Verify your message has been typed",
+        trigger: ".o-livechat-root:shadow .o-mail-Message:contains('Hello Sir!')",
+        run: "click",
+    },
+    {
+        content: "Verify there is no duplicates",
+        trigger: ".o-livechat-root:shadow .o-mail-Thread",
+        run() {
+            const el = queryAll(".o-mail-Message:contains('Hello Sir!')", { root: this.anchor });
+            if (el.length === 1) {
+                document.querySelector("body").classList.add("no_duplicated_message");
+            }
+        },
+    },
+    {
+        content: "Is your message correctly sent ?",
+        trigger: "body.no_duplicated_message",
+        async run() {
+            await waitForStable(document.body, 1000);
+        },
+    },
+    {
+=======
+        content: "Verify the message has been sent",
+>>>>>>> f920b958d16e1a1e736916d1f4f8006eebf43506
         trigger:
             ".o-livechat-root:shadow .o-mail-ChatWindow:contains(El Deboulonnator) .o-mail-Thread:not([data-transient])",
+        async run() {
+            await waitFor(".o-mail-Message:contains('Hello Sir!')", {
+                root: this.anchor,
+                only: true,
+                timeout: 5000,
+            });
+        },
     },
 ];
 
