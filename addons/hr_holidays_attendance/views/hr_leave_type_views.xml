@@ -8,9 +8,11 @@
         <field name="arch" type="xml">
             <label for="support_document" position="after">
                 <label for="overtime_deductible" class="fw-bold me-4"/>
+                <label for="allow_negative_overtime" class="fw-bold me-4" invisible="not overtime_deductible"/>
             </label>
             <field name="support_document" nolabel="1" position="after">
                 <field name="overtime_deductible" nolabel="1"/>
+                <field name="allow_negative_overtime" nolabel="1" invisible="not overtime_deductible"/>
             </field>
         </field>
     </record>

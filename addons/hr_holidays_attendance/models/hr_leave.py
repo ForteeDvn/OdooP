@@ -43,7 +43,7 @@ class HrLeave(models.Model):
             duration = leave.number_of_hours
             overtime_duration = leave.overtime_id.sudo().duration
             if overtime_duration != -1 * duration:
-                if duration > employee.total_overtime - overtime_duration:
+                if duration > employee.total_overtime - overtime_duration and not leave.holiday_status_id.allow_negative_overtime:
                     raise ValidationError(_('The employee does not have enough extra hours to extend this leave.'))
                 leave.overtime_id.sudo().duration = -1 * duration
         return res
@@ -56,7 +56,7 @@ class HrLeave(models.Model):
                 continue
             employee = leave.employee_id.sudo()
             duration = leave.number_of_hours
-            if duration > employee.total_overtime:
+            if duration > employee.total_overtime and not leave.holiday_status_id.allow_negative_overtime:
                 if employee.user_id == self.env.user:
                     raise ValidationError(_('You do not have enough extra hours to request this leave'))
                 raise ValidationError(_('The employee does not have enough extra hours to request this leave.'))
