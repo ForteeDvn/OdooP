@@ -2111,7 +2111,6 @@
                                             t-att-value="product.type"
                                         />
                                         <div
-                                            t-if="product.valid_product_template_attribute_line_ids"
                                             t-attf-class="o_wsale_product_details_content_section o_wsale_product_details_content_section_attributes mb-4 {{not product.valid_product_template_attribute_line_ids and 'd-none' or ' '}}"
                                         >
                                             <t t-call="website_sale.variants">
@@ -4339,9 +4338,11 @@
         <div
             id="o-grid-product"
             t-attf-class="{{
-                    imagesCount &gt; 5 and 'o_grid_product_6_min' or
-                    imagesCount &gt; 3 and 'o_grid_product_4_min' or
-                    imagesCount == 1   and 'o_grid_product_solo' or ''
+                    imagesCount &gt; 11 and 'o_grid_has_more_than_11' or
+                    imagesCount &gt; 9 and 'o_grid_has_more_than_9' or
+                    imagesCount &gt; 5 and 'o_grid_has_more_than_5' or
+                    imagesCount &gt; 3 and 'o_grid_has_more_than_3' or
+                    imagesCount == 1   and 'o_grid_solo' or ''
                 }}
             "
             data-name="Product Grid"
