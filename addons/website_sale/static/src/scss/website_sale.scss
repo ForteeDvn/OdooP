@@ -1079,6 +1079,10 @@ $-product-ratios-map: (
 
 .o_wsale_sticky_object {
     transition: top 200ms;
+
+    @include media-breakpoint-down(lg) {
+        top: 0px !important;
+    }
 }
 
 #o_wsale_product_details_content {
