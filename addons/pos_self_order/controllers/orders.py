@@ -86,7 +86,6 @@ class PosSelfOrderController(http.Controller):
 
     def _verify_line_price(self, lines, pos_config, preset_id):
         pricelist = preset_id.pricelist_id or pos_config.pricelist_id if preset_id else pos_config.pricelist_id
-        sale_price_digits = pos_config.env['decimal.precision'].precision_get('Product Price')
 
         for line in lines:
             product = line.product_id
@@ -101,19 +100,29 @@ class PosSelfOrderController(http.Controller):
                 original_total = sum(line.combo_line_ids.mapped("combo_item_id").combo_id.mapped("base_price"))
                 remaining_total = lst_price
                 factor = lst_price / original_total if original_total > 0 else 1
+                combos_left_qty = {}
+
+                for pos_order_line in line.combo_line_ids:
+                    combo_id = pos_order_line.combo_item_id.combo_id
+                    if combo_id not in combos_left_qty:
+                        combos_left_qty[combo_id] = combo_id.qty_free
 
                 for i, pos_order_line in enumerate(line.combo_line_ids):
                     child_product = pos_order_line.product_id
-                    price_unit = float_round(pos_order_line.combo_item_id.combo_id.base_price * factor, precision_digits=sale_price_digits)
-                    remaining_total -= price_unit
+                    combo_id = pos_order_line.combo_item_id.combo_id
+                    if combos_left_qty[combo_id] > 0:
+                        price_unit = pos_order_line.combo_item_id.combo_id.base_price * factor / pos_order_line.combo_item_id.combo_id.qty_free
+                        remaining_total -= price_unit * pos_order_line.qty
+                        combos_left_qty[combo_id] -= pos_order_line.qty
+                    else:
+                        price_unit = combo_id.base_price
 
                     if i == len(line.combo_line_ids) - 1:
-                        price_unit += remaining_total
+                        price_unit += remaining_total / pos_order_line.qty
 
                     selected_attributes = pos_order_line.attribute_value_ids
                     price_extra_child = sum(attr.price_extra for attr in selected_attributes)
                     price_unit += pos_order_line.combo_item_id.extra_price + price_extra_child
-
                     taxes = fiscal_pos.map_tax(child_product.taxes_id) if fiscal_pos else child_product.taxes_id
                     pdetails = taxes.compute_all(price_unit, pos_config.currency_id, pos_order_line.qty, child_product)
 
