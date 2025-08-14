@@ -119,12 +119,30 @@
                         domain="[('activity_user_id', '=', uid)]"/>
                     <separator invisible="1"/>
                     <filter invisible="1" string="Late Activities" name="activities_overdue"
+<<<<<<< c2cbb259c0a30e4388377d015868131b38fb05b0
                         domain="[('activity_date_deadline', '&lt;', 'today')]"
+||||||| 69e45976106c93d887d4fe31cdada3a6a2a393c2
+                        domain="[('activity_date_deadline', '&lt;', context_today().strftime('%Y-%m-%d'))]"
+=======
+                        domain="[('my_activity_date_deadline', '&lt;', context_today().strftime('%Y-%m-%d'))]"
+>>>>>>> 13722d98944c2ddb8dfe1243f18595a69b2b2bab
                         help="Show all records whose next activity date is past"/>
                     <filter invisible="1" string="Today Activities" name="activities_today"
+<<<<<<< c2cbb259c0a30e4388377d015868131b38fb05b0
                         domain="[('activity_date_deadline', '=', 'today')]"/>
+||||||| 69e45976106c93d887d4fe31cdada3a6a2a393c2
+                        domain="[('activity_date_deadline', '=', context_today().strftime('%Y-%m-%d'))]"/>
+=======
+                        domain="[('my_activity_date_deadline', '=', context_today().strftime('%Y-%m-%d'))]"/>
+>>>>>>> 13722d98944c2ddb8dfe1243f18595a69b2b2bab
                     <filter invisible="1" string="Future Activities" name="activities_upcoming_all"
+<<<<<<< c2cbb259c0a30e4388377d015868131b38fb05b0
                         domain="[('activity_date_deadline', '&gt;', 'today')]"/>
+||||||| 69e45976106c93d887d4fe31cdada3a6a2a393c2
+                        domain="[('activity_date_deadline', '&gt;', context_today().strftime('%Y-%m-%d'))]"/>
+=======
+                        domain="[('my_activity_date_deadline', '&gt;', context_today().strftime('%Y-%m-%d'))]"/>
+>>>>>>> 13722d98944c2ddb8dfe1243f18595a69b2b2bab
                 </filter>
                 <filter name="unassigned" position="after">
                     <filter string="Private Tasks" name="private_tasks" domain="[('project_id', '=', False)]" invisible="context.get('default_project_id')"/>
