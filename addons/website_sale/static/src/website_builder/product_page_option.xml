@@ -246,23 +246,23 @@
             t-if="domState.hasGrid and
                 domState.multipleImages and
                 !this.isActiveItem('opt_product_page_image_width_hide') and
-                this.isActiveItem('opt_product_page_image_width_fulll')
+                !this.isActiveItem('opt_product_page_image_width_full')
             "
         >
-	        <BuilderRow label.translate="Columns" level="1">
-	            <BuilderSelect action="'productPageImageGridColumns'" id="'o_wsale_grid_columns'">
-	                <BuilderSelectItem actionValue="1">1</BuilderSelectItem>
-	                <BuilderSelectItem actionValue="2">2</BuilderSelectItem>
-	                <BuilderSelectItem actionValue="3">3</BuilderSelectItem>
-	            </BuilderSelect>
-	        </BuilderRow>
-	    </t>
+            <BuilderRow label.translate="Columns" level="1">
+                <BuilderSelect action="'productPageImageGridColumns'" id="'o_wsale_grid_columns'">
+                    <BuilderSelectItem actionValue="1">1</BuilderSelectItem>
+                    <BuilderSelectItem actionValue="2">2</BuilderSelectItem>
+                    <BuilderSelectItem actionValue="3">3</BuilderSelectItem>
+                </BuilderSelect>
+            </BuilderRow>
+        </t>
 	    <BuilderRow t-if="domState.multipleImages" label.translate="Spacing" level="1">
             <BuilderSelect
                 action="'productPageImageGridSpacing'"
                 applyTo="'#o-grid-product .o_wsale_product_page_grid_row'"
             >
-                <t t-set="noneLabel">None</t>
+                <t t-set="noneLabel"><em>None</em></t>
                 <t t-set="smallLabel">Small</t>
                 <t t-set="mediumLabel">Medium</t>
                 <t t-set="bigLabel">Big</t>
@@ -292,13 +292,17 @@
     </t>
     <BuilderRow
         label.translate="Roundness"
-        t-if="!this.isActiveItem('o_wsale_product_page_grid_gap_0')" level="1"
+        t-if="
+                (domState.hasImages and !this.isActiveItem('o_wsale_product_page_grid_gap_0')) and
+                !this.isActiveItem('opt_product_page_image_width_hide')
+            "
+        level="1"
     >
         <BuilderSelect
             action="'productPageRoundness'"
-            applyTo="'#o-grid-product .o_wsale_product_page_grid_row'"
+            applyTo="'#product_detail'"
         >
-            <t t-set="noneLabel">None</t>
+            <t t-set="noneLabel"><em>None</em></t>
             <t t-set="smallLabel">Small</t>
             <t t-set="mediumLabel">Medium</t>
             <t t-set="bigLabel">Big</t>
@@ -316,7 +320,7 @@
 
             <t t-foreach="roundnessMap" t-as="roundEntry" t-key="roundEntry.saveValue">
                 <BuilderSelectItem
-                    actionParam="{ previewClass: 'rounded-' + roundEntry_index}"
+                    actionParam="{ previewClass: 'o_wsale_product_page_opt_image_radius_' + roundEntry.saveValue}"
                     actionValue="roundEntry.saveValue"
                 >
                     <t t-out="roundEntry.label"/>

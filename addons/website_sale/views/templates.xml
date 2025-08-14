@@ -1897,6 +1897,7 @@
                             o_wsale_product_page_opt_image_width_{{website.product_page_image_width}}
                             o_wsale_product_page_opt_image_ratio_{{website.product_page_image_ratio}}
                             o_wsale_product_page_opt_image_ratio_mobile_{{website.product_page_image_ratio_mobile}}
+                            o_wsale_product_page_opt_image_radius_{{website.product_page_image_roundness}}
                          "
                          t-att-data-view-track="view_track and '1' or '0'"
                 >
@@ -1954,7 +1955,7 @@
                     </div>
                     <div
                         t-attf-class="
-                                row align-items-lg-start gap-lg-3 gap-xxl-4
+                                row align-items-lg-start gap-lg-3 gap-xl-5
                                 {{website.product_page_cols_order == 'inverse' and 'flex-lg-row-reverse' or 'flex-lg-row'}}
                             "
                         id="product_detail_main"
@@ -1970,7 +1971,7 @@
                         </div>
                         <div
                             id="product_details"
-                            t-attf-class="position-sticky o_wsale_sticky_object pt-md-4 pt-lg-0 col"
+                            t-attf-class="position-sticky o_wsale_sticky_object px-lg-0 pt-md-4 pt-lg-0 col"
                         >
                             <div id="o_wsale_product_details_content" t-attf-class="js_product js_main_product o_wsale_content_contained container">
                                 <div class="o_wsale_product_details_handle justify-content-center d-lg-none pt-2 pb-4">
@@ -4239,7 +4240,7 @@
         <t t-set="product_carousel_block_name">Product Carousel</t>
         <div
             id="o-carousel-product"
-            t-attf-class="#{len(product_images) > 1 and 'o_carousel_not_single'} carousel slide position-sticky mb-3 overflow-hidden"
+            t-attf-class="#{len(product_images) > 1 and 'o_carousel_not_single'} carousel slide mb-3 overflow-hidden"
             t-att-data-name="product_carousel_block_name"
         >
             <div
@@ -4360,7 +4361,7 @@
                 <!-- One row for every two images -->
                 <t t-set="image_classes" t-value="'w-100'"/>
                 <div
-                    t-attf-class="o_wsale_product_page_grid_row d-flex
+                    t-attf-class="o_wsale_product_page_grid_row
                         {{website._get_product_page_grid_image_spacing_classes()}}
                         {{website._get_product_page_grid_image_rounded_classes()}}
                     "
@@ -4370,7 +4371,7 @@
 
                         <div
                             t-if="col_idx_index &lt; len(product_images)"
-                            t-attf-class="o_wsale_product_page_grid_column d-flex flex-column px-0"
+                            t-attf-class="o_wsale_product_page_grid_column flex-column px-0"
                         >
                             <t t-foreach="len(product_images)" t-as="image_idx">
                                 <t
