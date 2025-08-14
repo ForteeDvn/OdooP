@@ -107,7 +107,6 @@ export class StatusBarField extends Component {
                         record.evalContext
                     );
                 }
-                // PiaCOS: is there a better way to know if isStudio ?
                 props.order = fieldName.slice(0, 2) === "x_" ? "x_studio_sequence" : "";
                 return orm.searchRead(relation, domain, fieldNames, { order: props.order });
             });
