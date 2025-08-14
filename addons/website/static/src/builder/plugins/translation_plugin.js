@@ -7,6 +7,7 @@ import {
     localStorageNoDialogKey,
     TranslatorInfoDialog,
 } from "../translation_components/translatorInfoDialog";
+import { shouldEditableMediaBeEditable } from "@html_builder/utils/utils_css";
 
 export const translationSavableSelector =
     "[data-oe-translation-source-sha], " +
@@ -16,36 +17,12 @@ export const translationSavableSelector =
     '[value*="data-oe-translation-source-sha="], ' +
     '[alt*="data-oe-translation-source-sha="]';
 
-export function getTranslationEditableEls(rootEl) {
+export function getTranslationEls(rootEl) {
     const translationSavableEls = rootEl.querySelectorAll(translationSavableSelector);
     const textAreaEls = Array.from(rootEl.querySelectorAll("textarea")).find((el) =>
         el.textContent.includes("data-oe-translation-source-sha")
     );
     return Array.from(translationSavableEls).concat(textAreaEls || []);
-}
-
-/**
- *
- * @param {HTMLElement} containerEl
- * @returns {HTMLElement[]}
- */
-function findOEditable(containerEl) {
-    const isOEditable = (node) => {
-        while (node) {
-            if (node.className && typeof node.className === "string") {
-                if (node.className.includes("o_not_editable")) {
-                    return false;
-                }
-                if (node.className.includes("o_editable")) {
-                    return true;
-                }
-            }
-            node = node.parentNode;
-        }
-        return false;
-    };
-    const allDescendantEls = containerEl.querySelectorAll("*");
-    return Array.from(allDescendantEls).filter(isOEditable);
 }
 
 export class TranslationPlugin extends Plugin {
@@ -56,14 +33,6 @@ export class TranslationPlugin extends Plugin {
         clean_for_save_handlers: this.cleanForSave.bind(this),
         get_dirty_els: this.getDirtyTranslations.bind(this),
         after_setup_editor_handlers: () => {
-            const translationSavableEls = getTranslationEditableEls(
-                this.services.website.pageDocument
-            );
-            for (const translationSavableEl of translationSavableEls) {
-                if (!translationSavableEl.hasAttribute("data-oe-readonly")) {
-                    translationSavableEl.classList.add("o_editable");
-                }
-            }
             this.setupServicesIfNotSet();
             this.prepareTranslation();
             return true;
@@ -83,9 +52,16 @@ export class TranslationPlugin extends Plugin {
     }
 
     prepareTranslation() {
-        const editableEls = findOEditable(this.editable);
-        this.buildTranslationInfoMap(editableEls);
-        this.handleSelectTranslation(editableEls);
+        const translationEls = getTranslationEls(this.editable);
+        // The element is editable or it has the "o_editable_media" class and is
+        // in a savable zone.
+        const isEditable = (el) =>
+            (el.parentElement && el.parentElement.isContentEditable) ||
+            (el.matches(".o_editable_media") && shouldEditableMediaBeEditable(el));
+        const editableTranslationEls = translationEls.filter(isEditable);
+        const nonEditableTranslationEls = translationEls.filter((el) => !isEditable(el));
+        this.buildTranslationInfoMap(editableTranslationEls);
+        this.handleSelectTranslation(editableTranslationEls);
         this.markTranslatableNodes();
         for (const [translatedEl] of this.elToTranslationInfoMap) {
             if (translatedEl.matches("input[type=hidden].o_translatable_input_hidden")) {
@@ -111,9 +87,9 @@ export class TranslationPlugin extends Plugin {
         }
 
         // Apply data-oe-readonly on nested data
-        const translationSavableEls = getTranslationEditableEls(this.websiteService.pageDocument);
+        const translationSavableEls = getTranslationEls(this.websiteService.pageDocument);
         for (const translationSavableEl of translationSavableEls) {
-            if (getTranslationEditableEls(translationSavableEl).length) {
+            if (getTranslationEls(translationSavableEl).length) {
                 translationSavableEl.setAttribute("data-oe-readonly", "true");
                 translationSavableEl.removeAttribute("contenteditable");
             }
@@ -135,11 +111,11 @@ export class TranslationPlugin extends Plugin {
                 sticky: false,
             });
         };
-        for (const translateEl of editableEls) {
-            if (translateEl.closest(".o_not_editable")) {
-                this.addDomListener(translateEl, "click", showNotification);
-            }
-            this.handleToC(translateEl);
+        for (const nonEditableTranslationEl of nonEditableTranslationEls) {
+            this.addDomListener(nonEditableTranslationEl, "click", showNotification);
+        }
+        for (const editableTranslationEl of editableTranslationEls) {
+            this.handleToC(editableTranslationEl);
         }
         // Keep the original values of elToTranslationInfoMap so that we know
         // which translations have been updated.
