@@ -9,6 +9,7 @@ import { session } from "@web/session";
 import { useState } from "@odoo/owl";
 import { ImportBlockUI } from "./import_block_ui";
 import { BinaryFileManager } from "./binary_file_manager";
+import { browser } from "@web/core/browser/browser";
 
 const mainComponentRegistry = registry.category("main_components");
 
@@ -78,13 +79,16 @@ const strftimeToHumanFormat = memoize(function strftimeToHumanFormat(value) {
  *
  */
 export class BaseImportModel {
-    constructor({ env, resModel, context, orm }) {
+    constructor({ env, action, context, orm, actionService }) {
         this.id = 1;
         this.env = env;
         this.orm = orm;
+        this.actionService = actionService;
+
         this.handleInterruption = false;
 
-        this.resModel = resModel;
+        this.action =
+            action || JSON.parse(browser.sessionStorage.getItem("current_import_model_action"));
         this.context = context || {};
 
         this.fields = [];
@@ -231,6 +235,13 @@ export class BaseImportModel {
     }
 
     async init() {
+        if (!this.action) {
+            this.action = await this.actionService.loadAction(
+                this.actionService.currentController.action.id
+            );
+        }
+        browser.sessionStorage.setItem("current_import_model_action", JSON.stringify(this.action));
+        this.resModel = this.action.res_model || this.action.model_name;
         [this.importTemplates, this.id] = await Promise.all([
             this.orm.call(this.resModel, "get_import_templates", [], {
                 context: this.context,
@@ -863,6 +874,6 @@ export class BaseImportModel {
 /**
  * @returns {BaseImportModel}columns
  */
-export function useImportModel({ env, resModel, context, orm }) {
-    return useState(new BaseImportModel({ env, resModel, context, orm }));
+export function useImportModel({ env, action, context, orm, actionService }) {
+    return useState(new BaseImportModel({ env, action, context, orm, actionService }));
 }
