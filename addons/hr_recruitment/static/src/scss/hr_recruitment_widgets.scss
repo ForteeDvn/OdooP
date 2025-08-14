@@ -1,0 +1,14 @@
+.o_status_bubble {
+    &.o_color_bubble_20 {
+        background-color: $o-success;
+    }
+    &.o_color_bubble_21 {
+        background-color: $o-gray-300;
+    }
+    &.o_color_bubble_22 {
+        background-color: $o-warning;
+    }
+    &.o_color_bubble_23 {
+        background-color: $o-danger;
+    }
+}
