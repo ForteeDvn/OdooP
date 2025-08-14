@@ -1660,7 +1660,7 @@ class BaseModel(metaclass=MetaModel):
         many2many_groupby_specs = []
         if len(grouping_sets) > 1:  # many2many logic only applies if we have multiple groupings
 
-            def spec_deduplicated_rows(model, spec) -> bool:
+            def will_duplicated_rows(model, spec) -> bool:
                 fname, property_name, __ = parse_read_group_spec(spec)
                 field = model._fields[fname]
                 if field.type == 'properties':
@@ -1671,12 +1671,12 @@ class BaseModel(metaclass=MetaModel):
 
                 if property_name:
                     assert field.type == 'many2one'
-                    return spec_deduplicated_rows(self.env[field.comodel_name], property_name)
+                    return will_duplicated_rows(self.env[field.comodel_name], property_name)
 
                 return field.type == 'many2many'
 
             for spec in all_groupby_specs:
-                if spec_deduplicated_rows(self, spec):
+                if will_duplicated_rows(self, spec):
                     many2many_groupby_specs.append(spec)
 
         if (
@@ -1758,7 +1758,7 @@ class BaseModel(metaclass=MetaModel):
         ]
         if groupby_terms:
             # grouping_select_sql: GROUPING(a, b)
-            grouping_select_sql = SQL("GROUPING(%s)", SQL(", ").join(groupby_terms.values()))
+            grouping_select_sql = SQL("GROUPING(%s)", SQL(", ").join(unique(groupby_terms.values())))
         else:
             # GROUPING() is invalid SQL, so we use the 0 as literal
             grouping_select_sql = SQL("0")
@@ -1789,10 +1789,21 @@ class BaseModel(metaclass=MetaModel):
         # grouping set defined by the user.
         aggregates_indexes = tuple(range(len(all_groupby_specs), len(all_groupby_specs) + len(aggregates)))
 
+        mask_indexes_by_sql = {
+            # In order to manage duplicate SQL groupby_terms with GROUPING that deduplicated to compute the mask
+            sql_groupby: i for i, sql_groupby in enumerate(unique(reversed(groupby_terms.values())))
+        }
+        groupby_terms_inversed = defaultdict(set)
+        for groupby_spec, sql_groupby in groupby_terms.items():
+            groupby_terms_inversed[sql_groupby].add(groupby_spec)
+
         # Map each possible GROUPING() bitmask to its corresponding result list and value extractor.
         # {GROUPING(...): (append_method, extractor_method)}
         mask_grouping_mapping = {}
-        for result_index, groupby_specs in enumerate(grouping_sets):
+        # It is possible to have duplicated groupby then we keep a track of to retarget duplicated result correctly
+        # at the end and simplify the logic here.
+        mask_grouping_duplicate_group = defaultdict(list)
+        for result_index, groupby in enumerate(grouping_sets):
             # PostgreSQL Doc: https://www.postgresql.org/docs/17/functions-aggregate.html#Grouping-Operations
             # GROUPING ( group_by_expression(s) ) => integer
             # Returns a bit mask indicating which GROUP BY expressions are not included in the
@@ -1804,18 +1815,20 @@ class BaseModel(metaclass=MetaModel):
             # for GROUPING SET ((a, b), (a), ())
             # GROUPING(a, b): a and b included = 0, a included = 1, b included = 2, none included = 3
             groupby_mask = sum(
-                1 << i for i, groupby_spec in enumerate(reversed(all_groupby_specs))
-                if groupby_spec not in groupby_specs  # 0 if included and 1 if not
+                1 << mask_indexes_by_sql[sql_spec] for sql_spec, groupby_specs in groupby_terms_inversed.items()
+                if groupby_specs.isdisjoint(groupby)  # 0 if included and 1 if not
             )
-            assert groupby_mask not in mask_grouping_mapping, f"_read_grouping_sets doesn't manage duplicate groupby specs: {grouping_sets!r}"
 
-            mask_grouping_mapping[groupby_mask] = (
-                result[result_index].append,
-                itemgetter_tuple(list(itertools.chain(
-                    (all_groupby_specs.index(groupby_spec) for groupby_spec in groupby_specs),
-                    aggregates_indexes,
-                ))),
-            )
+            # Normal case mask are uniquely distinct the groupby specs
+            if groupby_mask not in mask_grouping_mapping:
+                mask_grouping_mapping[groupby_mask] = (
+                    result[result_index].append,
+                    itemgetter_tuple(list(itertools.chain(
+                        (all_groupby_specs.index(groupby_spec) for groupby_spec in groupby),
+                        aggregates_indexes,
+                    ))),
+                )
+            mask_grouping_duplicate_group[groupby_mask].append(result_index)
 
         aggregates_start_index = len(all_groupby_specs) + 1
         # Transpose rows to columns for efficient, column-wise post-processing.
@@ -1835,6 +1848,14 @@ class BaseModel(metaclass=MetaModel):
         # ]
         for (append_method, extractor), *row in zip(dispatch_info, *columns, strict=True):
             append_method(extractor(row))
+
+        print(mask_grouping_duplicate_group)
+        for duplicate_groups_indexes in mask_grouping_duplicate_group.values():
+            if duplicate_groups_indexes == 1:
+                continue
+            to_copy = result[duplicate_groups_indexes[0]]
+            for duplicate_group_index in duplicate_groups_indexes[1:]:
+                result[duplicate_group_index] = to_copy[:]
 
         return result
 
