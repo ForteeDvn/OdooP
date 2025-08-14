@@ -2677,7 +2677,7 @@ class AccountMove(models.Model):
         grouped_lines = defaultdict(lambda: self.env['account.move.line'])
         for line in self.line_ids:
             if (
-                line.section_line_id.id == selected_section_id
+                line.parent_id.id == selected_section_id
                 and line.display_type == 'product'
                 and line.product_id.id in product_ids
             ):
