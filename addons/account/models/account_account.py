@@ -1016,13 +1016,13 @@ class AccountRoot(models.Model):
         tools.drop_view_if_exists(self.env.cr, self._table)
         self.env.cr.execute('''
             CREATE OR REPLACE VIEW %s AS (
-            SELECT DISTINCT ASCII(code) * 1000 + ASCII(SUBSTRING(code,2,1)) AS id,
+            SELECT DISTINCT company_id * 100000 + ASCII(code) * 1000 + ASCII(SUBSTRING(code,2,1)) AS id,
                    LEFT(code,2) AS name,
-                   ASCII(code) AS parent_id,
+                   company_id * 100000 + ASCII(code) * 1000 AS parent_id,
                    company_id
             FROM account_account WHERE code != ''
             UNION ALL
-            SELECT DISTINCT ASCII(code) AS id,
+            SELECT DISTINCT company_id * 100000 + ASCII(code) AS id,
                    LEFT(code,1) AS name,
                    NULL::int AS parent_id,
                    company_id
