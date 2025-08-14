@@ -138,8 +138,10 @@ import hashlib
 import hmac
 import importlib.metadata
 import inspect
+import ipaddress
 import json
 import logging
+import math
 import mimetypes
 import os
 import re
@@ -239,7 +241,7 @@ def get_default_session():
         'login': None,
         'uid': None,
         'session_token': None,
-        '_trace': [],
+        '_trace': {},
         'create_time': time.time(),
     }
 
@@ -456,6 +458,60 @@ def serialize_exception(exception):
         'arguments': exception.args,
         'context': getattr(exception, 'context', {}),
     }
+
+
+@functools.lru_cache(maxsize=None)
+def is_same_ip_location(ip_1_str, ip_2_str):
+
+    def _haversine_formula(latitude_A, longitude_A, latitude_B, longitude_B):
+        """
+            The haversine formula is used to calculate the distance between two points
+            on a sphere, taking into account their latitudes and longitudes.
+            :return (int): the distance between the two points in kilometers.
+        """
+        latitude_A = math.radians(latitude_A)
+        longitude_A = math.radians(longitude_A)
+        latitude_B = math.radians(latitude_B)
+        longitude_B = math.radians(longitude_B)
+        delta_latitude = latitude_B - latitude_A
+        delta_longitude = longitude_B - longitude_A
+        var_1 = math.sin(delta_latitude / 2) ** 2 \
+            + math.cos(latitude_A) * math.cos(latitude_B) * math.sin(delta_longitude / 2) ** 2
+        var_2 = 2 * math.atan2(math.sqrt(var_1), math.sqrt(1 - var_1))
+        return math.floor(var_2 * 6371)  # 6371 = radius of Earth [km]
+
+    # Assume all IPv6 networks are /64, consider IPs coming from a same network safe.
+    ip_1 = ipaddress.ip_address(ip_1_str)
+    ip_2 = ipaddress.ip_address(ip_2_str)
+    if (
+        isinstance(ip_1, ipaddress.IPv6Address) and
+        isinstance(ip_2, ipaddress.IPv6Address) and
+        (int(ip_1) >> 64) == (int(ip_2) >> 64)
+    ):
+        return True
+
+    geoip_1 = GeoIP(ip_1_str)
+    latitude_1 = geoip_1.location.latitude
+    longitude_1 = geoip_1.location.longitude
+    accuracy_radius_1 = geoip_1.location.accuracy_radius
+
+    geoip_2 = GeoIP(ip_2_str)
+    latitude_2 = geoip_2.location.latitude
+    longitude_2 = geoip_2.location.longitude
+    accuracy_radius_2 = geoip_2.location.accuracy_radius
+
+    if not (
+        latitude_1 and longitude_1 and accuracy_radius_1 and
+        latitude_2 and longitude_2 and accuracy_radius_2
+    ):
+        # It is not possible to verify if we do not have the necessary information
+        return True
+
+    distance = _haversine_formula(latitude_1, longitude_1, latitude_2, longitude_2)
+    max_distance = max(accuracy_radius_1, accuracy_radius_2) * 1.5
+    # Add a tolerance, because according to the definition of
+    # the ``accuracy_radius`` attribute, the radius has a confidence of 67%.
+    return distance <= max_distance
 
 
 # =========================================================
@@ -1253,10 +1309,23 @@ class Session(collections.abc.MutableMapping):
     def touch(self):
         self.is_dirty = True
 
-    def update_trace(self, request):
+    def update_trace(self, request, number_trusted_days_ip=30):
         """
-            :return: dict if a device log has to be inserted, ``None`` otherwise
+            :param request: current request
+            :param number_trusted_days_ip: number of days an ip address is trusted (for its location)
+            :return tuple:
+                - ret_device: None or the device updated (tuple(user_agent, ip_address))
+                - ret_activity: None or the activity range (tuple(first_activity, last_activity))
+                - ret_suspicious: bool, True if the location of the ip address is untrusted
         """
+        # TODO: Remove backward compatibility
+        if not isinstance(self['_trace'], dict):
+            self['_trace'] = {}
+
+        ret_device = None
+        ret_activity = None
+        ret_suspicious = False
+
         if self.get('_trace_disable'):
             # To avoid generating useless logs, e.g. for automated technical sessions,
             # a session can be flagged with `_trace_disable`. This should never be done
@@ -1265,31 +1334,59 @@ class Session(collections.abc.MutableMapping):
             # be abused by unprivileged users. Such sessions will of course still be
             # subject to all other auditing mechanisms (server logs, web proxy logs,
             # metadata tracking on modified records, etc.)
-            return
+            return ret_device, ret_activity, ret_suspicious
 
-        user_agent = request.httprequest.user_agent
-        platform = user_agent.platform
-        browser = user_agent.browser
-        ip_address = request.httprequest.remote_addr
         now = int(datetime.now().timestamp())
-        for trace in self['_trace']:
-            if trace['platform'] == platform and trace['browser'] == browser and trace['ip_address'] == ip_address:
-                # If the device logs are not up to date (i.e. not updated for one hour or more)
-                if bool(now - trace['last_activity'] >= 3600):
-                    trace['last_activity'] = now
-                    self.is_dirty = True
-                    return trace
-                return
-        new_trace = {
-            'platform': platform,
-            'browser': browser,
-            'ip_address': ip_address,
-            'first_activity': now,
-            'last_activity': now
-        }
-        self['_trace'].append(new_trace)
-        self.is_dirty = True
-        return new_trace
+
+        # Define the device, i.e. a string which defines the "uniqueness" of the device
+        # The elements used must come from the request
+        ip_address = request.httprequest.remote_addr
+        device = (request.httprequest.user_agent.string, ip_address)
+        device_key = json.dumps(device)
+
+        updated_last_activity = None
+
+        try:
+            activity = self['_trace'][device_key]
+            first_activity, last_activity = activity
+            if bool(now - last_activity >= 3600):
+                self['_trace'][device_key] = ret_activity = (first_activity, now)
+                updated_last_activity = last_activity
+                self.is_dirty = True
+                ret_device = device
+        except KeyError:
+            self['_trace'][device_key] = ret_activity = (now, now)
+            self.is_dirty = True
+            ret_device = device
+
+        if not ret_device or (len(self['_trace']) == 1):
+            return ret_device, ret_activity, ret_suspicious
+
+        _, last_activity = ret_activity
+        number_trusted_seconds = int(timedelta(days=number_trusted_days_ip).total_seconds())
+
+        ret_suspicious = True
+        for tdevice, tactivity in self['_trace'].items():
+
+            if tdevice == device_key:
+                if not updated_last_activity:
+                    continue
+
+                if last_activity - updated_last_activity <= number_trusted_seconds:
+                    ret_suspicious = False
+                    break
+                continue
+
+            _, tlast_activity = tactivity
+            if last_activity - number_trusted_seconds > tlast_activity:
+                continue
+            # If the trusted range is respected, we can verify the location
+            _, tip_address = json.loads(tdevice)
+            if is_same_ip_location(ip_address, tip_address):
+                ret_suspicious = False
+                break
+
+        return ret_device, ret_activity, ret_suspicious
 
     def _delete_old_sessions(self):
         root.session_store.delete_old_sessions(self)
