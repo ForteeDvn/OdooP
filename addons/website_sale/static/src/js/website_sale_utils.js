@@ -47,6 +47,24 @@ function animateClone($cart, $elem, offsetTop, offsetLeft) {
 }
 
 /**
+ * Returns the closest product form to a given element or jQuery element.
+ *
+ * @param { HTMLElement } element - Reference to a specific HTML element in the DOM.
+ * @param {Object} $jQueryElement - jQuery object representing an element in the DOM.
+ */
+function getClosestProductForm(element){
+    if (element instanceof jQuery) {
+        let $parent = $(element).closest('form');
+        if ($parent.length === 0) {
+            $parent = $(element).closest('.js_product').find('form');
+        }
+        return $parent
+    } else {
+        return element.closest('form') ?? element.closest('.js_product')?.querySelector('form');
+    }
+}
+
+/**
  * Updates both navbar cart
  * @param {Object} data
  */
@@ -104,6 +122,7 @@ function showWarning(message) {
 
 export default {
     animateClone: animateClone,
+    getClosestProductForm: getClosestProductForm,
     updateCartNavBar: updateCartNavBar,
     showWarning: showWarning,
 };
