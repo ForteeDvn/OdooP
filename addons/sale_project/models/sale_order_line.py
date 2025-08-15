@@ -133,14 +133,17 @@ class SaleOrderLine(models.Model):
             sol_id = line.id or line._origin.id
             line.qty_delivered = reached_milestones_per_sol.get(sol_id, 0.0) * line.product_uom_qty
 
-    @api.depends('order_id.partner_id', 'product_id', 'order_id.project_id')
+    @api.depends('order_id.project_id')
     def _compute_analytic_distribution(self):
-        super()._compute_analytic_distribution()
         for line in self:
             project = line.product_id.project_id or line.order_id.project_id
-            if line.display_type or not line.product_id or not project:
-                continue
-
+            if (
+                    (skip_line := line.display_type or not line.product_id or not project)
+                    or (project and not line.analytic_distribution)
+            ):
+                super()._compute_analytic_distribution()
+                if skip_line:
+                    continue
             if line.analytic_distribution:
                 applied_root_plans = self.env['account.analytic.account'].browse(
                     list({int(account_id) for ids in line.analytic_distribution for account_id in ids.split(",")})

@@ -8,13 +8,14 @@ class PurchaseOrderLine(models.Model):
 
     @api.depends('product_id', 'order_id.partner_id', 'order_id.project_id')
     def _compute_analytic_distribution(self):
-        super()._compute_analytic_distribution()
         ProjectProject = self.env['project.project']
         for line in self:
             project_id = line._context.get('project_id')
             project = ProjectProject.browse(project_id) if project_id else line.order_id.project_id
-            if line.display_type or not project:
-                continue
+            if (skip_line := line.display_type or not project) or (project and not line.analytic_distribution):
+                super()._compute_analytic_distribution()
+                if skip_line:
+                    continue
             if line.analytic_distribution:
                 applied_root_plans = self.env['account.analytic.account'].browse(
                     list({int(account_id) for ids in line.analytic_distribution for account_id in ids.split(",")})
