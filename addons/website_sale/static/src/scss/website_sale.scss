@@ -1226,6 +1226,7 @@ $-product-radius-map: (
 
         div[data-oe-type="image"] {
             scroll-snap-align: center;
+            scroll-snap-stop: always;
         }
     }
 
