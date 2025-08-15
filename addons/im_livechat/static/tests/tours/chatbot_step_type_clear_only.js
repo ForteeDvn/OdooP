@@ -32,7 +32,14 @@ registry.category("web_tour.tours").add("change_chatbot_step_type", {
             run: "click",
         },
         {
+<<<<<<< 39241cec016a0999bfeb544d37bbf335a5f26060
             trigger: ".o_form_saved",
+||||||| ba525bf483159351a54a0955486936bd14435eb0
+            trigger: ".o_form_view",
+=======
+            // Ensure form is properly saved, in which case the save button is hidden.
+            trigger: ".o_form_button_save:not(:visible)",
+>>>>>>> c6f8a77b532253416c99cdf8566050a9e16cf840
         },
     ],
 });
