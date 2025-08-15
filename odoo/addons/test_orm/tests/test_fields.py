@@ -3225,6 +3225,63 @@ class TestFields(TransactionCaseWithUserDemo, TransactionExpressionCase):
             records.mapped('harry')  # fetch all fields with prefetch='Harry Potter'
             records.mapped('rare_description')  # fetch that field only
 
+    def test_100_update_field_boolean_registry(self):
+        old_name = 'x_boolean_field_name'
+        new_name = "x_new_boolean_field_name"
+
+        values = {
+            'field_description': 'New Boolean',
+            'name': old_name,
+            'model_id': self.env["ir.model"].search([("model", "=", "res.partner")]).id,
+            'ttype': 'boolean',
+        }
+        field = self.env["ir.model.fields"].create(values)
+
+        field_record = self.env['ir.model.fields']._get("res.partner", field.name).with_context(lang=None)
+        self.assertEqual(field_record, field_record)
+
+        # test the registry after field creation
+        self.assertEqual(str(self.env['res.partner']._fields.get(old_name)), f'res.partner.{old_name}')
+        self.assertEqual(str(self.env['res.users']._fields.get(old_name)), f'res.users.{old_name}')
+
+        field_record.write({"name": new_name})
+
+        # test the registry after field name updated
+        self.assertEqual(str(self.env['res.partner']._fields.get(old_name)), 'None', 'Old field name should be removed')
+        self.assertEqual(str(self.env['res.users']._fields.get(old_name)), 'None', 'Old field name should be removed')
+        self.assertEqual(str(self.env['res.partner']._fields.get(new_name)), f'res.partner.{new_name}')
+        self.assertEqual(str(self.env['res.users']._fields.get(new_name)), f'res.users.{new_name}')
+
+    def test_101_update_field_many2many_registry(self):
+        old_name = 'x_many2many_field_name'
+        new_name = "x_new_many2many_field_name"
+
+        values = {
+            'field_description': 'New Many2Many',
+            'name': old_name,
+            'model_id': self.env["ir.model"].search([("model", "=", "res.partner")]).id,
+            'ttype': 'many2many',
+            'relation': 'res.groups',
+            'relation_table': 'test_res_partner_res_groups',
+        }
+        field = self.env["ir.model.fields"].create(values)
+
+        field_record = self.env['ir.model.fields']._get("res.partner", field.name).with_context(lang=None)
+        self.assertEqual(field_record, field_record)
+
+        # test the registry after field creation
+        self.assertEqual(str(self.env['res.partner']._fields.get(old_name)), f'res.partner.{old_name}')
+        self.assertEqual(str(self.env['res.users']._fields.get(old_name)), f'res.users.{old_name}')
+
+        field_record.write({"name": new_name})
+
+        # test the registry after field name updated
+        self.assertEqual(str(self.env['res.partner']._fields.get(old_name)), 'None', 'Old field name should be removed')
+        self.assertEqual(str(self.env['res.users']._fields.get(old_name)), 'None', 'Old field name should be removed')
+
+        self.assertEqual(str(self.env['res.partner']._fields.get(new_name)), f'res.partner.{new_name}')
+        self.assertEqual(str(self.env['res.users']._fields.get(new_name)), f'res.users.{new_name}')
+
     def test_cache_key_invalidation(self):
         company0 = self.env.ref('base.main_company')
         company1 = self.env['res.company'].create({'name': 'A'})

@@ -413,8 +413,12 @@ class Registry(Mapping[str, type["BaseModel"]]):
             self.field_depends_context.clear()
 
         else:
-            # only mark impacted models for setup
+            # only mark impacted models for setup and invalidate related fields
             for model_name in self.descendants(model_names, '_inherit', '_inherits'):
+                for fields in self.many2many_relations.values():
+                    for field in list(fields):
+                        if field[0] == model_name:
+                            fields.remove(field)
                 self[model_name]._setup_done__ = False
 
             # recursively mark fields to re-setup
