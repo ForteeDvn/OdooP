@@ -974,3 +974,49 @@ registry.category("web_tour.tours").add("test_load_pos_demo_data_by_pos_user", {
             Chrome.endTour(),
         ].flat(),
 });
+<<<<<<< 5ad821970183ab67ff3e10d9ac63003f0b593243
+||||||| deb9baf9171a365df1a1b86c7a4736f16f70ea95
+
+registry.category("web_tour.tours").add("test_load_pos_demo_data_by_pos_admin", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            clickLoadSampleButton(),
+            ProductScreen.isShown(),
+            ProductScreen.clickDisplayedProduct("Small Shelf"),
+            Chrome.endTour(),
+        ].flat(),
+});
+=======
+
+registry.category("web_tour.tours").add("test_load_pos_demo_data_by_pos_admin", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            clickLoadSampleButton(),
+            ProductScreen.isShown(),
+            ProductScreen.clickDisplayedProduct("Small Shelf"),
+            Chrome.endTour(),
+        ].flat(),
+});
+
+registry.category("web_tour.tours").add("test_pos_ui_round_globally", {
+    steps: () =>
+        [
+            Chrome.startPoS(),
+            Dialog.confirm("Open Register"),
+            ProductScreen.clickDisplayedProduct("Test Product 1"),
+            ProductScreen.clickDisplayedProduct("Test Product 2"),
+            inLeftSide([
+                ...["+/-"].map(Numpad.click),
+                ...ProductScreen.selectedOrderlineHasDirect("Test Product 2", "-1.0"),
+            ]),
+            ProductScreen.totalAmountIs("7,771.01"),
+            ProductScreen.clickPayButton(),
+            PaymentScreen.clickPaymentMethod("Bank"),
+            PaymentScreen.clickValidate(),
+            ReceiptScreen.isShown(),
+            Chrome.endTour(),
+        ].flat(),
+});
+>>>>>>> 1c092e2fac405e078fb5086b94705fa86dd58c6b
